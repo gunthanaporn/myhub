@@ -1,0 +1,459 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  ArrowLeft,
+  Pencil,
+  Pin,
+  Plus,
+  Search,
+  StickyNote,
+  Trash2,
+} from 'lucide-react';
+import type { HubNote } from '@/lib/registry';
+import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+
+const PREVIEW_NOTES_KEY = 'myhub-preview-notes';
+const TAG_OPTIONS = ['general', 'idea', 'condo', 'sub', 'todo'];
+
+interface NotesAppClientProps {
+  mode: 'preview' | 'authenticated';
+  userId: string | null;
+  hubSchema: string;
+  initialNotes: HubNote[];
+}
+
+export function NotesAppClient({
+  mode,
+  userId,
+  hubSchema,
+  initialNotes,
+}: NotesAppClientProps) {
+  const [notes, setNotes] = useState<HubNote[]>(initialNotes);
+  const [query, setQuery] = useState('');
+  const [activeTag, setActiveTag] = useState<string>('all');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [title, setTitle] = useState('');
+  const [content, setContent] = useState('');
+  const [tag, setTag] = useState('general');
+  const [isPinned, setIsPinned] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode !== 'preview') return;
+    try {
+      const raw = localStorage.getItem(PREVIEW_NOTES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as HubNote[];
+        if (Array.isArray(parsed)) {
+          const id = window.requestAnimationFrame(() => setNotes(parsed));
+          return () => window.cancelAnimationFrame(id);
+        }
+      }
+    } catch {
+      // Ignore corrupt localStorage data
+    }
+  }, [mode]);
+
+  const persistPreviewNotes = (next: HubNote[]) => {
+    setNotes(next);
+    try {
+      localStorage.setItem(PREVIEW_NOTES_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota errors
+    }
+  };
+
+  const resetForm = () => {
+    setEditingId(null);
+    setTitle('');
+    setContent('');
+    setTag('general');
+    setIsPinned(false);
+    setErrorMsg(null);
+  };
+
+  const startEdit = (note: HubNote) => {
+    setEditingId(note.id);
+    setTitle(note.title);
+    setContent(note.content);
+    setTag(note.tag);
+    setIsPinned(note.isPinned);
+    setErrorMsg(null);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      setErrorMsg('กรุณากรอกหัวข้อโน้ต');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const nowIso = new Date().toISOString();
+      if (mode === 'preview' || !userId) {
+        if (editingId) {
+          const next = notes.map((n) =>
+            n.id === editingId
+              ? { ...n, title: trimmedTitle, content, tag, isPinned, updatedAt: nowIso }
+              : n
+          );
+          persistPreviewNotes(next);
+        } else {
+          const newNote: HubNote = {
+            id: `note-${Date.now()}`,
+            title: trimmedTitle,
+            content,
+            tag,
+            isPinned,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          persistPreviewNotes([newNote, ...notes]);
+        }
+        resetForm();
+        return;
+      }
+
+      const client = getSupabaseBrowserClient(hubSchema);
+      if (!client) {
+        setErrorMsg('ไม่สามารถเชื่อมต่อ Supabase ได้');
+        return;
+      }
+
+      if (editingId) {
+        const { data, error } = await client
+          .from('quick_notes')
+          .update({ title: trimmedTitle, content, tag, is_pinned: isPinned })
+          .eq('id', Number(editingId))
+          .eq('user_id', userId)
+          .select()
+          .single();
+        if (error) throw error;
+        setNotes((prev) =>
+          prev.map((n) =>
+            n.id === editingId
+              ? {
+                  id: String(data.id),
+                  title: String(data.title),
+                  content: String(data.content ?? ''),
+                  tag: String(data.tag ?? 'general'),
+                  isPinned: Boolean(data.is_pinned),
+                  createdAt: String(data.created_at),
+                  updatedAt: String(data.updated_at),
+                }
+              : n
+          )
+        );
+      } else {
+        const { data, error } = await client
+          .from('quick_notes')
+          .insert({
+            user_id: userId,
+            title: trimmedTitle,
+            content,
+            tag,
+            is_pinned: isPinned,
+          })
+          .select()
+          .single();
+        if (error) throw error;
+        const created: HubNote = {
+          id: String(data.id),
+          title: String(data.title),
+          content: String(data.content ?? ''),
+          tag: String(data.tag ?? 'general'),
+          isPinned: Boolean(data.is_pinned),
+          createdAt: String(data.created_at),
+          updatedAt: String(data.updated_at),
+        };
+        setNotes((prev) => [created, ...prev]);
+      }
+
+      resetForm();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const togglePin = async (note: HubNote) => {
+    const nextPinned = !note.isPinned;
+    if (mode === 'preview' || !userId) {
+      persistPreviewNotes(
+        notes.map((n) => (n.id === note.id ? { ...n, isPinned: nextPinned } : n))
+      );
+      return;
+    }
+
+    const client = getSupabaseBrowserClient(hubSchema);
+    if (!client) return;
+    const { error } = await client
+      .from('quick_notes')
+      .update({ is_pinned: nextPinned })
+      .eq('id', Number(note.id))
+      .eq('user_id', userId);
+    if (!error) {
+      setNotes((prev) =>
+        prev.map((n) => (n.id === note.id ? { ...n, isPinned: nextPinned } : n))
+      );
+    }
+  };
+
+  const removeNote = async (note: HubNote) => {
+    if (!window.confirm(`ลบโน้ต "${note.title}"?`)) return;
+    if (mode === 'preview' || !userId) {
+      persistPreviewNotes(notes.filter((n) => n.id !== note.id));
+      if (editingId === note.id) resetForm();
+      return;
+    }
+
+    const client = getSupabaseBrowserClient(hubSchema);
+    if (!client) return;
+    const { error } = await client
+      .from('quick_notes')
+      .delete()
+      .eq('id', Number(note.id))
+      .eq('user_id', userId);
+    if (!error) {
+      setNotes((prev) => prev.filter((n) => n.id !== note.id));
+      if (editingId === note.id) resetForm();
+    }
+  };
+
+  const filteredNotes = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return notes
+      .filter((n) => (activeTag === 'all' ? true : n.tag === activeTag))
+      .filter((n) =>
+        q
+          ? n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q)
+          : true
+      )
+      .sort((a, b) => {
+        if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      });
+  }, [notes, query, activeTag]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            กลับหน้า MyHub
+          </Link>
+          <div className="mt-2 flex items-center gap-2.5">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500 text-white shadow-sm">
+              <StickyNote className="h-5 w-5" />
+            </span>
+            <div>
+              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+                Quick Notes
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                ตัวอย่างแอปภายใน MyHub (`/apps/notes`) · เก็บใน `hub.quick_notes`
+                {mode === 'preview' ? ' (โหมดพรีวิว: localStorage)' : ''}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Form column */}
+        <form
+          onSubmit={handleSubmit}
+          className="lg:col-span-4 space-y-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 h-fit"
+        >
+          <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-slate-100">
+            <Plus className="h-4 w-4 text-amber-500" />
+            {editingId ? 'แก้ไขโน้ต' : 'เพิ่มโน้ตใหม่'}
+          </h2>
+
+          <div>
+            <input
+              type="text"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="หัวข้อโน้ต..."
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-amber-500/20"
+            />
+          </div>
+
+          <div>
+            <textarea
+              rows={5}
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              placeholder="จดไอเดีย ลิงก์ หรือรายการที่ต้องทำ..."
+              className="w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-amber-500/20"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {TAG_OPTIONS.map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTag(t)}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                  tag === t
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                #{t}
+              </button>
+            ))}
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={isPinned}
+              onChange={(e) => setIsPinned(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-amber-500 focus:ring-amber-500"
+            />
+            ปักหมุดโน้ตนี้
+          </label>
+
+          {errorMsg && (
+            <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
+              {errorMsg}
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={saving}
+              className="flex-1 rounded-xl bg-amber-500 py-2 text-xs font-semibold text-white transition hover:bg-amber-600 disabled:opacity-50"
+            >
+              {saving ? 'กำลังบันทึก...' : editingId ? 'อัปเดตโน้ต' : 'บันทึกโน้ต'}
+            </button>
+            {editingId && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+              >
+                ยกเลิก
+              </button>
+            )}
+          </div>
+        </form>
+
+        {/* Notes list column */}
+        <div className="lg:col-span-8 space-y-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="ค้นหาโน้ต..."
+                className="w-full rounded-xl border border-slate-200 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {['all', ...TAG_OPTIONS].map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setActiveTag(t)}
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                    activeTag === t
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  {t === 'all' ? 'ทั้งหมด' : `#${t}`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredNotes.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-200 bg-white/50 p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
+              ยังไม่มีโน้ตในหมวดนี้ — ลองเพิ่มโน้ตแรกจากกล่องด้านซ้ายได้เลย
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {filteredNotes.map((note) => (
+                <article
+                  key={note.id}
+                  className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {note.title}
+                    </h3>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => togglePin(note)}
+                        className={`rounded-lg p-1 ${
+                          note.isPinned
+                            ? 'text-amber-500 bg-amber-50 dark:bg-amber-500/15'
+                            : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                        title="ปักหมุด"
+                      >
+                        <Pin className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startEdit(note)}
+                        className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+                        title="แก้ไข"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeNote(note)}
+                        className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15"
+                        title="ลบ"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {note.content && (
+                    <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-slate-600 dark:text-slate-300 flex-1">
+                      {note.content}
+                    </p>
+                  )}
+                  <div className="mt-3 flex items-center justify-between text-[11px] text-slate-400">
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      #{note.tag}
+                    </span>
+                    <span>
+                      {new Date(note.updatedAt).toLocaleDateString('th-TH', {
+                        day: 'numeric',
+                        month: 'short',
+                      })}
+                    </span>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

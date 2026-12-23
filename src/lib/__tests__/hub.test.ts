@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  isAllowedOwnerEmail,
+  resolveSchemaName,
+  sanitizeAppUrl,
+  slugifyAppName,
+  verifyCronBearerToken,
+} from '../validation.ts';
+import { summarizeGunkeyData, summarizeSubtrackData } from '../widgets.ts';
+
+describe('validation helpers', () => {
+  it('resolves valid lowercase PostgreSQL schema names and falls back safely', () => {
+    assert.equal(resolveSchemaName('gunkey', 'public'), 'gunkey');
+    assert.equal(resolveSchemaName('  hub_v2  ', 'public'), 'hub_v2');
+    assert.equal(resolveSchemaName('', 'hub'), 'hub');
+    assert.equal(resolveSchemaName('Bad-Schema;DROP', 'public'), 'public');
+    assert.equal(resolveSchemaName('UpperCase', 'subtrack'), 'subtrack');
+  });
+
+  it('sanitizes internal and external app URLs strictly', () => {
+    assert.equal(sanitizeAppUrl('/apps/notes', 'internal'), '/apps/notes');
+    assert.equal(sanitizeAppUrl('/apps/finance?tab=all', 'internal'), '/apps/finance?tab=all');
+    assert.equal(sanitizeAppUrl('//evil.com', 'internal'), null);
+    assert.equal(sanitizeAppUrl('https://evil.com', 'internal'), null);
+
+    assert.equal(sanitizeAppUrl('', 'external'), '');
+    assert.equal(
+      sanitizeAppUrl('https://gunkey-condo.vercel.app', 'external'),
+      'https://gunkey-condo.vercel.app/'
+    );
+    assert.equal(sanitizeAppUrl('javascript:alert(1)', 'external'), null);
+    assert.equal(sanitizeAppUrl('data:text/html,hi', 'external'), null);
+  });
+
+  it('checks owner email allowlist cleanly', () => {
+    assert.equal(isAllowedOwnerEmail('anyone@example.com', undefined), true);
+    assert.equal(isAllowedOwnerEmail('anyone@example.com', '   '), true);
+    assert.equal(isAllowedOwnerEmail('Owner@Example.com', 'owner@example.com'), true);
+    assert.equal(
+      isAllowedOwnerEmail('second@example.com', 'owner@example.com, second@example.com'),
+      true
+    );
+    assert.equal(isAllowedOwnerEmail('hacker@example.com', 'owner@example.com'), false);
+    assert.equal(isAllowedOwnerEmail(null, 'owner@example.com'), false);
+  });
+
+  it('verifies cron bearer tokens with constant-time comparison', () => {
+    assert.equal(verifyCronBearerToken('Bearer super-secret', 'super-secret'), true);
+    assert.equal(verifyCronBearerToken('Bearer wrong-secret', 'super-secret'), false);
+    assert.equal(verifyCronBearerToken('super-secret', 'super-secret'), false);
+    assert.equal(verifyCronBearerToken('Bearer super-secret', ''), false);
+    assert.equal(verifyCronBearerToken(null, 'super-secret'), false);
+  });
+
+  it('slugifies app names cleanly', () => {
+    assert.equal(slugifyAppName('GunKey Condo!'), 'gunkey-condo');
+    assert.equal(slugifyAppName('  My  App 2026 '), 'my-app-2026');
+    assert.match(slugifyAppName('โน้ตภาษาไทย'), /^app-[a-z0-9]+$/);
+  });
+});
+
+describe('widget summarizers', () => {
+  it('summarizes GunKey condo status, unpaid invoices, maintenance, and reminders', () => {
+    const summary = summarizeGunkeyData(
+      {
+        propertySettings: [{ condo_name: 'The Base', room_number: '1204' }],
+        contracts: [
+          { status: 'ended', tenant_name: 'Old Tenant', end_date: '2025-01-01', monthly_rent: 12000 },
+          { status: 'active', tenant_name: 'Mint', end_date: '2027-01-02', monthly_rent: 15000 },
+        ],
+        invoices: [
+          { status: 'paid', due_date: '2026-11-05', total_amount: 15000 },
+          { status: 'sent', due_date: '2026-12-20', total_amount: 15360 },
+          { status: 'sent', due_date: '2026-12-28', total_amount: 500 },
+          { status: 'cancelled', due_date: '2026-12-01', total_amount: 999 },
+        ],
+        maintenanceLogs: [
+          { status: 'resolved' },
+          { status: 'reported' },
+          { status: 'in_progress' },
+        ],
+        reminders: [
+          { is_completed: 0, due_date: '2026-12-25' },
+          { is_completed: 1, due_date: '2026-12-24' },
+          { is_completed: 0, due_date: '2027-02-01' },
+        ],
+      },
+      '2026-12-23'
+    );
+
+    assert.equal(summary.status, 'ready');
+    assert.equal(summary.condoName, 'The Base');
+    assert.equal(summary.roomNumber, '1204');
+    assert.equal(summary.activeTenantName, 'Mint');
+    assert.equal(summary.leaseDaysRemaining, 10);
+    assert.equal(summary.unpaidInvoicesCount, 2);
+    assert.equal(summary.unpaidInvoicesAmount, 15860);
+    assert.equal(summary.overdueInvoicesCount, 1);
+    assert.equal(summary.openMaintenanceCount, 2);
+    assert.equal(summary.upcomingRemindersCount, 1);
+  });
+
+  it('summarizes SubTrack net monthly THB, upcoming renewals, and unpaid members', () => {
+    const summary = summarizeSubtrackData(
+      {
+        userSettings: {
+          usd_to_thb: 35,
+          exchange_rates: { USD: 36, JPY: 0.23 },
+          monthly_budget_thb: 1500,
+        },
+        subscriptions: [
+          {
+            name: 'Netflix',
+            billing_cycle: 'monthly',
+            price: 400,
+            currency: 'THB',
+            next_billing_date: '2026-12-26',
+            status: 'active',
+            share_role: 'host',
+            split_mode: 'equal',
+            total_slots: 4,
+            subscription_members: [
+              { is_paid_current_cycle: true },
+              { is_paid_current_cycle: false },
+              { is_paid_current_cycle: false },
+            ],
+          },
+          {
+            name: 'Cloud AI',
+            billing_cycle: 'yearly',
+            price: 120,
+            currency: 'USD',
+            next_billing_date: '2026-12-24',
+            status: 'active',
+            share_role: 'solo',
+          },
+          {
+            name: 'Paused App',
+            billing_cycle: 'monthly',
+            price: 999,
+            currency: 'THB',
+            next_billing_date: '2026-12-24',
+            status: 'paused',
+            share_role: 'solo',
+          },
+        ],
+      },
+      '2026-12-23'
+    );
+
+    assert.equal(summary.status, 'ready');
+    assert.equal(summary.activeCount, 2);
+    // Netflix net = 400 / 4 = 100, Cloud AI = (120 * 36) / 12 = 360 => total 460
+    assert.equal(summary.monthlyNetThb, 460);
+    assert.equal(summary.monthlyBudgetThb, 1500);
+    assert.equal(summary.unpaidMembersCount, 2);
+    assert.equal(summary.upcomingRenewals.length, 2);
+    assert.equal(summary.upcomingRenewals[0].name, 'Cloud AI');
+    assert.equal(summary.upcomingRenewals[0].daysUntil, 1);
+    assert.equal(summary.upcomingRenewals[1].name, 'Netflix');
+    assert.equal(summary.upcomingRenewals[1].daysUntil, 3);
+  });
+});
