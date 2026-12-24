@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Grid2x2,
   Home,
+  Landmark,
   LogOut,
   Settings,
   StickyNote,
@@ -52,6 +53,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
 
   const navItems = [
     { href: '/', label: 'หน้าหลัก', icon: Home },
+    { href: '/apps/condo-loan', label: 'ผ่อนคอนโด', icon: Landmark },
     { href: '/apps/notes', label: 'โน้ตด่วน', icon: StickyNote },
     { href: '/settings', label: 'ตั้งค่า & DB', icon: Settings },
   ];
@@ -245,7 +247,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
       </main>
 
       <footer className="border-t border-slate-200/70 py-4 text-center text-xs text-slate-500 dark:border-slate-800/70 dark:text-slate-400">
-        MyHub · 1 Supabase Project · Multi-Schema Architecture (`hub`, `gunkey`, `subtrack`, ...)
+        MyHub · 1 Supabase Project · Multi-Schema Architecture (`hub`, `gunkey`, `subtrack`, `condoloan`, ...)
       </footer>
     </div>
   );

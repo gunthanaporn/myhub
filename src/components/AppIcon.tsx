@@ -5,6 +5,7 @@ import {
   CheckSquare,
   FolderKanban,
   Globe,
+  Landmark,
   LayoutGrid,
   Sparkles,
   StickyNote,
@@ -37,6 +38,8 @@ export function AppIcon({ icon, className = 'h-5 w-5' }: AppIconProps) {
       return <Globe className={className} />;
     case 'BookOpen':
       return <BookOpen className={className} />;
+    case 'Landmark':
+      return <Landmark className={className} />;
     case 'LayoutGrid':
     default:
       return <LayoutGrid className={className} />;

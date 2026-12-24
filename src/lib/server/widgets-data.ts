@@ -1,3 +1,4 @@
+import { validateAndNormalizeState } from '@/lib/condoloan/storage';
 import {
   getSupabasePublicConfig,
   isAdminConfigured,
@@ -6,8 +7,10 @@ import {
 import { getSupabaseAdminClient, getSupabaseServerClient } from '@/lib/supabase/server';
 import {
   getBangkokDateString,
+  summarizeCondoLoanState,
   summarizeGunkeyData,
   summarizeSubtrackData,
+  type CondoLoanSummary,
   type GunkeySummary,
   type HubWidgetBundle,
   type NotesSummary,
@@ -53,6 +56,26 @@ function emptyNotes(status: NotesSummary['status'], message?: string): NotesSumm
   };
 }
 
+function emptyCondoLoan(
+  status: CondoLoanSummary['status'],
+  message?: string
+): CondoLoanSummary {
+  return {
+    status,
+    message,
+    condoName: 'CondoLoan Tracker',
+    remainingPrincipal: 0,
+    initialLoanAmount: 0,
+    payoffProgressPercent: 0,
+    estimatedInterestSaved: 0,
+    nextDueDate: null,
+    refinanceDaysRemaining: null,
+    refinanceStatus: 'upcoming',
+    paidInstallmentsCount: 0,
+    remainingInstallmentsCount: 0,
+  };
+}
+
 export async function fetchHubWidgetBundle(userId: string | null): Promise<HubWidgetBundle> {
   const generatedAt = new Date().toISOString();
 
@@ -62,19 +85,22 @@ export async function fetchHubWidgetBundle(userId: string | null): Promise<HubWi
       gunkey: emptyGunkey('preview', 'โหมดพรีวิว — ตั้งค่า Supabase เพื่อดึงข้อมูลจริงจาก schema gunkey'),
       subtrack: emptySubtrack('preview', 'โหมดพรีวิว — ตั้งค่า Supabase เพื่อดึงข้อมูลจริงจาก schema subtrack'),
       notes: emptyNotes('preview', 'บันทึกถูกเก็บในเบราว์เซอร์ชั่วคราว'),
+      condoLoan: emptyCondoLoan('preview', 'เก็บข้อมูลในเบราว์เซอร์อัตโนมัติ (LocalStorage)'),
     };
   }
 
   const todayStr = getBangkokDateString();
-  const { hubSchema, gunkeySchema, subtrackSchema } = getSupabasePublicConfig();
+  const { hubSchema, gunkeySchema, subtrackSchema, condoloanSchema } =
+    getSupabasePublicConfig();
 
-  const [gunkey, subtrack, notes] = await Promise.all([
+  const [gunkey, subtrack, notes, condoLoan] = await Promise.all([
     fetchGunkeySummary(gunkeySchema, todayStr),
     fetchSubtrackSummary(subtrackSchema, userId, todayStr),
     fetchNotesSummary(hubSchema, userId),
+    fetchCondoLoanSummary(condoloanSchema, userId, todayStr),
   ]);
 
-  return { generatedAt, gunkey, subtrack, notes };
+  return { generatedAt, gunkey, subtrack, notes, condoLoan };
 }
 
 async function fetchGunkeySummary(schema: string, todayStr: string): Promise<GunkeySummary> {
@@ -194,5 +220,69 @@ async function fetchNotesSummary(schema: string, userId: string): Promise<NotesS
     };
   } catch (err) {
     return emptyNotes('error', err instanceof Error ? err.message : 'เชื่อมต่อ schema hub ไม่สำเร็จ');
+  }
+}
+
+async function fetchCondoLoanSummary(
+  schema: string,
+  userId: string,
+  todayStr: string
+): Promise<CondoLoanSummary> {
+  try {
+    const client = await getSupabaseServerClient(schema);
+    if (!client) {
+      return emptyCondoLoan('unconfigured', 'ยังไม่ได้ตั้งค่า Supabase');
+    }
+
+    const { data, error } = await client
+      .from('loan_workspaces')
+      .select(
+        'condo_name, initial_loan_amount, start_date, term_months, scheduled_payment, due_day, refinance_milestone_months, rate_schedule, scheduled_payments, ad_hoc_payments, expenses, updated_at'
+      )
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (error) {
+      return emptyCondoLoan(
+        'preview',
+        'รันไฟล์ 04_condoloan_schema.sql เพื่อซิงก์คลาวด์ หรือใช้งาน LocalStorage ได้ทันที'
+      );
+    }
+
+    if (!data) {
+      return emptyCondoLoan(
+        'preview',
+        'เปิดใช้งานใน /apps/condo-loan เพื่อเริ่มติดตามการผ่อนคอนโด'
+      );
+    }
+
+    const normalized = validateAndNormalizeState({
+      version: 1,
+      config: {
+        condoName: data.condo_name,
+        initialLoanAmount: Number(data.initial_loan_amount),
+        startDate: String(data.start_date),
+        termMonths: Number(data.term_months),
+        scheduledPayment: Number(data.scheduled_payment),
+        dueDay: Number(data.due_day),
+        refinanceMilestoneMonths: Number(data.refinance_milestone_months ?? 36),
+        rateSchedule: data.rate_schedule,
+      },
+      scheduledPayments: data.scheduled_payments,
+      adHocPayments: data.ad_hoc_payments,
+      expenses: data.expenses,
+      updatedAt: String(data.updated_at ?? new Date().toISOString()),
+    });
+
+    if (!normalized) {
+      return emptyCondoLoan('error', 'ข้อมูลสินเชื่อในฐานข้อมูลไม่สมบูรณ์');
+    }
+
+    return summarizeCondoLoanState(normalized, todayStr);
+  } catch {
+    return emptyCondoLoan(
+      'preview',
+      'ใช้งานผ่าน LocalStorage ได้ทันทีใน /apps/condo-loan'
+    );
   }
 }

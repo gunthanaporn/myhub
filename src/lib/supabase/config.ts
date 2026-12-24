@@ -6,6 +6,7 @@ export interface SupabasePublicConfig {
   hubSchema: string;
   gunkeySchema: string;
   subtrackSchema: string;
+  condoloanSchema: string;
 }
 
 export function getSupabasePublicConfig(): SupabasePublicConfig {
@@ -15,6 +16,10 @@ export function getSupabasePublicConfig(): SupabasePublicConfig {
     hubSchema: resolveSchemaName(process.env.NEXT_PUBLIC_HUB_SCHEMA, 'hub'),
     gunkeySchema: resolveSchemaName(process.env.GUNKEY_SUPABASE_SCHEMA, 'gunkey'),
     subtrackSchema: resolveSchemaName(process.env.SUBTRACK_SUPABASE_SCHEMA, 'subtrack'),
+    condoloanSchema: resolveSchemaName(
+      process.env.NEXT_PUBLIC_CONDOLOAN_SCHEMA,
+      'condoloan'
+    ),
   };
 }
 

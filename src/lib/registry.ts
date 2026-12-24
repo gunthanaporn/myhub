@@ -10,7 +10,8 @@ export type HubAppIconKey =
   | 'FolderKanban'
   | 'Sparkles'
   | 'Globe'
-  | 'BookOpen';
+  | 'BookOpen'
+  | 'Landmark';
 
 export const HUB_ICON_OPTIONS: HubAppIconKey[] = [
   'Building2',
@@ -23,6 +24,7 @@ export const HUB_ICON_OPTIONS: HubAppIconKey[] = [
   'Sparkles',
   'Globe',
   'BookOpen',
+  'Landmark',
 ];
 
 export const HUB_ACCENT_OPTIONS = [
@@ -113,6 +115,22 @@ export function getDefaultHubApps(envUrls?: {
       isPinned: true,
       isArchived: false,
       sortOrder: 20,
+    },
+    {
+      id: 'default-condo-loan',
+      slug: 'condo-loan',
+      name: 'CondoLoan Tracker',
+      description:
+        'จัดการและติดตามการผ่อนคอนโด คำนวณดอกเบี้ยลดต้นลดดอกรายวัน จำลองการโปะ และบันทึกค่าใช้จ่ายคอนโด',
+      kind: 'internal',
+      url: '/apps/condo-loan',
+      schemaName: 'condoloan',
+      icon: 'Landmark',
+      accentColor: '#0d9488',
+      category: 'finance',
+      isPinned: true,
+      isArchived: false,
+      sortOrder: 25,
     },
     {
       id: 'default-notes',

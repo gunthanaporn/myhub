@@ -1,3 +1,6 @@
+import { calculateLoanProjection } from './condoloan/engine.ts';
+import type { CondoLoanState } from './condoloan/types.ts';
+
 export type WidgetStatus = 'ready' | 'preview' | 'unconfigured' | 'error';
 
 export interface GunkeySummaryInput {
@@ -88,11 +91,27 @@ export interface NotesSummary {
   latestTitle: string | null;
 }
 
+export interface CondoLoanSummary {
+  status: WidgetStatus;
+  message?: string;
+  condoName: string;
+  remainingPrincipal: number;
+  initialLoanAmount: number;
+  payoffProgressPercent: number;
+  estimatedInterestSaved: number;
+  nextDueDate: string | null;
+  refinanceDaysRemaining: number | null;
+  refinanceStatus: 'upcoming' | 'soon' | 'due';
+  paidInstallmentsCount: number;
+  remainingInstallmentsCount: number;
+}
+
 export interface HubWidgetBundle {
   generatedAt: string;
   gunkey: GunkeySummary;
   subtrack: SubtrackSummary;
   notes: NotesSummary;
+  condoLoan: CondoLoanSummary;
 }
 
 const DEFAULT_RATES: Record<string, number> = {
@@ -249,5 +268,25 @@ export function summarizeSubtrackData(
     monthlyBudgetThb: Number(input.userSettings?.monthly_budget_thb ?? 0),
     unpaidMembersCount,
     upcomingRenewals: upcomingRenewals.slice(0, 5),
+  };
+}
+
+export function summarizeCondoLoanState(
+  state: CondoLoanState,
+  todayStr: string
+): CondoLoanSummary {
+  const { summary } = calculateLoanProjection(state, todayStr);
+  return {
+    status: 'ready',
+    condoName: state.config.condoName,
+    remainingPrincipal: summary.remainingPrincipal,
+    initialLoanAmount: summary.initialLoanAmount,
+    payoffProgressPercent: summary.payoffProgressPercent,
+    estimatedInterestSaved: summary.estimatedInterestSaved,
+    nextDueDate: summary.nextDueRow?.dueDate ?? null,
+    refinanceDaysRemaining: summary.refinance.daysRemaining,
+    refinanceStatus: summary.refinance.status,
+    paidInstallmentsCount: summary.paidInstallmentsCount,
+    remainingInstallmentsCount: summary.remainingInstallmentsCount,
   };
 }

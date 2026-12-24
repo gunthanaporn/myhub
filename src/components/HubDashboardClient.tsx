@@ -9,6 +9,7 @@ import {
   CalendarClock,
   Database,
   ExternalLink,
+  Landmark,
   Pencil,
   Pin,
   Plus,
@@ -17,6 +18,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { formatThaiDate, getBangkokTodayIso } from '@/lib/condoloan/dates';
+import { createDefaultMockState } from '@/lib/condoloan/mock-data';
+import {
+  CONDOLOAN_STORAGE_KEY,
+  validateAndNormalizeState,
+} from '@/lib/condoloan/storage';
 import {
   HUB_ACCENT_OPTIONS,
   HUB_ICON_OPTIONS,
@@ -26,7 +33,10 @@ import {
 } from '@/lib/registry';
 import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 import { sanitizeAppUrl, slugifyAppName } from '@/lib/validation';
-import type { HubWidgetBundle } from '@/lib/widgets';
+import {
+  summarizeCondoLoanState,
+  type HubWidgetBundle,
+} from '@/lib/widgets';
 import { AppIcon } from './AppIcon';
 
 const PREVIEW_APPS_KEY = 'myhub-preview-apps';
@@ -73,20 +83,39 @@ export function HubDashboardClient({
   const [isPinned, setIsPinned] = useState(true);
 
   useEffect(() => {
-    if (mode !== 'preview') return;
-    try {
-      const raw = localStorage.getItem(PREVIEW_APPS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as HubApp[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const id = window.requestAnimationFrame(() => setApps(parsed));
-          return () => window.cancelAnimationFrame(id);
+    const id = window.requestAnimationFrame(() => {
+      if (mode === 'preview') {
+        try {
+          const raw = localStorage.getItem(PREVIEW_APPS_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as HubApp[];
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setApps(parsed);
+            }
+          }
+        } catch {
+          // Ignore corrupt localStorage data
         }
       }
-    } catch {
-      // Ignore corrupt localStorage data
-    }
-  }, [mode]);
+
+      if (initialWidgets.condoLoan.status === 'preview') {
+        try {
+          const rawLoan = localStorage.getItem(CONDOLOAN_STORAGE_KEY);
+          const parsedLoan = rawLoan ? validateAndNormalizeState(JSON.parse(rawLoan)) : null;
+          const loanState = parsedLoan ?? createDefaultMockState();
+          const summary = summarizeCondoLoanState(loanState, getBangkokTodayIso());
+          setWidgets((prev) => ({ ...prev, condoLoan: summary }));
+        } catch {
+          const summary = summarizeCondoLoanState(
+            createDefaultMockState(),
+            getBangkokTodayIso()
+          );
+          setWidgets((prev) => ({ ...prev, condoLoan: summary }));
+        }
+      }
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [mode, initialWidgets.condoLoan.status]);
 
   const persistPreviewApps = (next: HubApp[]) => {
     setApps(next);
@@ -450,11 +479,11 @@ export function HubDashboardClient({
             สรุปข้อมูลล่าสุดข้ามแอป
           </h2>
           <span className="text-[11px] text-slate-400">
-            ดึงฝั่ง Server จาก `gunkey`, `subtrack`, `hub`
+            ดึงฝั่ง Server จาก `gunkey`, `subtrack`, `condoloan`, `hub`
           </span>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {/* GunKey Widget */}
           <div className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between gap-2">
@@ -644,6 +673,79 @@ export function HubDashboardClient({
             ) : (
               <p className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
                 {widgets.notes.message ?? 'เปิดใช้งานได้ทันทีใน /apps/notes'}
+              </p>
+            )}
+          </div>
+
+          {/* CondoLoan Tracker Widget */}
+          <div className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-100 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">
+                  <Landmark className="h-4.5 w-4.5" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    CondoLoan Tracker
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    ใน MyHub (/apps/condo-loan)
+                  </p>
+                </div>
+              </div>
+              <Link
+                href="/apps/condo-loan"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-teal-600 dark:hover:bg-slate-800"
+                title="เปิด CondoLoan Tracker"
+              >
+                <ArrowUpRight className="h-4 w-4" />
+              </Link>
+            </div>
+
+            {widgets.condoLoan.status === 'ready' ? (
+              <div className="mt-4 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">เงินต้นคงเหลือ</span>
+                  <span className="font-bold tabular-nums text-teal-700 dark:text-teal-300">
+                    ฿{formatThb(widgets.condoLoan.remainingPrincipal)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">ความคืบหน้า</span>
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    {widgets.condoLoan.payoffProgressPercent.toFixed(1)}% ({widgets.condoLoan.paidInstallmentsCount} งวด)
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">งวดถัดไป</span>
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    {widgets.condoLoan.nextDueDate
+                      ? formatThaiDate(widgets.condoLoan.nextDueDate)
+                      : 'ผ่อนครบแล้ว'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">ครบ 3 ปี Refinance</span>
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      widgets.condoLoan.refinanceStatus === 'due'
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : widgets.condoLoan.refinanceStatus === 'soon'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {widgets.condoLoan.refinanceDaysRemaining === null
+                      ? '-'
+                      : widgets.condoLoan.refinanceDaysRemaining <= 0
+                        ? 'ถึงกำหนดแล้ว'
+                        : `อีก ${widgets.condoLoan.refinanceDaysRemaining} วัน`}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <p className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+                {widgets.condoLoan.message ?? 'เปิดใช้งานได้ทันทีใน /apps/condo-loan'}
               </p>
             )}
           </div>
