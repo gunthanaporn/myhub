@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { AppShell } from '@/components/AppShell';
 import { SettingsClient } from '@/components/SettingsClient';
-import { getDefaultHubApps } from '@/lib/registry';
+import { loadHubAppsForUser } from '@/lib/server/hub-apps';
 import { getSupabasePublicConfig } from '@/lib/supabase/config';
 import { requireOwnerSession } from '@/lib/supabase/server';
 
@@ -16,20 +16,25 @@ export default async function SettingsPage() {
     redirect('/login?error=forbidden');
   }
 
-  const { hubSchema, gunkeySchema, subtrackSchema } = getSupabasePublicConfig();
+  const { hubSchema, gunkeySchema, subtrackSchema, condoloanSchema } =
+    getSupabasePublicConfig();
   const gunkeyUrl = process.env.NEXT_PUBLIC_GUNKEY_URL?.trim() ?? '';
   const subtrackUrl = process.env.NEXT_PUBLIC_SUBTRACK_URL?.trim() ?? '';
+  const switcherApps = await loadHubAppsForUser(session);
+  const mode = session.mode === 'authenticated' ? 'authenticated' : 'preview';
 
   return (
     <AppShell
-      mode={session.mode === 'authenticated' ? 'authenticated' : 'preview'}
+      mode={mode}
       userEmail={session.mode === 'authenticated' ? session.user.email ?? null : null}
-      switcherApps={getDefaultHubApps({ gunkeyUrl, subtrackUrl })}
+      switcherApps={switcherApps}
     >
       <SettingsClient
+        mode={mode}
         hubSchema={hubSchema}
         gunkeySchema={gunkeySchema}
         subtrackSchema={subtrackSchema}
+        condoloanSchema={condoloanSchema}
         gunkeyUrl={gunkeyUrl}
         subtrackUrl={subtrackUrl}
       />

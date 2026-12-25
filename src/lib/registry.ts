@@ -149,3 +149,69 @@ export function getDefaultHubApps(envUrls?: {
     },
   ];
 }
+
+function normalizeInternalPath(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  return trimmed.length > 1 ? trimmed.replace(/\/+$/, '') : trimmed;
+}
+
+export function isBuiltInInternalApp(
+  app: Pick<HubApp, 'slug' | 'kind' | 'url'>,
+  defaults: HubApp[] = getDefaultHubApps()
+): boolean {
+  if (app.kind !== 'internal') return false;
+  const slugLower = app.slug.trim().toLowerCase();
+  const normUrl = normalizeInternalPath(app.url);
+  return defaults.some(
+    (def) =>
+      def.kind === 'internal' &&
+      (def.slug.toLowerCase() === slugLower ||
+        (normUrl !== '' && normalizeInternalPath(def.url) === normUrl))
+  );
+}
+
+/**
+ * Finds built-in internal apps (e.g., CondoLoan Tracker, Quick Notes) that are not
+ * yet present in a user's stored hub.apps rows (checking both active and archived rows
+ * so intentionally hidden built-in apps are never resurrected).
+ */
+export function findMissingBuiltInInternalApps(
+  existingApps: HubApp[],
+  defaults: HubApp[] = getDefaultHubApps()
+): HubApp[] {
+  const builtInInternals = defaults.filter((app) => app.kind === 'internal');
+  const existingSlugs = new Set(
+    existingApps.map((a) => a.slug.trim().toLowerCase()).filter(Boolean)
+  );
+  const existingInternalUrls = new Set(
+    existingApps
+      .filter((a) => a.kind === 'internal')
+      .map((a) => normalizeInternalPath(a.url))
+      .filter(Boolean)
+  );
+  const existingDedicatedSchemas = new Set(
+    existingApps
+      .map((a) => a.schemaName.trim().toLowerCase())
+      .filter((s) => Boolean(s) && s !== 'hub')
+  );
+
+  return builtInInternals.filter((builtin) => {
+    const slug = builtin.slug.trim().toLowerCase();
+    const url = normalizeInternalPath(builtin.url);
+    const schema = builtin.schemaName.trim().toLowerCase();
+    if (existingSlugs.has(slug)) return false;
+    if (url && existingInternalUrls.has(url)) return false;
+    if (schema && schema !== 'hub' && existingDedicatedSchemas.has(schema)) return false;
+    return true;
+  });
+}
+
+export function mergeMissingBuiltInApps(
+  existingApps: HubApp[],
+  defaults: HubApp[] = getDefaultHubApps()
+): HubApp[] {
+  const missing = findMissingBuiltInInternalApps(existingApps, defaults);
+  if (missing.length === 0) return existingApps;
+  return [...existingApps, ...missing].sort((a, b) => a.sortOrder - b.sortOrder);
+}

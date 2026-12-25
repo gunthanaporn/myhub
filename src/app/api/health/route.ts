@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isVapidConfigured } from '@/lib/server/web-push';
 import {
   getSupabasePublicConfig,
   isAdminConfigured,
@@ -28,12 +29,14 @@ export async function GET() {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers: NO_STORE });
   }
 
-  const { hubSchema, gunkeySchema, subtrackSchema } = getSupabasePublicConfig();
+  const { hubSchema, gunkeySchema, subtrackSchema, condoloanSchema } =
+    getSupabasePublicConfig();
   const envStatus = {
     supabaseConfigured: isSupabaseConfigured(),
     serviceRoleConfigured: isAdminConfigured(),
     ownerEmailConfigured: Boolean(process.env.MYHUB_OWNER_EMAIL?.trim()),
     cronSecretConfigured: Boolean(process.env.CRON_SECRET?.trim()),
+    vapidConfigured: isVapidConfigured(),
     gunkeyUrlConfigured: Boolean(process.env.NEXT_PUBLIC_GUNKEY_URL?.trim()),
     subtrackUrlConfigured: Boolean(process.env.NEXT_PUBLIC_SUBTRACK_URL?.trim()),
   };
@@ -63,24 +66,39 @@ export async function GET() {
             status: 'unconfigured',
             message: 'ยังไม่ได้ตั้งค่า Supabase',
           },
+          {
+            schema: condoloanSchema,
+            table: 'loan_workspaces',
+            status: 'unconfigured',
+            message: 'ยังไม่ได้ตั้งค่า Supabase (ใช้งาน LocalStorage ได้ทันที)',
+          },
+          {
+            schema: hubSchema,
+            table: 'push_subscriptions',
+            status: 'unconfigured',
+            message: 'ยังไม่ได้ตั้งค่า Supabase (รัน 05_push_notifications_schema.sql)',
+          },
         ] satisfies SchemaCheckResult[],
       },
       { headers: NO_STORE }
     );
   }
 
-  const [hubResult, gunkeyResult, subtrackResult] = await Promise.all([
-    checkUserSchema(hubSchema, 'apps'),
-    checkAdminSchema(gunkeySchema, 'property_settings'),
-    checkUserSchema(subtrackSchema, 'subscriptions'),
-  ]);
+  const [hubResult, gunkeyResult, subtrackResult, condoloanResult, pushResult] =
+    await Promise.all([
+      checkUserSchema(hubSchema, 'apps'),
+      checkAdminSchema(gunkeySchema, 'property_settings'),
+      checkUserSchema(subtrackSchema, 'subscriptions'),
+      checkUserSchema(condoloanSchema, 'loan_workspaces'),
+      checkUserSchema(hubSchema, 'push_subscriptions'),
+    ]);
 
   return NextResponse.json(
     {
       checkedAt: new Date().toISOString(),
       mode: 'supabase',
       env: envStatus,
-      schemas: [hubResult, gunkeyResult, subtrackResult],
+      schemas: [hubResult, gunkeyResult, subtrackResult, condoloanResult, pushResult],
     },
     { headers: NO_STORE }
   );

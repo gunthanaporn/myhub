@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Noto_Sans_Thai, Plus_Jakarta_Sans } from 'next/font/google';
+import { PwaProvider } from '@/components/PwaProvider';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import './globals.css';
 
@@ -16,9 +17,28 @@ const jakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
+  applicationName: 'MyHub',
   title: 'MyHub — ศูนย์รวมเว็บแอปส่วนตัว',
   description:
-    'Hub หน้าเดียวสำหรับรวมเว็บแอปทั้งหมด (GunKey Condo, SubTrack และแอปใหม่ในอนาคต) บน Supabase โปรเจกต์กลาง',
+    'Hub หน้าเดียวสำหรับรวมเว็บแอปทั้งหมด (CondoLoan Tracker, Quick Notes, GunKey Condo, SubTrack และแอปใหม่ในอนาคต) บน Supabase โปรเจกต์กลาง',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: 'MyHub',
+  },
+  formatDetection: {
+    telephone: false,
+  },
+  icons: {
+    icon: [
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: [
+      { url: '/icons/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
+    ],
+  },
 };
 
 export const viewport: Viewport = {
@@ -28,6 +48,7 @@ export const viewport: Viewport = {
   ],
   width: 'device-width',
   initialScale: 1,
+  viewportFit: 'cover',
 };
 
 const themeInitScript = `(function(){try{var t=localStorage.getItem('myhub-theme');var d=t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');else document.documentElement.classList.remove('dark');}catch(e){}})();`;
@@ -43,7 +64,9 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className="min-h-screen antialiased">
-        <ThemeProvider>{children}</ThemeProvider>
+        <ThemeProvider>
+          <PwaProvider>{children}</PwaProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

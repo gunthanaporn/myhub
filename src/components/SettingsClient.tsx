@@ -12,6 +12,8 @@ import {
   XCircle,
 } from 'lucide-react';
 
+import { PwaPushCard } from './PwaPushCard';
+
 interface SchemaHealth {
   schema: string;
   table: string;
@@ -27,6 +29,7 @@ interface HealthResponse {
     serviceRoleConfigured: boolean;
     ownerEmailConfigured: boolean;
     cronSecretConfigured: boolean;
+    vapidConfigured: boolean;
     gunkeyUrlConfigured: boolean;
     subtrackUrlConfigured: boolean;
   };
@@ -34,17 +37,21 @@ interface HealthResponse {
 }
 
 interface SettingsClientProps {
+  mode: 'preview' | 'authenticated';
   hubSchema: string;
   gunkeySchema: string;
   subtrackSchema: string;
+  condoloanSchema: string;
   gunkeyUrl: string;
   subtrackUrl: string;
 }
 
 export function SettingsClient({
+  mode,
   hubSchema,
   gunkeySchema,
   subtrackSchema,
+  condoloanSchema,
   gunkeyUrl,
   subtrackUrl,
 }: SettingsClientProps) {
@@ -83,9 +90,12 @@ export function SettingsClient({
           ตั้งค่า & ตรวจสอบ Supabase กลาง
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          เช็กการเชื่อมต่อทั้ง 3 Schema (`{hubSchema}`, `{gunkeySchema}`, `{subtrackSchema}`) และลำดับการย้ายข้อมูล
+          เช็กการเชื่อมต่อทั้ง 4 Schema (`{hubSchema}`, `{gunkeySchema}`, `{subtrackSchema}`, `{condoloanSchema}`), ติดตั้งแอป PWA และเปิดการแจ้งเตือน
         </p>
       </div>
+
+      {/* PWA & Central Push Notifications panel */}
+      <PwaPushCard mode={mode} />
 
       {/* Health check panel */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 space-y-4">
@@ -123,10 +133,10 @@ export function SettingsClient({
 
         {result && (
           <div className="space-y-4 pt-2">
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {result.schemas.map((s) => (
                 <div
-                  key={s.schema}
+                  key={`${s.schema}.${s.table}`}
                   className="rounded-xl border border-slate-200 p-4 dark:border-slate-800"
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -153,7 +163,8 @@ export function SettingsClient({
                 { label: 'NEXT_PUBLIC_SUPABASE_URL & ANON_KEY', ok: result.env.supabaseConfigured },
                 { label: 'SUPABASE_SERVICE_ROLE_KEY', ok: result.env.serviceRoleConfigured },
                 { label: 'MYHUB_OWNER_EMAIL (ล็อกสิทธิ์เจ้าของ)', ok: result.env.ownerEmailConfigured },
-                { label: 'CRON_SECRET (Keepalive)', ok: result.env.cronSecretConfigured },
+                { label: 'CRON_SECRET (Keepalive & Push)', ok: result.env.cronSecretConfigured },
+                { label: 'VAPID_PUBLIC/PRIVATE_KEY (Push)', ok: result.env.vapidConfigured },
                 { label: 'NEXT_PUBLIC_GUNKEY_URL', ok: result.env.gunkeyUrlConfigured },
                 { label: 'NEXT_PUBLIC_SUBTRACK_URL', ok: result.env.subtrackUrlConfigured },
               ].map((item) => (
@@ -200,7 +211,17 @@ export function SettingsClient({
               <dt className="text-slate-500">SubTrack Schema</dt>
               <dd className="font-mono font-semibold">{subtrackSchema}</dd>
             </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-500">CondoLoan Schema</dt>
+              <dd className="font-mono font-semibold">{condoloanSchema}</dd>
+            </div>
             <div className="flex justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+              <dt className="text-slate-500">CondoLoan Route</dt>
+              <dd className="truncate font-mono text-teal-600 dark:text-teal-300">
+                /apps/condo-loan
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
               <dt className="text-slate-500">GunKey URL</dt>
               <dd className="truncate font-mono text-indigo-600 dark:text-indigo-300">
                 {gunkeyUrl || '(ยังไม่ตั้งค่า)'}
@@ -232,10 +253,16 @@ export function SettingsClient({
             <li>
               <code className="font-mono">supabase/03_subtrack_schema.sql</code>
             </li>
+            <li>
+              <code className="font-mono">supabase/04_condoloan_schema.sql</code>
+            </li>
+            <li>
+              <code className="font-mono">supabase/05_push_notifications_schema.sql</code>
+            </li>
           </ol>
           <p className="rounded-xl bg-indigo-50 p-3 text-[11px] leading-relaxed text-indigo-800 dark:bg-indigo-500/10 dark:text-indigo-200">
             หลังรันเสร็จ อย่าลืมไปที่ <strong>Settings → Data API → Exposed schemas</strong> แล้วเพิ่ม:{' '}
-            <code className="font-mono font-bold">public, hub, gunkey, subtrack</code>
+            <code className="font-mono font-bold">public, hub, gunkey, subtrack, condoloan</code>
             <br />
             รายละเอียดครบทุกขั้นตอนอยู่ใน <code>SUPABASE_MIGRATION_GUIDE.md</code> และวิธีเพิ่มแอปใหม่อยู่ใน{' '}
             <code>NEW_APP_GUIDE.md</code>

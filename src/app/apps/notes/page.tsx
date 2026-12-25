@@ -1,7 +1,8 @@
 import { redirect } from 'next/navigation';
 import { AppShell } from '@/components/AppShell';
 import { NotesAppClient } from '@/components/NotesAppClient';
-import { getDefaultHubApps, type HubNote } from '@/lib/registry';
+import { type HubNote } from '@/lib/registry';
+import { loadHubAppsForUser } from '@/lib/server/hub-apps';
 import { getSupabasePublicConfig } from '@/lib/supabase/config';
 import { getSupabaseServerClient, requireOwnerSession } from '@/lib/supabase/server';
 
@@ -17,10 +18,7 @@ export default async function NotesPage() {
   }
 
   const { hubSchema } = getSupabasePublicConfig();
-  const switcherApps = getDefaultHubApps({
-    gunkeyUrl: process.env.NEXT_PUBLIC_GUNKEY_URL,
-    subtrackUrl: process.env.NEXT_PUBLIC_SUBTRACK_URL,
-  });
+  const switcherApps = await loadHubAppsForUser(session);
 
   let notes: HubNote[] = [];
   if (session.mode === 'authenticated') {

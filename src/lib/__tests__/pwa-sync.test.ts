@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { CondoLoanState } from '../condoloan/types.ts';
+import {
+  clampDueDaysBefore,
+  detectDeviceLabel,
+  evaluateCondoLoanReminders,
+  isValidPushEndpoint,
+} from '../notifications.ts';
+import {
+  findMissingBuiltInInternalApps,
+  getDefaultHubApps,
+  isBuiltInInternalApp,
+  mergeMissingBuiltInApps,
+  type HubApp,
+} from '../registry.ts';
+
+function createSampleLoanState(overrides?: Partial<CondoLoanState>): CondoLoanState {
+  return {
+    version: 1,
+    config: {
+      condoName: 'Ideo Q Sukhumvit',
+      initialLoanAmount: 3_000_000,
+      startDate: '2026-01-01',
+      termMonths: 360,
+      scheduledPayment: 15_000,
+      dueDay: 25,
+      refinanceMilestoneMonths: 36,
+      rateSchedule: [
+        { id: 'r1', label: 'ปีที่ 1-3', fromMonth: 1, toMonth: 36, annualRate: 3.1 },
+        { id: 'r2', label: 'ปีที่ 4+', fromMonth: 37, toMonth: null, annualRate: 5.5 },
+      ],
+    },
+    scheduledPayments: {},
+    adHocPayments: [],
+    expenses: [],
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('built-in internal app auto-sync helpers', () => {
+  it('detects newly added CondoLoan Tracker for legacy hub.apps rows', () => {
+    const defaults = getDefaultHubApps();
+    const legacyApps: HubApp[] = defaults.filter((app) => app.slug !== 'condo-loan');
+
+    const missing = findMissingBuiltInInternalApps(legacyApps, defaults);
+    assert.equal(missing.length, 1);
+    assert.equal(missing[0].slug, 'condo-loan');
+    assert.equal(missing[0].url, '/apps/condo-loan');
+
+    const merged = mergeMissingBuiltInApps(legacyApps, defaults);
+    assert.equal(merged.length, defaults.length);
+    assert.ok(merged.some((a) => a.slug === 'condo-loan'));
+  });
+
+  it('never resurrects an archived built-in internal app', () => {
+    const defaults = getDefaultHubApps();
+    const withArchivedCondo = defaults.map((app) =>
+      app.slug === 'condo-loan' ? { ...app, isArchived: true } : app
+    );
+
+    const missing = findMissingBuiltInInternalApps(withArchivedCondo, defaults);
+    assert.equal(missing.length, 0);
+  });
+
+  it('does not duplicate if user manually registered /apps/condo-loan under a different slug', () => {
+    const defaults = getDefaultHubApps();
+    const manualRows: HubApp[] = [
+      ...defaults.filter((a) => a.slug !== 'condo-loan'),
+      {
+        id: '99',
+        slug: 'my-condo-custom-slug',
+        name: 'My Condo',
+        description: '',
+        kind: 'internal',
+        url: '/apps/condo-loan/',
+        schemaName: 'condoloan',
+        icon: 'Landmark',
+        accentColor: '#0d9488',
+        category: 'finance',
+        isPinned: true,
+        isArchived: false,
+        sortOrder: 25,
+      },
+    ];
+
+    const missing = findMissingBuiltInInternalApps(manualRows, defaults);
+    assert.equal(missing.length, 0);
+  });
+
+  it('does not re-add deleted external apps', () => {
+    const defaults = getDefaultHubApps();
+    const onlyInternals = defaults.filter((a) => a.kind === 'internal');
+    const missing = findMissingBuiltInInternalApps(onlyInternals, defaults);
+    assert.equal(missing.length, 0);
+  });
+
+  it('identifies built-in internal apps accurately', () => {
+    assert.equal(
+      isBuiltInInternalApp({ slug: 'condo-loan', kind: 'internal', url: '/apps/condo-loan' }),
+      true
+    );
+    assert.equal(
+      isBuiltInInternalApp({ slug: 'gunkey-condo', kind: 'external', url: 'https://a.vercel.app' }),
+      false
+    );
+    assert.equal(
+      isBuiltInInternalApp({ slug: 'custom-tool', kind: 'internal', url: '/apps/custom-tool' }),
+      false
+    );
+  });
+});
+
+describe('Web Push reminder evaluator and validators', () => {
+  it('validates HTTPS push endpoints and device labels', () => {
+    assert.equal(
+      isValidPushEndpoint('https://web.push.apple.com/QABCD123456'),
+      true
+    );
+    assert.equal(isValidPushEndpoint('http://insecure.example.com/sub'), false);
+    assert.equal(isValidPushEndpoint('javascript:alert(1)'), false);
+    assert.equal(isValidPushEndpoint(''), false);
+
+    assert.equal(clampDueDaysBefore(3), 3);
+    assert.equal(clampDueDaysBefore(-5), 0);
+    assert.equal(clampDueDaysBefore(99), 14);
+    assert.equal(clampDueDaysBefore('bad'), 3);
+
+    assert.equal(
+      detectDeviceLabel('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'),
+      'iPhone'
+    );
+    assert.equal(
+      detectDeviceLabel('Mozilla/5.0 (Linux; Android 15; Pixel 9)'),
+      'Android'
+    );
+  });
+
+  it('emits pre-due, due-today, and 1-day overdue reminders with deep-link to /apps/condo-loan', () => {
+    const state = createSampleLoanState();
+    // First due date is 2026-01-25 (startDate 2026-01-01, dueDay 25 => 24 days >= 15)
+    const preDue = evaluateCondoLoanReminders(state, '2026-01-22', {
+      notifyCondoLoanDue: true,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: false,
+    });
+    assert.equal(preDue.length, 1);
+    assert.equal(preDue[0].url, '/apps/condo-loan');
+    assert.equal(preDue[0].dedupKey, 'condo-loan:due:1:2026-01-25:pre-3d');
+    assert.match(preDue[0].title, /อีก 3 วัน/);
+
+    const dueToday = evaluateCondoLoanReminders(state, '2026-01-25', {
+      notifyCondoLoanDue: true,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: false,
+    });
+    assert.equal(dueToday.length, 1);
+    assert.equal(dueToday[0].dedupKey, 'condo-loan:due:1:2026-01-25:today');
+
+    const overdue1d = evaluateCondoLoanReminders(state, '2026-01-26', {
+      notifyCondoLoanDue: true,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: false,
+    });
+    assert.equal(overdue1d.length, 1);
+    assert.equal(overdue1d[0].dedupKey, 'condo-loan:due:1:2026-01-25:overdue-1d');
+  });
+
+  it('skips reminder when the installment is already marked paid', () => {
+    const state = createSampleLoanState({
+      scheduledPayments: {
+        1: {
+          installmentNumber: 1,
+          isPaid: true,
+          paidDate: '2026-01-20',
+          totalPaid: 15_000,
+          note: '',
+        },
+      },
+    });
+    const reminders = evaluateCondoLoanReminders(state, '2026-01-22', {
+      notifyCondoLoanDue: true,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: false,
+    });
+    assert.equal(reminders.length, 0);
+  });
+
+  it('emits refinance milestone reminder at 30 days and 0 days before target date', () => {
+    const state = createSampleLoanState();
+    // startDate 2026-01-01 + 36 months = 2029-01-01
+    // 30 days before 2029-01-01 is 2028-12-02
+    const at30d = evaluateCondoLoanReminders(state, '2028-12-02', {
+      notifyCondoLoanDue: false,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: true,
+    });
+    assert.equal(at30d.length, 1);
+    assert.equal(at30d[0].dedupKey, 'condo-loan:refinance:2029-01-01:30d');
+    assert.equal(at30d[0].url, '/apps/condo-loan');
+
+    const at0d = evaluateCondoLoanReminders(state, '2029-01-01', {
+      notifyCondoLoanDue: false,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: true,
+    });
+    assert.equal(at0d.length, 1);
+    assert.equal(at0d[0].dedupKey, 'condo-loan:refinance:2029-01-01:0d');
+  });
+});

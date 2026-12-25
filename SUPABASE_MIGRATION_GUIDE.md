@@ -15,6 +15,8 @@
 2. [01_hub_schema.sql](./supabase/01_hub_schema.sql) — สร้างตาราง `hub.apps`, `hub.quick_notes` + RLS
 3. [02_gunkey_schema.sql](./supabase/02_gunkey_schema.sql) — สร้างตาราง GunKey ทั้ง 11 ตารางใน `gunkey`, private bucket `gunkey-uploads` และ RPC `gunkey.restore_gunkey_backup`
 4. [03_subtrack_schema.sql](./supabase/03_subtrack_schema.sql) — สร้างตาราง SubTrack ทั้ง 4 ตารางใน `subtrack` + RLS
+5. [04_condoloan_schema.sql](./supabase/04_condoloan_schema.sql) — สร้าง schema `condoloan` และตาราง `condoloan.loan_workspaces` + RLS
+6. [05_push_notifications_schema.sql](./supabase/05_push_notifications_schema.sql) — สร้างตาราง `hub.push_subscriptions` และ `hub.push_notification_logs` สำหรับแจ้งเตือน PWA บน iPhone/Desktop
 
 > **ความปลอดภัยสำคัญ:** `schema: gunkey` ถูกปิดสิทธิ์จาก `anon` และ `authenticated` โดยสมบูรณ์ เข้าถึงได้เฉพาะฝั่ง Server ที่ใช้ `SUPABASE_SERVICE_ROLE_KEY` เท่านั้น
 
@@ -22,7 +24,7 @@
 1. ไปที่ **Settings → Data API** (หรือ **API → Exposed schemas**)
 2. เพิ่มชื่อ schema ที่สร้างใหม่ลงในช่อง **Exposed schemas**:
    ```text
-   public, hub, gunkey, subtrack
+   public, hub, gunkey, subtrack, condoloan
    ```
 3. กด **Save**
 
@@ -45,6 +47,11 @@ CRON_SECRET=<ข้อความสุ่มยาวๆ>
 NEXT_PUBLIC_HUB_SCHEMA=hub
 GUNKEY_SUPABASE_SCHEMA=gunkey
 SUBTRACK_SUPABASE_SCHEMA=subtrack
+NEXT_PUBLIC_CONDOLOAN_SCHEMA=condoloan
+# สำหรับ Web Push Notification บน iPhone PWA (สร้างด้วย npx web-push generate-vapid-keys)
+NEXT_PUBLIC_VAPID_PUBLIC_KEY=<VAPID_PUBLIC_KEY>
+VAPID_PRIVATE_KEY=<VAPID_PRIVATE_KEY>
+VAPID_SUBJECT=mailto:you@example.com
 ```
 > **เคล็ดลับ:** หลังสร้างบัญชีเจ้าของบน `/login` เสร็จแล้ว ให้เปลี่ยน `NEXT_PUBLIC_ALLOW_SIGNUP=false` แล้ว Redeploy และปิดการสมัครเองใน Supabase Auth (`Authentication → Sign In / Providers → Allow new users to sign up`)
 

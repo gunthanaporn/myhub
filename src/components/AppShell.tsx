@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  Download,
   ExternalLink,
   Grid2x2,
   Home,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { HubApp } from '@/lib/registry';
 import { AppIcon } from './AppIcon';
+import { usePwa } from './PwaProvider';
 import { ThemeToggle } from './ThemeToggle';
 
 interface AppShellProps {
@@ -26,6 +28,7 @@ interface AppShellProps {
 export function AppShell({ mode, userEmail, switcherApps, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const { canInstall, promptInstall } = usePwa();
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const switcherRef = useRef<HTMLDivElement | null>(null);
@@ -60,7 +63,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/80 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-950/80">
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/80 pt-[env(safe-area-inset-top)] backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-950/80">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
             <Link
@@ -99,6 +102,18 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
           </div>
 
           <div className="flex items-center gap-2">
+            {canInstall && (
+              <button
+                type="button"
+                onClick={() => void promptInstall()}
+                title="ติดตั้งแอป MyHub"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">ติดตั้งแอป</span>
+              </button>
+            )}
+
             {/* App Switcher Dropdown */}
             <div ref={switcherRef} className="relative">
               <button
@@ -246,7 +261,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
         {children}
       </main>
 
-      <footer className="border-t border-slate-200/70 py-4 text-center text-xs text-slate-500 dark:border-slate-800/70 dark:text-slate-400">
+      <footer className="border-t border-slate-200/70 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-center text-xs text-slate-500 dark:border-slate-800/70 dark:text-slate-400">
         MyHub · 1 Supabase Project · Multi-Schema Architecture (`hub`, `gunkey`, `subtrack`, `condoloan`, ...)
       </footer>
     </div>

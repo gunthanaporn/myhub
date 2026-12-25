@@ -27,6 +27,8 @@ import {
 import {
   HUB_ACCENT_OPTIONS,
   HUB_ICON_OPTIONS,
+  isBuiltInInternalApp,
+  mergeMissingBuiltInApps,
   type HubApp,
   type HubAppIconKey,
   type HubAppKind,
@@ -90,7 +92,11 @@ export function HubDashboardClient({
           if (raw) {
             const parsed = JSON.parse(raw) as HubApp[];
             if (Array.isArray(parsed) && parsed.length > 0) {
-              setApps(parsed);
+              const merged = mergeMissingBuiltInApps(parsed, initialApps);
+              setApps(merged);
+              if (merged.length !== parsed.length) {
+                localStorage.setItem(PREVIEW_APPS_KEY, JSON.stringify(merged));
+              }
             }
           }
         } catch {
@@ -115,7 +121,7 @@ export function HubDashboardClient({
       }
     });
     return () => window.cancelAnimationFrame(id);
-  }, [mode, initialWidgets.condoLoan.status]);
+  }, [mode, initialApps, initialWidgets.condoLoan.status]);
 
   const persistPreviewApps = (next: HubApp[]) => {
     setApps(next);
@@ -372,18 +378,44 @@ export function HubDashboardClient({
   };
 
   const handleDeleteApp = async (app: HubApp) => {
-    if (!window.confirm(`ต้องการลบ "${app.name}" ออกจากหน้า MyHub ใช่ไหม?`)) return;
+    const builtInInternal = isBuiltInInternalApp(app);
+    const confirmMsg = builtInInternal
+      ? `ต้องการซ่อน "${app.name}" จากหน้า MyHub ใช่ไหม?`
+      : `ต้องการลบ "${app.name}" ออกจากหน้า MyHub ใช่ไหม?`;
+    if (!window.confirm(confirmMsg)) return;
 
     if (mode === 'preview' || !userId || !/^\d+$/.test(app.id)) {
-      const next = apps.filter((item) => item.id !== app.id);
+      const next = builtInInternal
+        ? apps.map((item) =>
+            item.id === app.id ? { ...item, isArchived: true } : item
+          )
+        : apps.filter((item) => item.id !== app.id);
       if (mode === 'preview') persistPreviewApps(next);
       else setApps(next);
-      flashNotice('ลบแอปออกจากรายการแล้ว');
+      flashNotice(builtInInternal ? 'ซ่อนแอปจากหน้าแรกแล้ว' : 'ลบแอปออกจากรายการแล้ว');
       return;
     }
 
     const client = getSupabaseBrowserClient(hubSchema);
     if (!client) return;
+
+    if (builtInInternal) {
+      const { error } = await client
+        .from('apps')
+        .update({ is_archived: true })
+        .eq('id', Number(app.id))
+        .eq('user_id', userId);
+      if (!error) {
+        setApps((prev) =>
+          prev.map((item) =>
+            item.id === app.id ? { ...item, isArchived: true } : item
+          )
+        );
+        flashNotice('ซ่อนแอปจากหน้า MyHub แล้ว');
+      }
+      return;
+    }
+
     const { error } = await client
       .from('apps')
       .delete()
