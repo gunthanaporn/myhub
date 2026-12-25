@@ -1,10 +1,16 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Calculator, ReceiptText, Trash2, Undo2, X } from 'lucide-react';
-import { formatThaiDate, isValidIsoDate } from '@/lib/condoloan/dates';
+import { AlertCircle, Building2, Calculator, ReceiptText, Trash2, Undo2, X } from 'lucide-react';
+import {
+  getEffectiveBenefitRateForMonth,
+  getEffectiveHousingBenefitConfig,
+  getRowBenefitMonth,
+} from '@/lib/condoloan/benefit';
+import { formatThaiDate, formatThaiMonthYearFromYm, isValidIsoDate } from '@/lib/condoloan/dates';
 import {
   getScheduledPaymentForInstallment,
+  MAIN_LOAN_ACCOUNT_ID,
   previewPaymentImpact,
   round2,
   toAccountLoanState,
@@ -15,7 +21,7 @@ import type {
   LoanAccountDescriptor,
   ScheduleRow,
 } from '@/lib/condoloan/types';
-import { formatPercent, formatThb, LOAN_ACCOUNT_META } from './formatters';
+import { formatBaht, formatPercent, formatThb, LOAN_ACCOUNT_META } from './formatters';
 
 export type PaymentModalTarget =
   | {
@@ -44,6 +50,10 @@ interface PaymentModalProps {
       totalPaid: number;
       actualInterestPaid?: number | null;
       note: string;
+      benefitClaim?: {
+        yearMonth: string;
+        isClaimed: boolean;
+      };
     }
   ) => void;
   onUnmarkScheduled: (accountId: string, installmentNumber: number) => void;
@@ -160,6 +170,27 @@ function PaymentModalContent({
     if (target.mode === 'scheduled') return target.row.note ?? '';
     return target.existing?.note ?? '';
   });
+
+  const benefitConfig = useMemo(() => getEffectiveHousingBenefitConfig(state), [state]);
+  const isMainScheduled =
+    target.mode === 'scheduled' && activeAccount.id === MAIN_LOAN_ACCOUNT_ID;
+  const benefitMonth =
+    target.mode === 'scheduled' ? getRowBenefitMonth(target.row) : '';
+  const { rate: applicableBenefitRate } = useMemo(
+    () =>
+      isMainScheduled && benefitMonth
+        ? getEffectiveBenefitRateForMonth(benefitConfig.rateHistory, benefitMonth)
+        : { rate: 0, entry: null },
+    [isMainScheduled, benefitMonth, benefitConfig.rateHistory]
+  );
+  const initialBenefitClaimed =
+    isMainScheduled &&
+    benefitConfig.enabled &&
+    applicableBenefitRate > 0 &&
+    benefitConfig.monthlyClaimOverrides[benefitMonth] !== false;
+  const [claimBenefitThisMonth, setClaimBenefitThisMonth] = useState<boolean>(
+    initialBenefitClaimed
+  );
 
   const [confirmDestructive, setConfirmDestructive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -358,6 +389,17 @@ function PaymentModalContent({
         totalPaid: round2(parsedAmount),
         actualInterestPaid: validActualInterest,
         note: note.trim(),
+        ...(isMainScheduled &&
+        benefitConfig.enabled &&
+        applicableBenefitRate > 0 &&
+        benefitMonth
+          ? {
+              benefitClaim: {
+                yearMonth: benefitMonth,
+                isClaimed: claimBenefitThisMonth,
+              },
+            }
+          : {}),
       });
       onClose();
       return;
@@ -734,6 +776,56 @@ function PaymentModalContent({
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* BAAC Housing Benefit Toggle & Out-of-Pocket Preview (Scheduled Main Loan) */}
+          {isMainScheduled && benefitConfig.enabled && (
+            <div className="rounded-xl border border-teal-200/80 bg-teal-50/45 p-3 text-xs dark:border-teal-900/60 dark:bg-teal-950/25">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-teal-900 dark:text-teal-200">
+                  <input
+                    id="modal-baac-benefit-checkbox"
+                    type="checkbox"
+                    disabled={applicableBenefitRate <= 0}
+                    checked={claimBenefitThisMonth}
+                    onChange={(e) => setClaimBenefitThisMonth(e.target.checked)}
+                    className="h-4 w-4 rounded border-stone-300 accent-teal-600 disabled:opacity-40"
+                  />
+                  <Building2 className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                  <span>รับสวัสดิการ ธ.ก.ส. งวดนี้ ({formatThaiMonthYearFromYm(benefitMonth)})</span>
+                </label>
+                <span className="tabular-nums text-[11px] font-semibold text-teal-700 dark:text-teal-300">
+                  อัตรา {formatBaht(applicableBenefitRate)}/ด.
+                </span>
+              </div>
+
+              {Number.isFinite(parsedAmount) && parsedAmount > 0 && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-teal-200/60 pt-2 text-[11px] tabular-nums dark:border-teal-900/50">
+                  {(() => {
+                    const effectiveBen =
+                      claimBenefitThisMonth && applicableBenefitRate > 0
+                        ? round2(Math.min(applicableBenefitRate, parsedAmount))
+                        : 0;
+                    const oop = round2(Math.max(0, parsedAmount - effectiveBen));
+                    const pct = parsedAmount > 0 ? round2((effectiveBen / parsedAmount) * 100) : 0;
+                    return (
+                      <>
+                        <span className="text-teal-800 dark:text-teal-300">
+                          สวัสดิการช่วยผ่อน: <strong>{formatBaht(effectiveBen, 2)}</strong> (
+                          {formatPercent(pct, 1)})
+                        </span>
+                        <span className="font-bold text-stone-900 dark:text-slate-100">
+                          จ่ายเองสุทธิ: {formatBaht(oop, 2)}
+                        </span>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+              <p className="mt-1.5 text-[10px] text-teal-800/75 dark:text-teal-300/75">
+                ลดเฉพาะยอดจ่ายเงินสดของตัวเอง ไม่มีผลต่อยอดเงินต้น ดอกเบี้ย หรือหนี้คงเหลือธนาคาร
+              </p>
             </div>
           )}
 

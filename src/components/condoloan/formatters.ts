@@ -8,6 +8,10 @@ export function formatThb(value: number, decimals = 0): string {
   }).format(safe);
 }
 
+export function formatBaht(value: number, decimals = 0): string {
+  return `${formatThb(value, decimals)} บาท`;
+}
+
 export function formatThbCompact(value: number): string {
   const safe = Number.isFinite(value) ? value : 0;
   if (Math.abs(safe) >= 1_000_000) {
@@ -123,6 +127,11 @@ export interface ChartPalette {
   refLine: string;
   tooltipBg: string;
   tooltipBorder: string;
+  benefitFill: string;
+  benefitProjectedFill: string;
+  benefitStroke: string;
+  outOfPocketFill: string;
+  outOfPocketProjectedFill: string;
 }
 
 export function getChartPalette(isDark: boolean): ChartPalette {
@@ -138,6 +147,11 @@ export function getChartPalette(isDark: boolean): ChartPalette {
       refLine: '#d97706',
       tooltipBg: '#0f172a',
       tooltipBorder: '#334155',
+      benefitFill: '#2dd4bf',
+      benefitProjectedFill: 'rgba(45, 212, 191, 0.45)',
+      benefitStroke: '#14b8a6',
+      outOfPocketFill: '#64748b',
+      outOfPocketProjectedFill: 'rgba(100, 116, 139, 0.42)',
     };
   }
   return {
@@ -151,5 +165,10 @@ export function getChartPalette(isDark: boolean): ChartPalette {
     refLine: '#b45309',
     tooltipBg: '#ffffff',
     tooltipBorder: '#e7e5e4',
+    benefitFill: '#0d9488',
+    benefitProjectedFill: 'rgba(13, 148, 136, 0.42)',
+    benefitStroke: '#0f766e',
+    outOfPocketFill: '#475569',
+    outOfPocketProjectedFill: 'rgba(71, 85, 105, 0.38)',
   };
 }

@@ -110,6 +110,28 @@ export interface LoanCycleEvent {
   createdAt: string;
 }
 
+export interface HousingBenefitRateEntry {
+  id: string;
+  /** Effective start month in YYYY-MM format (e.g. "2026-08"). Applies to this month and onward until the next entry. */
+  effectiveMonth: string;
+  /** Monthly BAAC housing allowance amount in THB (>= 0). Default initial rate is 3,300 THB/month. */
+  monthlyAmount: number;
+  /** Note or reason for this rate (e.g. "อัตราเริ่มต้น", "เลื่อนตำแหน่งระดับ 7"). */
+  note: string;
+}
+
+export interface HousingBenefitConfig {
+  /** Whether BAAC housing benefit tracking is active. */
+  enabled: boolean;
+  /** Chronological rate adjustment history; past months always retain their historical effective rate. */
+  rateHistory: HousingBenefitRateEntry[];
+  /**
+   * Per-month claim status overrides keyed by YYYY-MM (e.g. { "2026-09": false }).
+   * Omitted or true means claimed (when an active rate applies); false means unclaimed/skipped for that month.
+   */
+  monthlyClaimOverrides: Record<string, boolean>;
+}
+
 export interface CondoLoanState {
   version: 1;
   config: LoanConfig;
@@ -119,6 +141,8 @@ export interface CondoLoanState {
   subLoans?: SubLoanAccount[];
   /** Historical log of real Retention / Refinance cycles applied to accounts. */
   loanEvents?: LoanCycleEvent[];
+  /** Optional BAAC housing / mortgage allowance (สวัสดิการค่าเช่าซื้อบ้าน/ที่อยู่อาศัย ธ.ก.ส.). Reduces Out-of-Pocket only. */
+  housingBenefit?: HousingBenefitConfig;
   expenses: CondoExpense[];
   updatedAt: string;
 }
@@ -408,4 +432,135 @@ export interface ApplyLoanCycleInput {
   recordFeeAsExpense?: boolean;
   mrtaRefundChecked?: boolean;
   note?: string;
+}
+
+export type RowBenefitIneligibleReason =
+  | 'global_disabled'
+  | 'unchecked'
+  | 'no_active_rate'
+  | 'adhoc_same_month'
+  | 'sub_loan'
+  | 'duplicate_month';
+
+export interface RowBenefitInfo {
+  /** Canonical YYYY-MM billing month for this installment/payment. */
+  benefitMonth: string;
+  /** True when this row owns the monthly BAAC housing benefit slot (scheduled installment on main condo loan). */
+  isBenefitSlot: boolean;
+  /** Applicable BAAC monthly rate in effect for this month (THB), regardless of checkbox state. */
+  applicableRate: number;
+  /** Matched rate history entry active in this month, if any. */
+  matchedRateEntry: HousingBenefitRateEntry | null;
+  /** Whether the user has monthly claim enabled for this month. */
+  isClaimed: boolean;
+  /** Effective BAAC benefit credited to this row (THB, never exceeds row.totalPaid). */
+  benefitAmount: number;
+  /** Net out-of-pocket cash paid by user: max(0, totalPaid - benefitAmount). */
+  netOutOfPocket: number;
+  /** Share (%) of this row's payment covered by BAAC benefit. */
+  benefitSharePercent: number;
+  /** Explanation when benefitAmount is 0. */
+  ineligibleReason?: RowBenefitIneligibleReason;
+}
+
+export interface MonthlyBenefitChartPoint {
+  yearMonth: string;
+  label: string;
+  fullLabel: string;
+  status: 'paid' | 'projected';
+  totalPaid: number;
+  benefitAmount: number;
+  outOfPocket: number;
+  benefitSharePercent: number;
+  applicableRate: number;
+}
+
+export interface YearlyBenefitChartPoint {
+  year: number;
+  beYear: number;
+  label: string;
+  totalPaid: number;
+  benefitAmount: number;
+  outOfPocket: number;
+  benefitSharePercent: number;
+  paidMonths: number;
+  projectedMonths: number;
+}
+
+export interface CumulativeBenefitChartPoint {
+  monthIndex: number;
+  yearMonth: string;
+  label: string;
+  fullLabel: string;
+  isActual: boolean;
+  cumulativeBenefit: number;
+  cumulativeOutOfPocket: number;
+  cumulativeTotalPaid: number;
+}
+
+export interface HousingBenefitSummary {
+  enabled: boolean;
+  /** Cumulative BAAC benefit received on paid installments up to today. */
+  cumulativeBenefit: number;
+  /** Count of paid months where BAAC benefit was received. */
+  claimedPaidMonthsCount: number;
+  /** Count of paid main-loan installments where BAAC benefit was skipped/unclaimed or 0. */
+  skippedPaidMonthsCount: number;
+  /** Current calendar year (CE, e.g. 2026). */
+  currentYear: number;
+  /** Cumulative BAAC benefit received on paid installments in currentYear (YTD). */
+  ytdBenefit: number;
+  /** Count of paid benefit-receiving months in currentYear. */
+  ytdMonthsCount: number;
+  /** Active BAAC monthly rate effective as of todayIso (0 if globally disabled or before earliest rate). */
+  currentMonthlyRate: number;
+  /** Active rate entry as of todayIso, if any. */
+  currentRateEntry: HousingBenefitRateEntry | null;
+  /** Next scheduled future rate adjustment (effectiveMonth > currentMonth), if any. */
+  nextScheduledRateEntry: HousingBenefitRateEntry | null;
+  /** Total loan cash paid so far in active scope (matches summary.totalPaid). */
+  totalLoanPaid: number;
+  /** Net cash paid out-of-pocket so far: max(0, totalLoanPaid - cumulativeBenefit). */
+  netOutOfPocket: number;
+  /** Cumulative share (%) of total paid loan covered by BAAC benefit. */
+  cumulativeCoveragePercent: number;
+  /** Reference monthly installment used for monthly coverage % comparison. */
+  referenceMonthlyInstallment: number;
+  /** Monthly BAAC benefit capped to referenceMonthlyInstallment. */
+  referenceMonthlyBenefit: number;
+  /** Monthly net out-of-pocket based on current rate vs reference monthly installment. */
+  referenceMonthlyOutOfPocket: number;
+  /** Monthly share (%) of monthly installment covered by current BAAC rate. */
+  monthlyCoveragePercent: number;
+  /** Projected future BAAC benefit over remaining unpaid installments (using current rate / scheduled rate history). */
+  projectedFutureBenefit: number;
+  /** Projected future BAAC benefit computed strictly at flat currentMonthlyRate over remaining eligible installments. */
+  projectedFutureBenefitAtCurrentRate: number;
+  /** True when future rateHistory entries exist after currentMonth and alter projectedFutureBenefit. */
+  hasFutureRateSchedule: boolean;
+  /** Number of remaining unpaid installments projected to receive BAAC benefit. */
+  remainingEligibleMonthsCount: number;
+  /** Total lifetime BAAC benefit: cumulativeBenefit + projectedFutureBenefit. */
+  projectedLifetimeBenefit: number;
+  /** Total lifetime loan payment (paid + projected remaining). */
+  projectedLifetimeTotalPaid: number;
+  /** Projected lifetime out-of-pocket: max(0, projectedLifetimeTotalPaid - projectedLifetimeBenefit). */
+  projectedLifetimeOutOfPocket: number;
+  /** Projected lifetime share (%) covered by BAAC benefit. */
+  projectedLifetimeCoveragePercent: number;
+  /** True when user is currently viewing a non-main sub-loan only (decoration / MRTA). */
+  isSubLoanOnlyView: boolean;
+}
+
+export interface HousingBenefitEvaluationResult {
+  config: HousingBenefitConfig;
+  summary: HousingBenefitSummary;
+  /** Map keyed by PortfolioScheduleRow.id (or ScheduleRow.id). */
+  rowBenefitMap: Record<string, RowBenefitInfo>;
+  /** Monthly stacked comparison series (recent paid + upcoming preview window). */
+  monthlyChart: MonthlyBenefitChartPoint[];
+  /** Full-term or multi-year stacked bar comparison series by calendar year. */
+  yearlyChart: YearlyBenefitChartPoint[];
+  /** Cumulative benefit & out-of-pocket trajectory across the loan term. */
+  cumulativeChart: CumulativeBenefitChartPoint[];
 }

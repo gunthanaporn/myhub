@@ -42,6 +42,7 @@ import {
 import { TAX_DEDUCTION_CAP_THB } from '@/lib/condoloan/engine';
 import type {
   AccountProjectionEntry,
+  HousingBenefitEvaluationResult,
   LoanAccountCategory,
   PortfolioChartPoint,
   PortfolioProjectionResult,
@@ -49,22 +50,29 @@ import type {
   SubLoanCategory,
 } from '@/lib/condoloan/types';
 import {
+  formatBaht,
   formatPercent,
   formatThb,
   formatThbCompact,
   getChartPalette,
   LOAN_ACCOUNT_META,
 } from './formatters';
+import {
+  HousingBenefitChartCard,
+  HousingBenefitSummaryCard,
+} from './HousingBenefitSection';
 
 interface DashboardTabProps {
   selectedAccountId: 'all' | string;
   portfolio: PortfolioProjectionResult;
   activeEntry: AccountProjectionEntry | null;
+  benefitEvaluation: HousingBenefitEvaluationResult;
   onSelectAccount: (accountId: 'all' | string) => void;
   onAddSubLoan: (category: SubLoanCategory) => void;
   onRecordNextPayment: (accountId: string, row: ScheduleRow) => void;
   onRecordAllDueThisCycle: (items: Array<{ accountId: string; row: ScheduleRow }>) => void;
   onOpenAdHocModal: (accountId?: string) => void;
+  onOpenBenefitModal: () => void;
   onGoToSchedule: () => void;
   onGoToSimulator: () => void;
 }
@@ -162,11 +170,13 @@ export function DashboardTab({
   selectedAccountId,
   portfolio,
   activeEntry,
+  benefitEvaluation,
   onSelectAccount,
   onAddSubLoan,
   onRecordNextPayment,
   onRecordAllDueThisCycle,
   onOpenAdHocModal,
+  onOpenBenefitModal,
   onGoToSchedule,
   onGoToSimulator,
 }: DashboardTabProps) {
@@ -721,6 +731,16 @@ export function DashboardTab({
         </article>
       </section>
 
+      {/* BAAC Housing Benefit Summary KPI Section */}
+      <HousingBenefitSummaryCard
+        evaluation={benefitEvaluation}
+        isCombinedView={isCombinedView}
+        onOpenManageModal={onOpenBenefitModal}
+        onSwitchToMainOrAll={() =>
+          onSelectAccount(portfolio.accounts.length > 1 ? 'all' : 'main')
+        }
+      />
+
       {/* Refinance Milestone Countdown Banner */}
       <Reveal delay={40}>
         <section
@@ -943,6 +963,34 @@ export function DashboardTab({
                       <div className="mt-1 text-2xl font-bold tabular-nums text-stone-900 dark:text-slate-50">
                         ฿{formatThb(totalCombinedNextDue, 2)}
                       </div>
+                      {benefitEvaluation.summary.enabled &&
+                        benefitEvaluation.summary.referenceMonthlyBenefit > 0 && (
+                          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 border-t border-stone-200/70 pt-1.5 text-[11px] tabular-nums dark:border-slate-700/70">
+                            <span className="text-teal-700 dark:text-teal-300">
+                              สวัสดิการ ธ.ก.ส. -
+                              {formatBaht(
+                                Math.min(
+                                  benefitEvaluation.summary.referenceMonthlyBenefit,
+                                  totalCombinedNextDue
+                                )
+                              )}
+                            </span>
+                            <span className="font-semibold text-stone-800 dark:text-slate-100">
+                              จ่ายเองสุทธิ{' '}
+                              {formatBaht(
+                                Math.max(
+                                  0,
+                                  totalCombinedNextDue -
+                                    Math.min(
+                                      benefitEvaluation.summary.referenceMonthlyBenefit,
+                                      totalCombinedNextDue
+                                    )
+                                ),
+                                2
+                              )}
+                            </span>
+                          </div>
+                        )}
                     </div>
 
                     <div className="space-y-2">
@@ -1078,6 +1126,27 @@ export function DashboardTab({
                         ฿{formatThb(summary.nextDueRow.principalPaid, 2)}
                       </span>
                     </div>
+                    {(() => {
+                      const nextRowBenefit =
+                        benefitEvaluation.rowBenefitMap[
+                          `${currentAccount.id}:${summary.nextDueRow.id}`
+                        ];
+                      if (!nextRowBenefit || nextRowBenefit.benefitAmount <= 0) return null;
+                      return (
+                        <div className="mt-2 space-y-1 rounded-xl border border-teal-200/70 bg-teal-50/55 px-3 py-2 text-[11px] dark:border-teal-900/60 dark:bg-teal-950/30">
+                          <div className="flex items-center justify-between text-teal-800 dark:text-teal-300">
+                            <span>สวัสดิการ ธ.ก.ส. งวดนี้</span>
+                            <span className="font-bold">
+                              -{formatBaht(nextRowBenefit.benefitAmount, 2)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between font-semibold text-stone-900 dark:text-slate-100">
+                            <span>จ่ายเองสุทธิ (Out-of-Pocket)</span>
+                            <span>{formatBaht(nextRowBenefit.netOutOfPocket, 2)}</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {summary.overdueCount > 0 && (
@@ -1116,6 +1185,9 @@ export function DashboardTab({
           </section>
         </div>
       </Reveal>
+
+      {/* BAAC Housing Benefit vs Net Out-of-Pocket Comparison Chart */}
+      <HousingBenefitChartCard evaluation={benefitEvaluation} />
     </div>
   );
 }

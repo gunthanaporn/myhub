@@ -2,20 +2,23 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  Building2,
   ChevronLeft,
   ChevronRight,
   Download,
   Pencil,
   Plus,
   ReceiptText,
+  Settings2,
   Sparkles,
 } from 'lucide-react';
 import { formatThaiDate } from '@/lib/condoloan/dates';
 import type {
+  HousingBenefitEvaluationResult,
   LoanProjectionSummary,
   PortfolioScheduleRow,
 } from '@/lib/condoloan/types';
-import { formatPercent, formatThb, LOAN_ACCOUNT_META } from './formatters';
+import { formatBaht, formatPercent, formatThb, LOAN_ACCOUNT_META } from './formatters';
 
 type ScheduleFilter = 'recent' | 'paid' | 'unpaid' | 'extra' | 'all';
 
@@ -26,25 +29,34 @@ const RECENT_UNPAID_WINDOW = 18;
 interface PaymentTrackerTabProps {
   rows: PortfolioScheduleRow[];
   summary: LoanProjectionSummary;
+  benefitEvaluation: HousingBenefitEvaluationResult;
   showAccountColumn: boolean;
   onEditScheduled: (accountId: string, row: PortfolioScheduleRow) => void;
   onEditAdHoc: (accountId: string, adHocId: string) => void;
   onOpenNewAdHoc: () => void;
+  onToggleMonthlyBenefit: (yearMonth: string, nextClaimed: boolean) => void;
+  onOpenBenefitModal: () => void;
   onExportCsv: () => void;
 }
 
 export function PaymentTrackerTab({
   rows,
   summary,
+  benefitEvaluation,
   showAccountColumn,
   onEditScheduled,
   onEditAdHoc,
   onOpenNewAdHoc,
+  onToggleMonthlyBenefit,
+  onOpenBenefitModal,
   onExportCsv,
 }: PaymentTrackerTabProps) {
   const [filter, setFilter] = useState<ScheduleFilter>('recent');
   const [selectedYear, setSelectedYear] = useState<string>('all');
   const [page, setPage] = useState(1);
+
+  const showBenefitColumns = !benefitEvaluation.summary.isSubLoanOnlyView;
+  const { summary: benefitSummary, rowBenefitMap } = benefitEvaluation;
 
   const availableYears = useMemo(() => {
     const set = new Set<string>();
@@ -105,12 +117,15 @@ export function PaymentTrackerTab({
     setPage(1);
   };
 
+  const desktopColCount =
+    13 + (showAccountColumn ? 1 : 0) + (showBenefitColumns ? 2 : 0);
+
   return (
     <div className="space-y-4">
       {/* Compact Stats & Action Toolbar */}
       <section className="surface-card-warm rounded-2xl p-4 sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs tabular-nums">
             <div>
               <span className="text-stone-500 dark:text-slate-400">ชำระแล้ว: </span>
               <strong className="text-stone-900 dark:text-slate-100">
@@ -131,9 +146,33 @@ export function PaymentTrackerTab({
                 ฿{formatThb(summary.remainingPrincipal, 2)}
               </strong>
             </div>
+            {showBenefitColumns && (
+              <>
+                <div className="inline-flex items-center gap-1 rounded-lg bg-teal-50/85 px-2 py-0.5 text-teal-800 dark:bg-teal-950/50 dark:text-teal-300">
+                  <Building2 className="h-3 w-3 shrink-0" />
+                  <span>สวัสดิการ ธ.ก.ส. สะสม: </span>
+                  <strong>{formatBaht(benefitSummary.cumulativeBenefit)}</strong>
+                </div>
+                <div>
+                  <span className="text-stone-500 dark:text-slate-400">จ่ายเองสุทธิสะสม: </span>
+                  <strong className="text-stone-900 dark:text-slate-100">
+                    {formatBaht(benefitSummary.netOutOfPocket)}
+                  </strong>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              id="schedule-manage-benefit-btn"
+              onClick={onOpenBenefitModal}
+              className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-teal-200/90 bg-teal-50/80 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100/80 dark:border-teal-800/70 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-900/50"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              จัดการสวัสดิการ ธ.ก.ส.
+            </button>
             <button
               type="button"
               id="schedule-add-adhoc-btn"
@@ -218,6 +257,12 @@ export function PaymentTrackerTab({
           pageRows.map((row, idx) => {
             const isAdHoc = row.kind === 'adhoc';
             const accMeta = LOAN_ACCOUNT_META[row.accountCategory];
+            const rowBenefit = rowBenefitMap[row.id];
+            const canToggleBenefit =
+              Boolean(rowBenefit?.isBenefitSlot) &&
+              benefitSummary.enabled &&
+              (rowBenefit?.applicableRate ?? 0) > 0;
+
             return (
               <article
                 key={row.id}
@@ -317,6 +362,58 @@ export function PaymentTrackerTab({
                   </div>
                 </div>
 
+                {/* Mobile BAAC Benefit & Net Out-of-Pocket Strip */}
+                {showBenefitColumns && rowBenefit && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-teal-200/70 bg-teal-50/45 px-3 py-2 text-[11px] tabular-nums dark:border-teal-900/50 dark:bg-teal-950/25">
+                    {rowBenefit.isBenefitSlot ? (
+                      <label className="flex cursor-pointer items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          disabled={!canToggleBenefit}
+                          checked={rowBenefit.isClaimed}
+                          onChange={(e) =>
+                            onToggleMonthlyBenefit(rowBenefit.benefitMonth, e.target.checked)
+                          }
+                          aria-label={`รับสวัสดิการ ธ.ก.ส. งวดที่ ${row.installmentNumber}`}
+                          className="h-3.5 w-3.5 shrink-0 rounded border-stone-300 accent-teal-600 disabled:opacity-40"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-teal-800 dark:text-teal-300">
+                            ธ.ก.ส.:{' '}
+                            {rowBenefit.benefitAmount > 0
+                              ? `${formatBaht(rowBenefit.benefitAmount)} (${formatPercent(rowBenefit.benefitSharePercent, 1)})`
+                              : '0 บาท'}
+                          </div>
+                          <div className="text-[10px] text-stone-500 dark:text-slate-400">
+                            {rowBenefit.applicableRate > 0
+                              ? `อัตรา ${formatThb(rowBenefit.applicableRate)} บ./ด.${
+                                  !rowBenefit.isClaimed && benefitSummary.enabled
+                                    ? ' · ไม่เบิกงวดนี้'
+                                    : ''
+                                }`
+                              : 'ยังไม่เริ่มรับสิทธิ์'}
+                          </div>
+                        </div>
+                      </label>
+                    ) : (
+                      <div className="text-[10px] text-stone-500 dark:text-slate-400">
+                        {rowBenefit.ineligibleReason === 'adhoc_same_month'
+                          ? 'สวัสดิการ ธ.ก.ส. รวมในงวดประจำเดือนแล้ว'
+                          : 'สวัสดิการ ธ.ก.ส. เฉพาะสินเชื่อคอนโดหลัก'}
+                      </div>
+                    )}
+
+                    <div className="shrink-0 text-right">
+                      <div className="text-[10px] text-stone-500 dark:text-slate-400">
+                        จ่ายเองสุทธิ
+                      </div>
+                      <div className="font-bold text-stone-900 dark:text-slate-100">
+                        {formatBaht(rowBenefit.netOutOfPocket, 2)}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {row.note && (
                   <p className="mt-2 text-[11px] text-stone-500 dark:text-slate-400">
                     หมายเหตุ: {row.note}
@@ -368,7 +465,13 @@ export function PaymentTrackerTab({
         <div className="overflow-x-auto">
           <table
             className={`w-full border-collapse text-left text-xs ${
-              showAccountColumn ? 'min-w-[1160px]' : 'min-w-[1040px]'
+              showBenefitColumns
+                ? showAccountColumn
+                  ? 'min-w-[1400px]'
+                  : 'min-w-[1280px]'
+                : showAccountColumn
+                  ? 'min-w-[1160px]'
+                  : 'min-w-[1040px]'
             }`}
           >
             <thead>
@@ -382,6 +485,14 @@ export function PaymentTrackerTab({
                 <th className="px-3 py-3 text-right">ค่างวดปกติ</th>
                 <th className="px-3 py-3 text-right">ยอดโปะเพิ่ม</th>
                 <th className="px-3 py-3 text-right">รวมจ่ายจริง</th>
+                {showBenefitColumns && (
+                  <>
+                    <th className="px-3 py-3 text-right text-teal-700 dark:text-teal-300">
+                      สวัสดิการ ธ.ก.ส.
+                    </th>
+                    <th className="px-3 py-3 text-right">จ่ายเองสุทธิ</th>
+                  </>
+                )}
                 <th className="px-3 py-3 text-right">ตัดดอกเบี้ย</th>
                 <th className="px-3 py-3 text-right">ตัดเงินต้น</th>
                 <th className="px-3 py-3 text-right">
@@ -395,7 +506,7 @@ export function PaymentTrackerTab({
               {pageRows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={showAccountColumn ? 14 : 13}
+                    colSpan={desktopColCount}
                     className="px-4 py-10 text-center text-sm text-stone-400 dark:text-slate-500"
                   >
                     ไม่พบรายการตามตัวกรองที่เลือก
@@ -405,6 +516,11 @@ export function PaymentTrackerTab({
                 pageRows.map((row) => {
                   const isAdHoc = row.kind === 'adhoc';
                   const accMeta = LOAN_ACCOUNT_META[row.accountCategory];
+                  const rowBenefit = rowBenefitMap[row.id];
+                  const canToggleBenefit =
+                    Boolean(rowBenefit?.isBenefitSlot) &&
+                    benefitSummary.enabled &&
+                    (rowBenefit?.applicableRate ?? 0) > 0;
 
                   return (
                     <tr
@@ -484,6 +600,69 @@ export function PaymentTrackerTab({
                       <td className="px-3 py-3 text-right whitespace-nowrap font-semibold text-stone-900 dark:text-slate-100">
                         ฿{formatThb(row.totalPaid, 2)}
                       </td>
+                      {showBenefitColumns && (
+                        <>
+                          <td className="px-3 py-3 text-right whitespace-nowrap">
+                            {rowBenefit?.isBenefitSlot ? (
+                              <div className="inline-flex flex-col items-end">
+                                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                                  <input
+                                    type="checkbox"
+                                    disabled={!canToggleBenefit}
+                                    checked={rowBenefit.isClaimed}
+                                    onChange={(e) =>
+                                      onToggleMonthlyBenefit(
+                                        rowBenefit.benefitMonth,
+                                        e.target.checked
+                                      )
+                                    }
+                                    title={
+                                      canToggleBenefit
+                                        ? 'ติ๊กเปิด/ปิดการรับสวัสดิการ ธ.ก.ส. ในงวดนี้'
+                                        : 'ยังไม่มีอัตราที่มีผลหรือปิดใช้งานชั่วคราว'
+                                    }
+                                    aria-label={`สถานะรับสวัสดิการ ธ.ก.ส. งวดที่ ${row.installmentNumber}`}
+                                    className="h-3.5 w-3.5 rounded border-stone-300 accent-teal-600 disabled:opacity-35"
+                                  />
+                                  <span
+                                    className={`font-semibold ${
+                                      rowBenefit.benefitAmount > 0
+                                        ? 'text-teal-700 dark:text-teal-300'
+                                        : 'text-stone-400 dark:text-slate-500'
+                                    }`}
+                                  >
+                                    {rowBenefit.benefitAmount > 0
+                                      ? formatBaht(rowBenefit.benefitAmount, 2)
+                                      : '0 บาท'}
+                                  </span>
+                                </label>
+                                <span className="text-[10px] text-stone-400 dark:text-slate-500">
+                                  {rowBenefit.applicableRate > 0
+                                    ? rowBenefit.isClaimed
+                                      ? `เรต ${formatThb(rowBenefit.applicableRate)} บ./ด. · ${formatPercent(rowBenefit.benefitSharePercent, 1)}`
+                                      : `เรต ${formatThb(rowBenefit.applicableRate)} บ./ด. · ไม่เบิก`
+                                    : 'ยังไม่เริ่มรับสิทธิ์'}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="text-stone-400 dark:text-slate-500">
+                                <div>-</div>
+                                <div className="text-[10px]">
+                                  {rowBenefit?.ineligibleReason === 'adhoc_same_month'
+                                    ? 'รวมในงวดหลัก'
+                                    : 'เฉพาะคอนโดหลัก'}
+                                </div>
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-right whitespace-nowrap font-bold text-stone-900 dark:text-slate-100">
+                            {formatBaht(
+                              rowBenefit ? rowBenefit.netOutOfPocket : row.totalPaid,
+                              2
+                            )}
+                          </td>
+                        </>
+                      )}
                       <td className="px-3 py-3 text-right whitespace-nowrap text-amber-700 dark:text-amber-400">
                         <div>฿{formatThb(row.interestPaid, 2)}</div>
                         {row.isInterestOverridden && (

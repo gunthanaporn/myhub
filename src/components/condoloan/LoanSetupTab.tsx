@@ -308,7 +308,7 @@ export function LoanSetupTab({
             ส่งออกข้อมูล / สำรองและกู้คืน (Export &amp; Backup)
           </h2>
           <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
-            ไฟล์ CSV รองรับภาษาไทยเปิดใน Excel ได้ทันที และไฟล์ JSON สำรองข้อมูลครบทุกบัญชี (คอนโดหลัก + ตกแต่งเพิ่ม + ประกัน MRTA)
+            ไฟล์ CSV รองรับภาษาไทยเปิดใน Excel ได้ทันที และไฟล์ JSON สำรองข้อมูลครบทุกบัญชี (คอนโดหลัก + ตกแต่งเพิ่ม + ประกัน MRTA + สวัสดิการ ธ.ก.ส.)
           </p>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

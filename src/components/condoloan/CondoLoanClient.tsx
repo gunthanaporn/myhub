@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   ArrowLeft,
+  Building2,
   Calculator,
   CloudCheck,
   CloudOff,
@@ -23,6 +24,11 @@ import {
   Table2,
 } from 'lucide-react';
 import { formatMonthsToThaiDuration, getBangkokTodayIso } from '@/lib/condoloan/dates';
+import {
+  createDefaultHousingBenefitConfig,
+  evaluateHousingBenefit,
+  getEffectiveHousingBenefitConfig,
+} from '@/lib/condoloan/benefit';
 import {
   applyLoanCycleAction,
   calculatePortfolioProjection,
@@ -46,6 +52,7 @@ import type {
   ApplyLoanCycleInput,
   CondoExpense,
   CondoLoanState,
+  HousingBenefitConfig,
   LoanConfig,
   PortfolioScheduleRow,
   ScheduleRow,
@@ -56,6 +63,7 @@ import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 import { DashboardTab } from './DashboardTab';
 import { ExpensesTab } from './ExpensesTab';
 import { formatThbCompact, LOAN_ACCOUNT_META } from './formatters';
+import { HousingBenefitModal } from './HousingBenefitModal';
 import { LoanSetupTab } from './LoanSetupTab';
 import { PaymentModal, type PaymentModalTarget } from './PaymentModal';
 import { PaymentTrackerTab } from './PaymentTrackerTab';
@@ -152,6 +160,7 @@ export function CondoLoanClient({
     initialAccountId && initialAccountId !== 'all' ? initialAccountId : MAIN_LOAN_ACCOUNT_ID
   );
   const [modalTarget, setModalTarget] = useState<PaymentModalTarget | null>(null);
+  const [benefitModalOpen, setBenefitModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [syncState, setSyncState] = useState<'local' | 'saving' | 'synced' | 'error'>(() => {
     if (mode === 'authenticated' && cloudLoadError) return 'error';
@@ -406,6 +415,37 @@ export function CondoLoanClient({
     }));
   }, [effectiveSelectedAccountId, portfolio.rows, portfolio.accounts, activeEntry]);
 
+  const referenceMonthlyInstallment = useMemo(() => {
+    if (effectiveSelectedAccountId === 'all' && hasSubLoans) {
+      return portfolio.summary.totalScheduledMonthlyPayment;
+    }
+    const entry = activeEntry ?? portfolio.accounts[0];
+    return entry.projection.summary.nextDueRow &&
+      entry.projection.summary.nextDueRow.scheduledPayment > 0
+      ? entry.projection.summary.nextDueRow.scheduledPayment
+      : entry.account.config.scheduledPayment;
+  }, [effectiveSelectedAccountId, hasSubLoans, portfolio, activeEntry]);
+
+  const benefitEvaluation = useMemo(
+    () =>
+      evaluateHousingBenefit({
+        state,
+        rows: scopedScheduleRows,
+        summary: activeSummary,
+        selectedAccountId: effectiveSelectedAccountId,
+        referenceMonthlyInstallment,
+        todayIso,
+      }),
+    [
+      state,
+      scopedScheduleRows,
+      activeSummary,
+      effectiveSelectedAccountId,
+      referenceMonthlyInstallment,
+      todayIso,
+    ]
+  );
+
   const navigateTab = useCallback(
     (nextTab: CondoLoanTab) => {
       if (nextTab === activeTab) return;
@@ -495,33 +535,94 @@ export function CondoLoanClient({
         totalPaid: number;
         actualInterestPaid?: number | null;
         note: string;
+        benefitClaim?: {
+          yearMonth: string;
+          isClaimed: boolean;
+        };
       }
     ) => {
       const accLabel =
         (stateRef.current.subLoans?.length ?? 0) > 0 ? ` (${getAccountName(accountId)})` : '';
-      void persistState(
-        (prev) =>
-          updateAccountInState(prev, accountId, (acc) => ({
-            ...acc,
-            scheduledPayments: {
-              ...acc.scheduledPayments,
-              [payload.installmentNumber]: {
-                installmentNumber: payload.installmentNumber,
-                isPaid: true,
-                paidDate: payload.paidDate,
-                totalPaid: payload.totalPaid,
-                ...(payload.actualInterestPaid !== undefined &&
-                payload.actualInterestPaid !== null
-                  ? { actualInterestPaid: payload.actualInterestPaid }
-                  : {}),
-                note: payload.note,
-              },
+      void persistState((prev) => {
+        let next = updateAccountInState(prev, accountId, (acc) => ({
+          ...acc,
+          scheduledPayments: {
+            ...acc.scheduledPayments,
+            [payload.installmentNumber]: {
+              installmentNumber: payload.installmentNumber,
+              isPaid: true,
+              paidDate: payload.paidDate,
+              totalPaid: payload.totalPaid,
+              ...(payload.actualInterestPaid !== undefined &&
+              payload.actualInterestPaid !== null
+                ? { actualInterestPaid: payload.actualInterestPaid }
+                : {}),
+              note: payload.note,
             },
-          })),
-        `บันทึกการชำระงวดที่ ${payload.installmentNumber}${accLabel} และคำนวณยอดคงเหลือใหม่แล้ว`
-      );
+          },
+        }));
+
+        if (payload.benefitClaim) {
+          const currentBenefit = getEffectiveHousingBenefitConfig(next);
+          const nextOverrides = { ...currentBenefit.monthlyClaimOverrides };
+          if (payload.benefitClaim.isClaimed) {
+            delete nextOverrides[payload.benefitClaim.yearMonth];
+          } else {
+            nextOverrides[payload.benefitClaim.yearMonth] = false;
+          }
+          next = {
+            ...next,
+            housingBenefit: {
+              ...currentBenefit,
+              monthlyClaimOverrides: nextOverrides,
+            },
+          };
+        }
+
+        return next;
+      }, `บันทึกการชำระงวดที่ ${payload.installmentNumber}${accLabel} และคำนวณยอดคงเหลือใหม่แล้ว`);
     },
     [persistState, getAccountName]
+  );
+
+  const handleSaveHousingBenefit = useCallback(
+    (nextBenefit: HousingBenefitConfig) => {
+      void persistState(
+        (prev) => ({
+          ...prev,
+          housingBenefit: nextBenefit,
+        }),
+        'บันทึกการตั้งค่าสวัสดิการ ธ.ก.ส. และคำนวณยอดจ่ายเองสุทธิใหม่แล้ว'
+      );
+    },
+    [persistState]
+  );
+
+  const handleToggleMonthlyBenefit = useCallback(
+    (yearMonth: string, nextClaimed: boolean) => {
+      void persistState(
+        (prev) => {
+          const currentBenefit = getEffectiveHousingBenefitConfig(prev);
+          const nextOverrides = { ...currentBenefit.monthlyClaimOverrides };
+          if (nextClaimed) {
+            delete nextOverrides[yearMonth];
+          } else {
+            nextOverrides[yearMonth] = false;
+          }
+          return {
+            ...prev,
+            housingBenefit: {
+              ...currentBenefit,
+              monthlyClaimOverrides: nextOverrides,
+            },
+          };
+        },
+        nextClaimed
+          ? 'เปิดรับสวัสดิการ ธ.ก.ส. ในงวดนี้แล้ว'
+          : 'ปิดการรับสวัสดิการ ธ.ก.ส. ในงวดนี้แล้ว'
+      );
+    },
+    [persistState]
   );
 
   const handleRecordAllDueThisCycle = useCallback(
@@ -786,6 +887,7 @@ export function CondoLoanClient({
       },
       scheduledPayments: {},
       adHocPayments: [],
+      housingBenefit: createDefaultHousingBenefitConfig({ startDate: todayIso }),
       expenses: [],
       updatedAt: new Date().toISOString(),
     };
@@ -802,7 +904,10 @@ export function CondoLoanClient({
     const csv = exportScheduleToCsv(
       effectiveSelectedAccountId === 'all' && hasSubLoans
         ? portfolio.rows
-        : (activeEntry ?? portfolio.accounts[0]).projection.rows
+        : (activeEntry ?? portfolio.accounts[0]).projection.rows,
+      benefitEvaluation.summary.isSubLoanOnlyView
+        ? undefined
+        : benefitEvaluation.rowBenefitMap
     );
     const suffix =
       effectiveSelectedAccountId === 'all' && hasSubLoans
@@ -820,6 +925,7 @@ export function CondoLoanClient({
     portfolio.rows,
     portfolio.accounts,
     activeEntry,
+    benefitEvaluation,
     todayIso,
     showToast,
   ]);
@@ -963,6 +1069,16 @@ export function CondoLoanClient({
               )}
             </span>
           )}
+
+          <button
+            type="button"
+            id="header-manage-benefit-btn"
+            onClick={() => setBenefitModalOpen(true)}
+            className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-teal-200/90 bg-teal-50/85 px-3 py-2 text-xs font-semibold text-teal-800 shadow-2xs hover:bg-teal-100/80 dark:border-teal-800/70 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-900/50"
+          >
+            <Building2 className="h-3.5 w-3.5" />
+            จัดการสวัสดิการ ธ.ก.ส.
+          </button>
 
           <button
             type="button"
@@ -1187,11 +1303,13 @@ export function CondoLoanClient({
             selectedAccountId={effectiveSelectedAccountId}
             portfolio={portfolio}
             activeEntry={activeEntry}
+            benefitEvaluation={benefitEvaluation}
             onSelectAccount={handleSelectAccount}
             onAddSubLoan={handleAddSubLoan}
             onRecordNextPayment={openScheduledModal}
             onRecordAllDueThisCycle={handleRecordAllDueThisCycle}
             onOpenAdHocModal={openNewAdHocModal}
+            onOpenBenefitModal={() => setBenefitModalOpen(true)}
             onGoToSchedule={() => navigateTab('schedule')}
             onGoToSimulator={() => navigateTab('simulator')}
           />
@@ -1201,10 +1319,13 @@ export function CondoLoanClient({
           <PaymentTrackerTab
             rows={scopedScheduleRows}
             summary={activeSummary}
+            benefitEvaluation={benefitEvaluation}
             showAccountColumn={effectiveSelectedAccountId === 'all' && hasSubLoans}
             onEditScheduled={openScheduledModal}
             onEditAdHoc={openEditAdHocModal}
             onOpenNewAdHoc={() => openNewAdHocModal()}
+            onToggleMonthlyBenefit={handleToggleMonthlyBenefit}
+            onOpenBenefitModal={() => setBenefitModalOpen(true)}
             onExportCsv={handleExportScheduleCsv}
           />
         )}
@@ -1266,6 +1387,17 @@ export function CondoLoanClient({
         onUnmarkScheduled={handleUnmarkScheduled}
         onSaveAdHoc={handleSaveAdHoc}
         onDeleteAdHoc={handleDeleteAdHoc}
+      />
+
+      {/* BAAC Housing Benefit Management Modal */}
+      <HousingBenefitModal
+        isOpen={benefitModalOpen}
+        config={benefitEvaluation.config}
+        mainLoanConfig={state.config}
+        mainScheduleRows={portfolio.accounts[0]?.projection.rows ?? []}
+        todayIso={todayIso}
+        onClose={() => setBenefitModalOpen(false)}
+        onSave={handleSaveHousingBenefit}
       />
     </div>
   );

@@ -221,6 +221,18 @@ export function createDefaultMockState(): CondoLoanState {
         note: 'โปะกลางเดือน ตัดต้นเพิ่ม',
       },
     ],
+    housingBenefit: {
+      enabled: true,
+      rateHistory: [
+        {
+          id: 'baac-rate-initial',
+          effectiveMonth: '2026-07',
+          monthlyAmount: 3_300,
+          note: 'อัตราเริ่มต้น',
+        },
+      ],
+      monthlyClaimOverrides: {},
+    },
     expenses: [
       {
         id: 'exp-sample-1',

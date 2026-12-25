@@ -791,3 +791,295 @@ describe('CondoLoan multi-account (decoration + MRTA insurance sub-loans)', () =
     assert.equal(restored.loanEvents![0].mrtaRefundChecked, true);
   });
 });
+
+describe('CondoLoan BAAC housing benefit (สวัสดิการค่าเช่าซื้อบ้าน ธ.ก.ส.)', () => {
+  it('computes accurate default 3,300 THB/month KPIs, YTD, out-of-pocket, coverage %, and never double-counts ad-hoc payments', async () => {
+    const { evaluateHousingBenefit } = await import('../condoloan/benefit.ts');
+    const { calculatePortfolioProjection } = await import('../condoloan/engine.ts');
+
+    const state = createDefaultMockState();
+    const portfolio = calculatePortfolioProjection(state, '2026-12-25');
+    const evalRes = evaluateHousingBenefit({
+      state,
+      rows: portfolio.rows,
+      summary: portfolio.summary,
+      selectedAccountId: 'main',
+      referenceMonthlyInstallment: 11_000,
+      todayIso: '2026-12-25',
+    });
+
+    // Mock state paid: 11k + 11k + 31k + 30k (ad-hoc Nov 10) + 11k (Nov 25) = 94,000 THB across 4 months
+    assert.equal(evalRes.summary.enabled, true);
+    assert.equal(evalRes.summary.currentMonthlyRate, 3_300);
+    assert.equal(evalRes.summary.claimedPaidMonthsCount, 4);
+    assert.equal(evalRes.summary.cumulativeBenefit, 13_200);
+    assert.equal(evalRes.summary.ytdBenefit, 13_200);
+    assert.equal(evalRes.summary.ytdMonthsCount, 4);
+    assert.equal(evalRes.summary.totalLoanPaid, 94_000);
+    assert.equal(evalRes.summary.netOutOfPocket, 80_800);
+    assert.equal(evalRes.summary.monthlyCoveragePercent, 30);
+    assert.equal(evalRes.summary.referenceMonthlyOutOfPocket, 7_700);
+    assert.equal(evalRes.summary.cumulativeCoveragePercent, 14.04);
+
+    // Ad-hoc payment row in Nov must receive 0 benefit so Nov isn't double-counted
+    const adhocRow = portfolio.rows.find((r) => r.kind === 'adhoc')!;
+    const adhocBenefit = evalRes.rowBenefitMap[adhocRow.id];
+    assert.equal(adhocBenefit.benefitAmount, 0);
+    assert.equal(adhocBenefit.netOutOfPocket, 30_000);
+    assert.equal(adhocBenefit.ineligibleReason, 'adhoc_same_month');
+
+    // Scheduled installment #3 (31,000 THB) gets 3,300 -> 27,700 out-of-pocket (10.65%)
+    const inst3Row = portfolio.rows.find((r) => r.installmentNumber === 3)!;
+    const inst3Benefit = evalRes.rowBenefitMap[inst3Row.id];
+    assert.equal(inst3Benefit.benefitAmount, 3_300);
+    assert.equal(inst3Benefit.netOutOfPocket, 27_700);
+    assert.equal(inst3Benefit.benefitSharePercent, 10.65);
+
+    // Projected future benefit covers remaining installments
+    assert.ok(evalRes.summary.remainingEligibleMonthsCount > 100);
+    assert.ok(evalRes.summary.projectedFutureBenefit > 300_000);
+    assert.equal(
+      evalRes.summary.projectedLifetimeBenefit,
+      Math.round((evalRes.summary.cumulativeBenefit + evalRes.summary.projectedFutureBenefit) * 100) /
+        100
+    );
+
+    // Chart data sanity
+    assert.ok(evalRes.monthlyChart.length > 0 && evalRes.monthlyChart.length <= 12);
+    assert.ok(evalRes.yearlyChart.length > 5);
+    assert.ok(evalRes.cumulativeChart.length > 5);
+  });
+
+  it('preserves historical rates when adding a future promotion increase and supports per-month toggles & mid-way start', async () => {
+    const { evaluateHousingBenefit } = await import('../condoloan/benefit.ts');
+    const { calculatePortfolioProjection } = await import('../condoloan/engine.ts');
+
+    const state = createDefaultMockState();
+    // Initial 3,300 from 2026-08, promoted to 5,000 from 2026-11, and skipped claiming in 2026-09
+    state.housingBenefit = {
+      enabled: true,
+      rateHistory: [
+        { id: 'r1', effectiveMonth: '2026-08', monthlyAmount: 3_300, note: 'อัตราเริ่มต้น' },
+        { id: 'r2', effectiveMonth: '2026-11', monthlyAmount: 5_000, note: 'เลื่อนตำแหน่งระดับ 6' },
+      ],
+      monthlyClaimOverrides: {
+        '2026-09': false,
+      },
+    };
+
+    const portfolio = calculatePortfolioProjection(state, '2026-12-25');
+    const evalRes = evaluateHousingBenefit({
+      state,
+      rows: portfolio.rows,
+      summary: portfolio.summary,
+      selectedAccountId: 'main',
+      todayIso: '2026-12-25',
+    });
+
+    const inst1 = evalRes.rowBenefitMap['main:sched-1']; // 2026-08 -> 3,300
+    const inst2 = evalRes.rowBenefitMap['main:sched-2']; // 2026-09 -> unchecked -> 0 (applicable rate still 3,300)
+    const inst3 = evalRes.rowBenefitMap['main:sched-3']; // 2026-10 -> 3,300 (historical untouched!)
+    const inst4 = evalRes.rowBenefitMap['main:sched-4']; // 2026-11 -> 5,000 (new promoted rate!)
+
+    assert.equal(inst1.benefitAmount, 3_300);
+    assert.equal(inst2.applicableRate, 3_300);
+    assert.equal(inst2.isClaimed, false);
+    assert.equal(inst2.benefitAmount, 0);
+    assert.equal(inst2.netOutOfPocket, 11_000);
+    assert.equal(inst3.benefitAmount, 3_300);
+    assert.equal(inst4.applicableRate, 5_000);
+    assert.equal(inst4.benefitAmount, 5_000);
+    assert.equal(inst4.netOutOfPocket, 6_000);
+
+    // Cumulative paid benefit = 3,300 + 0 + 3,300 + 5,000 = 11,600
+    assert.equal(evalRes.summary.cumulativeBenefit, 11_600);
+    assert.equal(evalRes.summary.claimedPaidMonthsCount, 3);
+    assert.equal(evalRes.summary.skippedPaidMonthsCount, 1);
+    assert.equal(evalRes.summary.currentMonthlyRate, 5_000);
+    assert.equal(evalRes.summary.netOutOfPocket, 94_000 - 11_600);
+
+    // Mid-way start: first rate begins 2026-10 -> Aug & Sep receive 0 automatically
+    state.housingBenefit = {
+      enabled: true,
+      rateHistory: [
+        { id: 'r-mid', effectiveMonth: '2026-10', monthlyAmount: 3_300, note: 'เริ่มรับกลางทาง' },
+      ],
+      monthlyClaimOverrides: {},
+    };
+    const midRes = evaluateHousingBenefit({
+      state,
+      rows: portfolio.rows,
+      summary: portfolio.summary,
+      selectedAccountId: 'main',
+      todayIso: '2026-12-25',
+    });
+    assert.equal(midRes.rowBenefitMap['main:sched-1'].benefitAmount, 0);
+    assert.equal(midRes.rowBenefitMap['main:sched-2'].benefitAmount, 0);
+    assert.equal(midRes.rowBenefitMap['main:sched-3'].benefitAmount, 3_300);
+    assert.equal(midRes.rowBenefitMap['main:sched-4'].benefitAmount, 3_300);
+    assert.equal(midRes.summary.cumulativeBenefit, 6_600);
+  });
+
+  it('validates against negative rates and duplicate effective months while allowing editing existing entries', async () => {
+    const { validateHousingBenefitRateInput, validateHousingBenefitRates } = await import(
+      '../condoloan/benefit.ts'
+    );
+
+    const existing = [
+      { id: 'r1', effectiveMonth: '2026-08', monthlyAmount: 3_300, note: 'อัตราเริ่มต้น' },
+    ];
+
+    const neg = validateHousingBenefitRateInput(
+      { effectiveMonth: '2027-01', monthlyAmount: -500, note: 'ติดลบ' },
+      existing
+    );
+    assert.equal(neg.ok, false);
+
+    const dup = validateHousingBenefitRateInput(
+      { effectiveMonth: '2026-08', monthlyAmount: 4_000, note: 'ซ้ำเดือน' },
+      existing
+    );
+    assert.equal(dup.ok, false);
+
+    const badMonth = validateHousingBenefitRateInput(
+      { effectiveMonth: '2026-13', monthlyAmount: 4_000, note: 'เดือนผิด' },
+      existing
+    );
+    assert.equal(badMonth.ok, false);
+
+    // Editing same entry with same effectiveMonth is allowed
+    const editSame = validateHousingBenefitRateInput(
+      { id: 'r1', effectiveMonth: '2026-08', monthlyAmount: 3_500, note: 'แก้ไขอัตรา' },
+      existing,
+      'r1'
+    );
+    assert.equal(editSame.ok, true);
+    assert.equal(editSame.entry?.monthlyAmount, 3_500);
+
+    // Bulk validation rejects duplicate months and sorts chronologically when valid
+    const bulkDup = validateHousingBenefitRates([
+      { id: 'a', effectiveMonth: '2026-08', monthlyAmount: 3_300, note: 'A' },
+      { id: 'b', effectiveMonth: '2026-08', monthlyAmount: 4_000, note: 'B' },
+    ]);
+    assert.equal(bulkDup.ok, false);
+
+    const bulkValid = validateHousingBenefitRates([
+      { id: 'b', effectiveMonth: '2027-01', monthlyAmount: 5_000, note: 'ปรับเพิ่ม' },
+      { id: 'a', effectiveMonth: '2026-08', monthlyAmount: 3_300, note: 'เริ่มต้น' },
+    ]);
+    assert.equal(bulkValid.ok, true);
+    assert.equal(bulkValid.sortedRates[0].effectiveMonth, '2026-08');
+    assert.equal(bulkValid.sortedRates[1].effectiveMonth, '2027-01');
+  });
+
+  it('NEVER alters bank principal, interest, or remaining balance and avoids double-counting across multi-account sub-loans', async () => {
+    const { evaluateHousingBenefit } = await import('../condoloan/benefit.ts');
+    const { calculatePortfolioProjection } = await import('../condoloan/engine.ts');
+    const { createSubLoanTemplate } = await import('../condoloan/mock-data.ts');
+
+    const baseState = createDefaultMockState();
+    const highBenefitState: CondoLoanState = {
+      ...baseState,
+      housingBenefit: {
+        enabled: true,
+        rateHistory: [
+          { id: 'r-hi', effectiveMonth: '2026-07', monthlyAmount: 10_000, note: 'อัตราสูง' },
+        ],
+        monthlyClaimOverrides: {},
+      },
+    };
+
+    const projBase = calculateLoanProjection(baseState, '2026-12-25');
+    const projHigh = calculateLoanProjection(highBenefitState, '2026-12-25');
+
+    // Bank metrics MUST remain 100% identical
+    assert.equal(projHigh.summary.remainingPrincipal, projBase.summary.remainingPrincipal);
+    assert.equal(projHigh.summary.totalInterestPaid, projBase.summary.totalInterestPaid);
+    assert.equal(projHigh.summary.totalPrincipalPaid, projBase.summary.totalPrincipalPaid);
+    assert.equal(projHigh.summary.projectedPayoffDate, projBase.summary.projectedPayoffDate);
+
+    // Multi-account test: adding decoration sub-loan must NOT double-count monthly BAAC benefit
+    const multiState = createDefaultMockState();
+    const deco = createSubLoanTemplate('decoration', multiState.config);
+    deco.scheduledPayments = {
+      1: { installmentNumber: 1, isPaid: true, paidDate: '2026-08-25', totalPaid: 2_000, note: '' },
+    };
+    multiState.subLoans = [deco];
+
+    const multiPortfolio = calculatePortfolioProjection(multiState, '2026-12-25');
+    const multiEval = evaluateHousingBenefit({
+      state: multiState,
+      rows: multiPortfolio.rows,
+      summary: multiPortfolio.summary,
+      selectedAccountId: 'all',
+      todayIso: '2026-12-25',
+    });
+
+    assert.equal(multiEval.summary.cumulativeBenefit, 13_200);
+    assert.equal(multiEval.summary.totalLoanPaid, 96_000); // 94,000 main + 2,000 deco
+    assert.equal(multiEval.summary.netOutOfPocket, 82_800);
+    const decoRow = multiPortfolio.rows.find((r) => r.accountId === deco.id)!;
+    assert.equal(multiEval.rowBenefitMap[decoRow.id].benefitAmount, 0);
+    assert.equal(multiEval.rowBenefitMap[decoRow.id].ineligibleReason, 'sub_loan');
+  });
+
+  it('round-trips housingBenefit through zero-migration Supabase serialization, JSON backup, and exports BAAC columns in CSV', async () => {
+    const { evaluateHousingBenefit } = await import('../condoloan/benefit.ts');
+    const { calculatePortfolioProjection } = await import('../condoloan/engine.ts');
+
+    const state = createDefaultMockState();
+    state.housingBenefit = {
+      enabled: true,
+      rateHistory: [
+        { id: 'r1', effectiveMonth: '2026-07', monthlyAmount: 3_300, note: 'อัตราเริ่มต้น' },
+        { id: 'r2', effectiveMonth: '2027-04', monthlyAmount: 5_500, note: 'เลื่อนตำแหน่งระดับ 7' },
+      ],
+      monthlyClaimOverrides: { '2026-09': false },
+    };
+
+    // Zero-migration Supabase round-trip
+    const dbPayload = serializeLoanWorkspaceRow('user-baac', state);
+    const restoredDb = deserializeLoanWorkspaceRow({
+      condo_name: String(dbPayload.condo_name),
+      initial_loan_amount: Number(dbPayload.initial_loan_amount),
+      start_date: String(dbPayload.start_date),
+      term_months: Number(dbPayload.term_months),
+      scheduled_payment: Number(dbPayload.scheduled_payment),
+      due_day: Number(dbPayload.due_day),
+      refinance_milestone_months: Number(dbPayload.refinance_milestone_months),
+      rate_schedule: dbPayload.rate_schedule,
+      scheduled_payments: dbPayload.scheduled_payments,
+      ad_hoc_payments: dbPayload.ad_hoc_payments,
+      expenses: dbPayload.expenses,
+      updated_at: state.updatedAt,
+    });
+
+    assert.ok(restoredDb?.housingBenefit);
+    assert.equal(restoredDb.housingBenefit.enabled, true);
+    assert.equal(restoredDb.housingBenefit.rateHistory.length, 2);
+    assert.equal(restoredDb.housingBenefit.rateHistory[1].monthlyAmount, 5_500);
+    assert.equal(restoredDb.housingBenefit.monthlyClaimOverrides['2026-09'], false);
+
+    // JSON backup round-trip
+    const jsonStr = serializeBackupJson(state);
+    const restoredJson = validateAndNormalizeState(JSON.parse(jsonStr));
+    assert.ok(restoredJson?.housingBenefit);
+    assert.equal(restoredJson.housingBenefit.rateHistory.length, 2);
+    assert.equal(restoredJson.housingBenefit.monthlyClaimOverrides['2026-09'], false);
+
+    // CSV export includes BAAC columns when rowBenefitMap is provided
+    const portfolio = calculatePortfolioProjection(state, '2026-12-25');
+    const evalRes = evaluateHousingBenefit({
+      state,
+      rows: portfolio.rows,
+      summary: portfolio.summary,
+      selectedAccountId: 'main',
+      todayIso: '2026-12-25',
+    });
+    const csv = exportScheduleToCsv(portfolio.rows.slice(0, 4), evalRes.rowBenefitMap);
+    assert.ok(csv.includes('สวัสดิการ ธ.ก.ส. (บาท)'));
+    assert.ok(csv.includes('จ่ายเองสุทธิ (บาท)'));
+    assert.ok(csv.includes('3300.00'));
+    assert.ok(csv.includes('7700.00'));
+  });
+});

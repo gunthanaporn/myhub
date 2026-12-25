@@ -169,6 +169,39 @@ export function formatThaiMonthYear(iso: string): string {
   return `${THAI_SHORT_MONTHS[month - 1]} ${beYear}`;
 }
 
+const YEAR_MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
+
+export function isValidYearMonth(str: string): boolean {
+  if (typeof str !== 'string') return false;
+  const match = YEAR_MONTH_RE.exec(str.trim());
+  if (!match) return false;
+  const year = Number(match[1]);
+  return year >= 1900 && year <= 2200;
+}
+
+export function parseYearMonth(ym: string): { year: number; month: number } | null {
+  const match = YEAR_MONTH_RE.exec(ym.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (year < 1900 || year > 2200 || month < 1 || month > 12) return null;
+  return { year, month };
+}
+
+export function formatThaiMonthYearFromYm(ym: string | null | undefined): string {
+  if (!ym) return '-';
+  const parsed = parseYearMonth(ym);
+  if (!parsed) return '-';
+  return `${THAI_SHORT_MONTHS[parsed.month - 1]} ${parsed.year + 543}`;
+}
+
+export function formatThaiFullMonthYearFromYm(ym: string | null | undefined): string {
+  if (!ym) return '-';
+  const parsed = parseYearMonth(ym);
+  if (!parsed) return '-';
+  return `${THAI_FULL_MONTHS[parsed.month - 1]} ${parsed.year + 543}`;
+}
+
 export function formatThaiShortYear(iso: string): string {
   if (!isValidIsoDate(iso)) return '-';
   const { year } = getIsoParts(iso);

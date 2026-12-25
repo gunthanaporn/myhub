@@ -1,3 +1,4 @@
+import { normalizeHousingBenefitConfig } from './benefit.ts';
 import { formatThaiDate, isValidIsoDate } from './dates.ts';
 import type {
   AdHocPayment,
@@ -10,6 +11,7 @@ import type {
   LoanCycleActionType,
   LoanCycleEvent,
   PortfolioScheduleRow,
+  RowBenefitInfo,
   ScheduledPaymentOverride,
   ScheduleRow,
   SubLoanAccount,
@@ -514,6 +516,7 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
   const adHocPayments = normalizeAdHocPaymentsRaw(obj.adHocPayments);
   const subLoans = normalizeSubLoansRaw(obj.subLoans, config.condoName);
   const loanEvents = normalizeLoanEventsRaw(obj.loanEvents);
+  const housingBenefit = normalizeHousingBenefitConfig(obj.housingBenefit);
 
   // Expenses
   const expenses: CondoExpense[] = [];
@@ -569,6 +572,7 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
     adHocPayments,
     ...(subLoans.length > 0 ? { subLoans } : {}),
     ...(loanEvents.length > 0 ? { loanEvents } : {}),
+    ...(housingBenefit ? { housingBenefit } : {}),
     expenses,
     updatedAt:
       typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
@@ -594,7 +598,7 @@ export interface LoanWorkspaceDbRow {
 
 /**
  * Deserializes a `condoloan.loan_workspaces` row into a normalized `CondoLoanState`.
- * Reads optional extended metadata (`firstDueDate`, `dayCountBasis`, `subLoans`, `loanEvents`) stored
+ * Reads optional extended metadata (`firstDueDate`, `dayCountBasis`, `subLoans`, `loanEvents`, `housingBenefit`) stored
  * backwards-compatibly inside `scheduled_payments.__configMeta` so no SQL migration is required.
  */
 export function deserializeLoanWorkspaceRow(
@@ -628,6 +632,10 @@ export function deserializeLoanWorkspaceRow(
     adHocPayments: data.ad_hoc_payments,
     subLoans: meta && Array.isArray(meta.subLoans) ? meta.subLoans : undefined,
     loanEvents: meta && Array.isArray(meta.loanEvents) ? meta.loanEvents : undefined,
+    housingBenefit:
+      meta && meta.housingBenefit && typeof meta.housingBenefit === 'object'
+        ? meta.housingBenefit
+        : undefined,
     expenses: data.expenses,
     updatedAt: String(data.updated_at ?? new Date().toISOString()),
   });
@@ -635,7 +643,7 @@ export function deserializeLoanWorkspaceRow(
 
 /**
  * Serializes `CondoLoanState` into an upsert payload for `condoloan.loan_workspaces`.
- * Packs optional `firstDueDate`, `dayCountBasis`, `subLoans`, and `loanEvents` into `scheduled_payments.__configMeta`
+ * Packs optional `firstDueDate`, `dayCountBasis`, `subLoans`, `loanEvents`, and `housingBenefit` into `scheduled_payments.__configMeta`
  * for zero-migration backwards compatibility with existing Supabase schemas.
  */
 export function serializeLoanWorkspaceRow(
@@ -647,17 +655,20 @@ export function serializeLoanWorkspaceRow(
   };
   const hasSubLoans = Array.isArray(state.subLoans) && state.subLoans.length > 0;
   const hasLoanEvents = Array.isArray(state.loanEvents) && state.loanEvents.length > 0;
+  const hasHousingBenefit = Boolean(state.housingBenefit);
   if (
     state.config.firstDueDate ||
     state.config.dayCountBasis === 'actual' ||
     hasSubLoans ||
-    hasLoanEvents
+    hasLoanEvents ||
+    hasHousingBenefit
   ) {
     scheduledPaymentsPayload[CONFIG_META_KEY] = {
       ...(state.config.firstDueDate ? { firstDueDate: state.config.firstDueDate } : {}),
       ...(state.config.dayCountBasis ? { dayCountBasis: state.config.dayCountBasis } : {}),
       ...(hasSubLoans ? { subLoans: state.subLoans } : {}),
       ...(hasLoanEvents ? { loanEvents: state.loanEvents } : {}),
+      ...(hasHousingBenefit ? { housingBenefit: state.housingBenefit } : {}),
     };
   }
 
@@ -700,8 +711,12 @@ function isPortfolioRow(row: ScheduleRow | PortfolioScheduleRow): row is Portfol
   return 'accountName' in row && typeof row.accountName === 'string';
 }
 
-export function exportScheduleToCsv(rows: Array<ScheduleRow | PortfolioScheduleRow>): string {
+export function exportScheduleToCsv(
+  rows: Array<ScheduleRow | PortfolioScheduleRow>,
+  rowBenefitMap?: Record<string, RowBenefitInfo>
+): string {
   const includeAccountCol = rows.some((r) => isPortfolioRow(r));
+  const includeBenefitCols = Boolean(rowBenefitMap);
   const headers = [
     ...(includeAccountCol ? ['บัญชีสินเชื่อ'] : []),
     'งวดที่ / ประเภท',
@@ -713,6 +728,13 @@ export function exportScheduleToCsv(rows: Array<ScheduleRow | PortfolioScheduleR
     'ค่างวดปกติ (บาท)',
     'ยอดโปะเพิ่ม (บาท)',
     'รวมจ่ายจริง (บาท)',
+    ...(includeBenefitCols
+      ? [
+          'อัตราสิทธิ์ ธ.ก.ส. (บาท/เดือน)',
+          'สวัสดิการ ธ.ก.ส. (บาท)',
+          'จ่ายเองสุทธิ (บาท)',
+        ]
+      : []),
     'ตัดดอกเบี้ย (บาท)',
     'ตัดเงินต้น (บาท)',
     'เงินต้นคงเหลือ (บาท)',
@@ -724,6 +746,9 @@ export function exportScheduleToCsv(rows: Array<ScheduleRow | PortfolioScheduleR
   for (const row of rows) {
     const label =
       row.kind === 'adhoc' ? 'โปะกลางเดือน' : `งวดที่ ${row.installmentNumber}`;
+    const benefit = rowBenefitMap
+      ? rowBenefitMap[row.id] ?? rowBenefitMap[`main:${row.id}`]
+      : undefined;
     lines.push(
       [
         ...(includeAccountCol ? [isPortfolioRow(row) ? row.accountName : 'สินเชื่อคอนโดหลัก'] : []),
@@ -736,6 +761,13 @@ export function exportScheduleToCsv(rows: Array<ScheduleRow | PortfolioScheduleR
         row.scheduledPayment.toFixed(2),
         row.extraPayment.toFixed(2),
         row.totalPaid.toFixed(2),
+        ...(includeBenefitCols
+          ? [
+              benefit ? benefit.applicableRate.toFixed(2) : '0.00',
+              benefit ? benefit.benefitAmount.toFixed(2) : '0.00',
+              benefit ? benefit.netOutOfPocket.toFixed(2) : row.totalPaid.toFixed(2),
+            ]
+          : []),
         row.interestPaid.toFixed(2),
         row.principalPaid.toFixed(2),
         row.remainingPrincipal.toFixed(2),
