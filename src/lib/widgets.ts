@@ -1,4 +1,4 @@
-import { calculateLoanProjection } from './condoloan/engine.ts';
+import { calculatePortfolioProjection } from './condoloan/engine.ts';
 import type { CondoLoanState } from './condoloan/types.ts';
 
 export type WidgetStatus = 'ready' | 'preview' | 'unconfigured' | 'error';
@@ -107,6 +107,7 @@ export interface CondoLoanSummary {
   remainingInstallmentsCount: number;
   overdueCount: number;
   dailyInterestNow: number;
+  accountsCount?: number;
 }
 
 export interface HubWidgetBundle {
@@ -278,7 +279,7 @@ export function summarizeCondoLoanState(
   state: CondoLoanState,
   todayStr: string
 ): CondoLoanSummary {
-  const { summary } = calculateLoanProjection(state, todayStr);
+  const { summary } = calculatePortfolioProjection(state, todayStr);
   return {
     status: 'ready',
     condoName: state.config.condoName,
@@ -294,5 +295,6 @@ export function summarizeCondoLoanState(
     remainingInstallmentsCount: summary.remainingInstallmentsCount,
     overdueCount: summary.overdueCount,
     dailyInterestNow: summary.dailyInterestNow,
+    accountsCount: summary.totalAccountsCount,
   };
 }

@@ -12,10 +12,10 @@ import {
 } from 'lucide-react';
 import { formatThaiDate } from '@/lib/condoloan/dates';
 import type {
-  LoanProjectionResult,
-  ScheduleRow,
+  LoanProjectionSummary,
+  PortfolioScheduleRow,
 } from '@/lib/condoloan/types';
-import { formatPercent, formatThb } from './formatters';
+import { formatPercent, formatThb, LOAN_ACCOUNT_META } from './formatters';
 
 type ScheduleFilter = 'recent' | 'paid' | 'unpaid' | 'extra' | 'all';
 
@@ -24,15 +24,19 @@ const RECENT_PAID_WINDOW = 6;
 const RECENT_UNPAID_WINDOW = 18;
 
 interface PaymentTrackerTabProps {
-  projection: LoanProjectionResult;
-  onEditScheduled: (row: ScheduleRow) => void;
-  onEditAdHoc: (adHocId: string) => void;
+  rows: PortfolioScheduleRow[];
+  summary: LoanProjectionSummary;
+  showAccountColumn: boolean;
+  onEditScheduled: (accountId: string, row: PortfolioScheduleRow) => void;
+  onEditAdHoc: (accountId: string, adHocId: string) => void;
   onOpenNewAdHoc: () => void;
   onExportCsv: () => void;
 }
 
 export function PaymentTrackerTab({
-  projection,
+  rows,
+  summary,
+  showAccountColumn,
   onEditScheduled,
   onEditAdHoc,
   onOpenNewAdHoc,
@@ -41,8 +45,6 @@ export function PaymentTrackerTab({
   const [filter, setFilter] = useState<ScheduleFilter>('recent');
   const [selectedYear, setSelectedYear] = useState<string>('all');
   const [page, setPage] = useState(1);
-
-  const { rows, summary } = projection;
 
   const availableYears = useMemo(() => {
     const set = new Set<string>();
@@ -75,20 +77,21 @@ export function PaymentTrackerTab({
       return base.filter((r) => r.kind === 'adhoc' || r.extraPayment > 0);
     }
     if (filter === 'recent') {
-      // Keep only the latest 6 paid rows + next 18 unpaid rows, preserving chronological order
+      const paidWindow = showAccountColumn ? RECENT_PAID_WINDOW * 2 : RECENT_PAID_WINDOW;
+      const unpaidWindow = showAccountColumn ? RECENT_UNPAID_WINDOW * 2 : RECENT_UNPAID_WINDOW;
       const indexed = base.map((row, idx) => ({ row, idx }));
       const recentPaid = indexed
         .filter((item) => item.row.status === 'paid')
-        .slice(-RECENT_PAID_WINDOW);
+        .slice(-paidWindow);
       const upcomingUnpaid = indexed
         .filter((item) => item.row.status !== 'paid')
-        .slice(0, RECENT_UNPAID_WINDOW);
+        .slice(0, unpaidWindow);
       return [...recentPaid, ...upcomingUnpaid]
         .sort((a, b) => a.idx - b.idx)
         .map((item) => item.row);
     }
     return base;
-  }, [rows, filter, selectedYear]);
+  }, [rows, filter, selectedYear, showAccountColumn]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -111,7 +114,7 @@ export function PaymentTrackerTab({
             <div>
               <span className="text-stone-500 dark:text-slate-400">ชำระแล้ว: </span>
               <strong className="text-stone-900 dark:text-slate-100">
-                {summary.paidInstallmentsCount} งวด
+                {paidRowsCount} รายการ
               </strong>
             </div>
             <div>
@@ -121,7 +124,9 @@ export function PaymentTrackerTab({
               </strong>
             </div>
             <div>
-              <span className="text-stone-500 dark:text-slate-400">เงินต้นคงเหลือ: </span>
+              <span className="text-stone-500 dark:text-slate-400">
+                {showAccountColumn ? 'เงินต้นคงเหลือรวม: ' : 'เงินต้นคงเหลือ: '}
+              </span>
               <strong className="text-stone-900 dark:text-slate-100">
                 ฿{formatThb(summary.remainingPrincipal, 2)}
               </strong>
@@ -212,6 +217,7 @@ export function PaymentTrackerTab({
         ) : (
           pageRows.map((row, idx) => {
             const isAdHoc = row.kind === 'adhoc';
+            const accMeta = LOAN_ACCOUNT_META[row.accountCategory];
             return (
               <article
                 key={row.id}
@@ -225,6 +231,17 @@ export function PaymentTrackerTab({
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {showAccountColumn && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${accMeta.badgeClass}`}
+                        >
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: accMeta.dotColor }}
+                          />
+                          {row.accountName}
+                        </span>
+                      )}
                       {isAdHoc ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100/90 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300">
                           <Sparkles className="h-3 w-3" />
@@ -291,7 +308,9 @@ export function PaymentTrackerTab({
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-stone-400 dark:text-slate-500">คงเหลือ</div>
+                    <div className="text-stone-400 dark:text-slate-500">
+                      {showAccountColumn ? 'คงเหลือบัญชี' : 'คงเหลือ'}
+                    </div>
                     <div className="font-bold text-stone-900 dark:text-slate-100">
                       ฿{formatThb(row.remainingPrincipal, 0)}
                     </div>
@@ -308,7 +327,7 @@ export function PaymentTrackerTab({
                   {isAdHoc && row.adHocId ? (
                     <button
                       type="button"
-                      onClick={() => onEditAdHoc(row.adHocId!)}
+                      onClick={() => onEditAdHoc(row.accountId, row.adHocId!)}
                       className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
                       <Pencil className="h-3.5 w-3.5" />
@@ -317,7 +336,7 @@ export function PaymentTrackerTab({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => onEditScheduled(row)}
+                      onClick={() => onEditScheduled(row.accountId, row)}
                       className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
                         row.status === 'paid'
                           ? 'border border-stone-200 text-stone-700 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
@@ -347,9 +366,14 @@ export function PaymentTrackerTab({
         className="surface-card-warm animate-fade-in hidden overflow-hidden rounded-2xl md:block"
       >
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1040px] border-collapse text-left text-xs">
+          <table
+            className={`w-full border-collapse text-left text-xs ${
+              showAccountColumn ? 'min-w-[1160px]' : 'min-w-[1040px]'
+            }`}
+          >
             <thead>
               <tr className="border-b border-stone-200/80 bg-stone-50/90 text-[11px] font-semibold text-stone-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                {showAccountColumn && <th className="px-4 py-3">บัญชี</th>}
                 <th className="px-4 py-3">งวดที่</th>
                 <th className="px-3 py-3">วันครบกำหนด</th>
                 <th className="px-3 py-3">วันที่จ่ายจริง</th>
@@ -360,7 +384,9 @@ export function PaymentTrackerTab({
                 <th className="px-3 py-3 text-right">รวมจ่ายจริง</th>
                 <th className="px-3 py-3 text-right">ตัดดอกเบี้ย</th>
                 <th className="px-3 py-3 text-right">ตัดเงินต้น</th>
-                <th className="px-3 py-3 text-right">เงินต้นคงเหลือ</th>
+                <th className="px-3 py-3 text-right">
+                  {showAccountColumn ? 'คงเหลือ (บัญชี)' : 'เงินต้นคงเหลือ'}
+                </th>
                 <th className="px-3 py-3">หมายเหตุ</th>
                 <th className="px-4 py-3 text-right">จัดการ</th>
               </tr>
@@ -369,7 +395,7 @@ export function PaymentTrackerTab({
               {pageRows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={13}
+                    colSpan={showAccountColumn ? 14 : 13}
                     className="px-4 py-10 text-center text-sm text-stone-400 dark:text-slate-500"
                   >
                     ไม่พบรายการตามตัวกรองที่เลือก
@@ -378,6 +404,7 @@ export function PaymentTrackerTab({
               ) : (
                 pageRows.map((row) => {
                   const isAdHoc = row.kind === 'adhoc';
+                  const accMeta = LOAN_ACCOUNT_META[row.accountCategory];
 
                   return (
                     <tr
@@ -390,6 +417,19 @@ export function PaymentTrackerTab({
                             : 'text-stone-600 dark:text-slate-300'
                       }`}
                     >
+                      {showAccountColumn && (
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${accMeta.badgeClass}`}
+                          >
+                            <span
+                              className="h-1.5 w-1.5 rounded-full"
+                              style={{ backgroundColor: accMeta.dotColor }}
+                            />
+                            {row.accountName}
+                          </span>
+                        </td>
+                      )}
                       <td className="px-4 py-3 font-semibold text-stone-900 dark:text-slate-100 whitespace-nowrap">
                         {isAdHoc ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100/90 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300">
@@ -468,7 +508,7 @@ export function PaymentTrackerTab({
                         {isAdHoc && row.adHocId ? (
                           <button
                             type="button"
-                            onClick={() => onEditAdHoc(row.adHocId!)}
+                            onClick={() => onEditAdHoc(row.accountId, row.adHocId!)}
                             className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1 text-[11px] font-semibold text-stone-600 transition hover:bg-stone-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                           >
                             <Pencil className="h-3 w-3" />
@@ -477,7 +517,7 @@ export function PaymentTrackerTab({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => onEditScheduled(row)}
+                            onClick={() => onEditScheduled(row.accountId, row)}
                             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                               row.status === 'paid'
                                 ? 'border border-stone-200 text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'

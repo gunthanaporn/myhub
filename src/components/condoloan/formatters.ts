@@ -1,4 +1,4 @@
-import type { ExpenseCategory } from '@/lib/condoloan/types';
+import type { ExpenseCategory, LoanAccountCategory } from '@/lib/condoloan/types';
 
 export function formatThb(value: number, decimals = 0): string {
   const safe = Number.isFinite(value) ? value : 0;
@@ -23,6 +23,56 @@ export function formatPercent(value: number, decimals = 2): string {
   const safe = Number.isFinite(value) ? value : 0;
   return `${safe.toFixed(decimals)}%`;
 }
+
+export interface LoanAccountCategoryMeta {
+  label: string;
+  shortLabel: string;
+  description: string;
+  badgeClass: string;
+  pillActiveClass: string;
+  progressBarClass: string;
+  accentTextClass: string;
+  dotColor: string;
+}
+
+export const LOAN_ACCOUNT_META: Record<LoanAccountCategory, LoanAccountCategoryMeta> = {
+  main: {
+    label: 'สินเชื่อคอนโดหลัก',
+    shortLabel: 'คอนโดหลัก',
+    description: 'วงเงินหลักซื้อที่อยู่อาศัย (ลดหย่อนภาษีดอกเบี้ยบ้านได้)',
+    badgeClass:
+      'bg-emerald-50 text-emerald-800 border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60',
+    pillActiveClass:
+      'bg-gradient-to-r from-[#3f7660] to-emerald-700 text-white shadow-sm shadow-emerald-900/15 dark:from-emerald-700 dark:to-teal-600',
+    progressBarClass: 'from-[#3f7660] via-emerald-500 to-teal-500',
+    accentTextClass: 'text-[#3f7660] dark:text-emerald-400',
+    dotColor: '#3f7660',
+  },
+  decoration: {
+    label: 'สินเชื่อตกแต่งเพิ่มเติม',
+    shortLabel: 'ตกแต่งเพิ่ม',
+    description: 'วงเงินกู้ตกแต่ง / เฟอร์นิเจอร์ แยกสัญญาและอัตราดอกเบี้ย',
+    badgeClass:
+      'bg-amber-50 text-amber-800 border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60',
+    pillActiveClass:
+      'bg-gradient-to-r from-amber-600 to-orange-600 text-white shadow-sm shadow-amber-900/15 dark:from-amber-600 dark:to-orange-500',
+    progressBarClass: 'from-amber-500 via-amber-400 to-orange-400',
+    accentTextClass: 'text-amber-700 dark:text-amber-400',
+    dotColor: '#d97706',
+  },
+  insurance: {
+    label: 'สินเชื่อซื้อประกัน (MRTA)',
+    shortLabel: 'ประกัน MRTA',
+    description: 'วงเงินกู้เบี้ยประกันชีวิตคุ้มครองสินเชื่อ แยกสัญญาผ่อนชำระ',
+    badgeClass:
+      'bg-indigo-50 text-indigo-800 border-indigo-200/80 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/60',
+    pillActiveClass:
+      'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm shadow-indigo-900/15 dark:from-indigo-600 dark:to-violet-500',
+    progressBarClass: 'from-indigo-500 via-violet-500 to-purple-500',
+    accentTextClass: 'text-indigo-700 dark:text-indigo-400',
+    dotColor: '#6366f1',
+  },
+};
 
 export interface ExpenseCategoryMeta {
   label: string;

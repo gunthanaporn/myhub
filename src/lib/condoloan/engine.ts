@@ -8,15 +8,22 @@ import {
   getIsoParts,
 } from './dates.ts';
 import type {
+  AccountProjectionEntry,
   AdHocPayment,
   ChartPoint,
   CondoLoanState,
   DayCountBasis,
   InterestRateTier,
+  LoanAccountCategory,
+  LoanAccountDescriptor,
   LoanConfig,
   LoanProjectionResult,
   LoanProjectionSummary,
   PaymentImpactPreview,
+  PortfolioChartPoint,
+  PortfolioProjectionResult,
+  PortfolioProjectionSummary,
+  PortfolioScheduleRow,
   RefinanceComparisonParams,
   RefinanceComparisonResult,
   RefinanceMilestone,
@@ -27,6 +34,8 @@ import type {
   SimulationResult,
   YearlyInterestSummary,
 } from './types.ts';
+
+export const MAIN_LOAN_ACCOUNT_ID = 'main';
 
 export const MAX_SIMULATION_MONTHS = 720;
 export const TAX_DEDUCTION_CAP_THB = 100_000;
@@ -1338,5 +1347,462 @@ export function simulateRefinanceComparison(
     retention,
     refinance,
     recommended,
+  };
+}
+
+const ACCOUNT_CATEGORY_ORDER: Record<LoanAccountCategory, number> = {
+  main: 0,
+  decoration: 1,
+  insurance: 2,
+};
+
+export function getAllLoanAccounts(state: CondoLoanState): LoanAccountDescriptor[] {
+  const mainAccount: LoanAccountDescriptor = {
+    id: MAIN_LOAN_ACCOUNT_ID,
+    category: 'main',
+    name: 'สินเชื่อคอนโดหลัก',
+    taxDeductible: true,
+    config: state.config,
+    scheduledPayments: state.scheduledPayments,
+    adHocPayments: state.adHocPayments,
+  };
+
+  const subs: LoanAccountDescriptor[] = (state.subLoans ?? []).map((sub) => ({
+    id: sub.id,
+    category: sub.category,
+    name: sub.name,
+    taxDeductible: Boolean(sub.taxDeductible),
+    config: {
+      ...sub.config,
+      condoName: state.config.condoName,
+    },
+    scheduledPayments: sub.scheduledPayments,
+    adHocPayments: sub.adHocPayments,
+  }));
+
+  return [mainAccount, ...subs];
+}
+
+export function toAccountLoanState(
+  state: CondoLoanState,
+  accountId: string
+): CondoLoanState | null {
+  if (accountId === MAIN_LOAN_ACCOUNT_ID) {
+    return {
+      version: 1,
+      config: state.config,
+      scheduledPayments: state.scheduledPayments,
+      adHocPayments: state.adHocPayments,
+      expenses: state.expenses,
+      updatedAt: state.updatedAt,
+    };
+  }
+  const sub = (state.subLoans ?? []).find((item) => item.id === accountId);
+  if (!sub) return null;
+  return {
+    version: 1,
+    config: {
+      ...sub.config,
+      condoName: state.config.condoName,
+    },
+    scheduledPayments: sub.scheduledPayments,
+    adHocPayments: sub.adHocPayments,
+    expenses: state.expenses,
+    updatedAt: state.updatedAt,
+  };
+}
+
+function monthDiff(baseIso: string, targetIso: string): number {
+  const a = getIsoParts(baseIso);
+  const b = getIsoParts(targetIso);
+  return (b.year - a.year) * 12 + (b.month - a.month);
+}
+
+export function calculatePortfolioProjection(
+  state: CondoLoanState,
+  todayIso?: string
+): PortfolioProjectionResult {
+  const today = todayIso ?? getBangkokTodayIso();
+  const descriptors = getAllLoanAccounts(state);
+
+  const runs = descriptors.map((account) => {
+    const accountState: CondoLoanState = {
+      version: 1,
+      config: account.config,
+      scheduledPayments: account.scheduledPayments,
+      adHocPayments: account.adHocPayments,
+      expenses: state.expenses,
+      updatedAt: state.updatedAt,
+    };
+    const baseline = calculateNormalSchedule(account.config);
+    const timeline = runCombinedTimeline(accountState, { todayIso: today });
+    const projection = calculateLoanProjection(accountState, today);
+    return { account, baseline, timeline, projection };
+  });
+
+  const accounts: AccountProjectionEntry[] = runs.map((r) => ({
+    account: r.account,
+    projection: r.projection,
+  }));
+
+  // Determine earliest startDate as portfolio timeline origin
+  const earliestStartDate = runs.reduce(
+    (minDate, r) => (r.account.config.startDate < minDate ? r.account.config.startDate : minDate),
+    state.config.startDate
+  );
+
+  // Align each account by month offset from earliestStartDate
+  const alignedRuns = runs.map((r) => ({
+    ...r,
+    offset: Math.max(0, monthDiff(earliestStartDate, r.account.config.startDate)),
+  }));
+
+  const maxBaselineMonths = alignedRuns.reduce(
+    (max, r) => Math.max(max, r.offset + r.baseline.totalMonths),
+    0
+  );
+  const maxActualMonths = alignedRuns.reduce(
+    (max, r) => Math.max(max, r.offset + r.timeline.totalMonths),
+    0
+  );
+  const maxMonths = Math.max(maxBaselineMonths, maxActualMonths);
+  const { year: startYear, month: startMonth, day: startDay } = getIsoParts(earliestStartDate);
+  const mainRun = alignedRuns[0];
+
+  const makePortfolioPoint = (monthIndex: number): PortfolioChartPoint => {
+    const date =
+      monthIndex === 0
+        ? earliestStartDate
+        : mainRun.offset === 0 && mainRun.timeline.dateByMonth[monthIndex]
+          ? mainRun.timeline.dateByMonth[monthIndex]
+          : addMonthsClamped(startYear, startMonth, startDay, monthIndex);
+
+    let normalSum = 0;
+    let actualSum = 0;
+    const byAccount: Record<string, number> = {};
+
+    for (const r of alignedRuns) {
+      const localMonth = monthIndex - r.offset;
+      let normBal = 0;
+      let actBal = 0;
+      if (localMonth >= 0) {
+        normBal =
+          localMonth < r.baseline.balanceByMonth.length
+            ? r.baseline.balanceByMonth[localMonth]
+            : 0;
+        actBal =
+          localMonth < r.timeline.balanceByMonth.length
+            ? r.timeline.balanceByMonth[localMonth]
+            : 0;
+      }
+      normalSum += normBal;
+      actualSum += actBal;
+      byAccount[r.account.id] = Math.round(actBal);
+    }
+
+    return {
+      monthIndex,
+      label: monthIndex === 0 ? 'เริ่มต้น' : `งวด ${monthIndex}`,
+      yearLabel: monthIndex === 0 ? 'เริ่มกู้' : formatThaiMonthYear(date),
+      date,
+      normalBalance: Math.round(normalSum),
+      actualBalance: Math.round(actualSum),
+      byAccount,
+    };
+  };
+
+  const milestoneMonths = Math.max(1, Math.round(state.config.refinanceMilestoneMonths || 36));
+  const milestoneWindow = Math.min(60, Math.max(12, milestoneMonths));
+  const promoLimit = Math.min(milestoneWindow, Math.max(maxMonths, 1));
+  const chartFirst36Months: PortfolioChartPoint[] = [];
+  for (let m = 0; m <= promoLimit; m += 1) {
+    chartFirst36Months.push(makePortfolioPoint(m));
+  }
+
+  const step = maxMonths > 180 ? 12 : 6;
+  const indices = new Set<number>([0, maxMonths]);
+  for (const r of alignedRuns) {
+    const bEnd = r.offset + r.baseline.totalMonths;
+    const aEnd = r.offset + r.timeline.totalMonths;
+    if (bEnd <= maxMonths) indices.add(bEnd);
+    if (aEnd <= maxMonths) indices.add(aEnd);
+  }
+  if (milestoneMonths <= maxMonths) indices.add(milestoneMonths);
+  for (let m = step; m < maxMonths; m += step) {
+    indices.add(m);
+  }
+
+  const chartFullTerm = Array.from(indices)
+    .sort((a, b) => a - b)
+    .map(makePortfolioPoint);
+
+  // Merge all rows chronologically across accounts
+  const rows: PortfolioScheduleRow[] = [];
+  for (const r of runs) {
+    for (const row of r.projection.rows) {
+      rows.push({
+        ...row,
+        id: `${r.account.id}:${row.id}`,
+        accountId: r.account.id,
+        accountCategory: r.account.category,
+        accountName: r.account.name,
+      });
+    }
+  }
+  rows.sort((a, b) => {
+    if (a.effectiveDate !== b.effectiveDate) {
+      return a.effectiveDate < b.effectiveDate ? -1 : 1;
+    }
+    const catDiff =
+      ACCOUNT_CATEGORY_ORDER[a.accountCategory] - ACCOUNT_CATEGORY_ORDER[b.accountCategory];
+    if (catDiff !== 0) return catDiff;
+    if (a.accountId !== b.accountId) return a.accountId.localeCompare(b.accountId);
+    if (a.kind !== b.kind) return a.kind === 'scheduled' ? -1 : 1;
+    return (a.installmentNumber ?? 0) - (b.installmentNumber ?? 0);
+  });
+
+  // Aggregate summary metrics
+  let initialLoanAmount = 0;
+  let remainingPrincipal = 0;
+  let unpaidInterest = 0;
+  let totalPaid = 0;
+  let totalPrincipalPaid = 0;
+  let totalInterestPaid = 0;
+  let totalExtraPaid = 0;
+  let baselineTotalInterest = 0;
+  let actualProjectedTotalInterest = 0;
+  let dailyInterestNow = 0;
+  let overdueCount = 0;
+  let totalScheduledMonthlyPayment = 0;
+  let activeAccountsCount = 0;
+  let weightedRateNumerator = 0;
+  let weightedRateDenom = 0;
+  let fallbackRateNumerator = 0;
+  let isAmortizationWarning = false;
+  let isTermExceededWarning = false;
+  let hasOutOfOrderPaymentWarning = false;
+  let projectedPayoffDate = mainRun.projection.summary.projectedPayoffDate;
+  let baselinePayoffDate = mainRun.projection.summary.baselinePayoffDate;
+  let maxTermMonths = state.config.termMonths;
+  let projectedBalanceAtMilestone = 0;
+
+  let highestRateAccount: PortfolioProjectionSummary['highestRateAccount'] = null;
+  const nextDueByAccount: PortfolioProjectionSummary['nextDueByAccount'] = [];
+
+  const deductibleByYear = new Map<
+    number,
+    { interestPaid: number; principalPaid: number; totalPaid: number; paymentsCount: number }
+  >();
+  const nonTaxDeductibleYearlyInterest: Record<number, number> = {};
+
+  for (const r of alignedRuns) {
+    const s = r.projection.summary;
+    initialLoanAmount = round2(initialLoanAmount + s.initialLoanAmount);
+    remainingPrincipal = round2(remainingPrincipal + s.remainingPrincipal);
+    unpaidInterest = round2(unpaidInterest + s.unpaidInterest);
+    totalPaid = round2(totalPaid + s.totalPaid);
+    totalPrincipalPaid = round2(totalPrincipalPaid + s.totalPrincipalPaid);
+    totalInterestPaid = round2(totalInterestPaid + s.totalInterestPaid);
+    totalExtraPaid = round2(totalExtraPaid + s.totalExtraPaid);
+    baselineTotalInterest = round2(baselineTotalInterest + s.baselineTotalInterest);
+    actualProjectedTotalInterest = round2(
+      actualProjectedTotalInterest + s.actualProjectedTotalInterest
+    );
+    dailyInterestNow = round2(dailyInterestNow + s.dailyInterestNow);
+    overdueCount += s.overdueCount;
+    maxTermMonths = Math.max(maxTermMonths, s.termMonths);
+
+    if (s.projectedPayoffDate > projectedPayoffDate) {
+      projectedPayoffDate = s.projectedPayoffDate;
+    }
+    if (s.baselinePayoffDate > baselinePayoffDate) {
+      baselinePayoffDate = s.baselinePayoffDate;
+    }
+
+    if (s.isAmortizationWarning) isAmortizationWarning = true;
+    if (s.isTermExceededWarning) isTermExceededWarning = true;
+    if (s.hasOutOfOrderPaymentWarning) hasOutOfOrderPaymentWarning = true;
+
+    fallbackRateNumerator += s.initialLoanAmount * s.currentAnnualRate;
+
+    if (s.remainingPrincipal > EPSILON_PRINCIPAL) {
+      activeAccountsCount += 1;
+      weightedRateNumerator += s.remainingPrincipal * s.currentAnnualRate;
+      weightedRateDenom += s.remainingPrincipal;
+      const monthly =
+        s.nextDueRow && s.nextDueRow.scheduledPayment > 0
+          ? s.nextDueRow.scheduledPayment
+          : r.account.config.scheduledPayment;
+      totalScheduledMonthlyPayment = round2(totalScheduledMonthlyPayment + monthly);
+
+      if (
+        !highestRateAccount ||
+        s.currentAnnualRate > highestRateAccount.currentAnnualRate ||
+        (s.currentAnnualRate === highestRateAccount.currentAnnualRate &&
+          s.remainingPrincipal > highestRateAccount.remainingPrincipal)
+      ) {
+        highestRateAccount = {
+          accountId: r.account.id,
+          accountName: r.account.name,
+          category: r.account.category,
+          currentAnnualRate: s.currentAnnualRate,
+          remainingPrincipal: s.remainingPrincipal,
+        };
+      }
+    }
+
+    if (s.nextDueRow) {
+      nextDueByAccount.push({
+        accountId: r.account.id,
+        accountName: r.account.name,
+        accountCategory: r.account.category,
+        row: s.nextDueRow,
+      });
+    }
+
+    // Balance at main refinance milestone date
+    const localMilestoneMonth = milestoneMonths - r.offset;
+    if (localMilestoneMonth >= 0 && localMilestoneMonth < r.timeline.balanceByMonth.length) {
+      projectedBalanceAtMilestone = round2(
+        projectedBalanceAtMilestone + r.timeline.balanceByMonth[localMilestoneMonth]
+      );
+    }
+
+    // Tax deduction summaries: ONLY taxDeductible accounts count toward ฿100,000 cap
+    for (const yr of s.yearlyInterestSummaries) {
+      if (r.account.taxDeductible) {
+        const prev = deductibleByYear.get(yr.year) ?? {
+          interestPaid: 0,
+          principalPaid: 0,
+          totalPaid: 0,
+          paymentsCount: 0,
+        };
+        deductibleByYear.set(yr.year, {
+          interestPaid: round2(prev.interestPaid + yr.interestPaid),
+          principalPaid: round2(prev.principalPaid + yr.principalPaid),
+          totalPaid: round2(prev.totalPaid + yr.totalPaid),
+          paymentsCount: prev.paymentsCount + yr.paymentsCount,
+        });
+      } else {
+        nonTaxDeductibleYearlyInterest[yr.year] = round2(
+          (nonTaxDeductibleYearlyInterest[yr.year] ?? 0) + yr.interestPaid
+        );
+      }
+    }
+  }
+
+  nextDueByAccount.sort((a, b) => {
+    const dateA = a.row.dueDate ?? '9999-12-31';
+    const dateB = b.row.dueDate ?? '9999-12-31';
+    if (dateA !== dateB) return dateA < dateB ? -1 : 1;
+    return ACCOUNT_CATEGORY_ORDER[a.accountCategory] - ACCOUNT_CATEGORY_ORDER[b.accountCategory];
+  });
+
+  const payoffProgressPercent =
+    initialLoanAmount > 0
+      ? Math.min(100, Math.max(0, round2((totalPrincipalPaid / initialLoanAmount) * 100)))
+      : 0;
+
+  const currentAnnualRate =
+    weightedRateDenom > 0
+      ? round2(weightedRateNumerator / weightedRateDenom)
+      : initialLoanAmount > 0
+        ? round2(fallbackRateNumerator / initialLoanAmount)
+        : mainRun.projection.summary.currentAnnualRate;
+
+  const estimatedInterestSaved = Math.max(
+    0,
+    round2(baselineTotalInterest - actualProjectedTotalInterest)
+  );
+  const monthsSaved = Math.max(0, maxBaselineMonths - maxActualMonths);
+
+  const todayYear = getIsoParts(today).year;
+  const allYears = new Set<number>([
+    ...deductibleByYear.keys(),
+    ...Object.keys(nonTaxDeductibleYearlyInterest).map(Number),
+  ]);
+  const yearlyInterestSummaries: YearlyInterestSummary[] = Array.from(allYears)
+    .sort((a, b) => b - a)
+    .map((year) => {
+      const agg = deductibleByYear.get(year) ?? {
+        interestPaid: 0,
+        principalPaid: 0,
+        totalPaid: 0,
+        paymentsCount: 0,
+      };
+      const taxDeductibleInterest = round2(Math.min(agg.interestPaid, TAX_DEDUCTION_CAP_THB));
+      return {
+        year,
+        interestPaid: agg.interestPaid,
+        principalPaid: agg.principalPaid,
+        totalPaid: agg.totalPaid,
+        taxDeductibleInterest,
+        remainingTaxAllowance: round2(Math.max(0, TAX_DEDUCTION_CAP_THB - taxDeductibleInterest)),
+        paymentsCount: agg.paymentsCount,
+      };
+    });
+
+  const currentYearTaxSummary: YearlyInterestSummary =
+    yearlyInterestSummaries.find((item) => item.year === todayYear) ?? {
+      year: todayYear,
+      interestPaid: 0,
+      principalPaid: 0,
+      totalPaid: 0,
+      taxDeductibleInterest: 0,
+      remainingTaxAllowance: TAX_DEDUCTION_CAP_THB,
+      paymentsCount: 0,
+    };
+
+  const mainRefi = mainRun.projection.summary.refinance;
+  const refinance: RefinanceMilestone = {
+    ...mainRefi,
+    projectedBalanceAtMilestone,
+  };
+
+  const summary: PortfolioProjectionSummary = {
+    initialLoanAmount,
+    remainingPrincipal,
+    unpaidInterest,
+    totalPaid,
+    totalPrincipalPaid,
+    totalInterestPaid,
+    totalExtraPaid,
+    payoffProgressPercent,
+    paidInstallmentsCount: mainRun.projection.summary.paidInstallmentsCount,
+    remainingInstallmentsCount: Math.max(
+      ...runs.map((r) => r.projection.summary.remainingInstallmentsCount)
+    ),
+    projectedTotalMonths: maxActualMonths,
+    termMonths: maxTermMonths,
+    projectedPayoffDate,
+    baselinePayoffDate,
+    baselineTotalInterest,
+    actualProjectedTotalInterest,
+    estimatedInterestSaved,
+    monthsSaved,
+    currentAnnualRate,
+    dailyInterestNow,
+    nextDueRow: nextDueByAccount[0]?.row ?? null,
+    overdueCount,
+    refinance,
+    isAmortizationWarning,
+    isTermExceededWarning,
+    hasOutOfOrderPaymentWarning,
+    yearlyInterestSummaries,
+    currentYearTaxSummary,
+    totalScheduledMonthlyPayment,
+    activeAccountsCount,
+    totalAccountsCount: runs.length,
+    nonTaxDeductibleYearlyInterest,
+    highestRateAccount,
+    nextDueByAccount,
+  };
+
+  return {
+    accounts,
+    rows,
+    summary,
+    chartFullTerm,
+    chartFirst36Months,
   };
 }

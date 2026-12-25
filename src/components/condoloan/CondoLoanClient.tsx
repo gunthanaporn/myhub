@@ -11,21 +11,31 @@ import {
   HardDrive,
   Info,
   Landmark,
+  Layers,
   LayoutDashboard,
+  Paintbrush,
   Plus,
   Receipt,
   RefreshCw,
   Settings2,
+  ShieldCheck,
   Sparkles,
   Table2,
 } from 'lucide-react';
 import { formatMonthsToThaiDuration, getBangkokTodayIso } from '@/lib/condoloan/dates';
-import { calculateLoanProjection } from '@/lib/condoloan/engine';
-import { createDefaultMockState } from '@/lib/condoloan/mock-data';
+import {
+  calculatePortfolioProjection,
+  MAIN_LOAN_ACCOUNT_ID,
+} from '@/lib/condoloan/engine';
+import {
+  createDefaultMockState,
+  createSubLoanTemplate,
+} from '@/lib/condoloan/mock-data';
 import {
   CONDOLOAN_STORAGE_KEY,
   exportExpensesToCsv,
   exportScheduleToCsv,
+  MAX_SUB_LOANS,
   serializeBackupJson,
   serializeLoanWorkspaceRow,
   triggerTextDownload,
@@ -35,11 +45,15 @@ import type {
   CondoExpense,
   CondoLoanState,
   LoanConfig,
+  PortfolioScheduleRow,
   ScheduleRow,
+  SubLoanAccount,
+  SubLoanCategory,
 } from '@/lib/condoloan/types';
 import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 import { DashboardTab } from './DashboardTab';
 import { ExpensesTab } from './ExpensesTab';
+import { formatThbCompact, LOAN_ACCOUNT_META } from './formatters';
 import { LoanSetupTab } from './LoanSetupTab';
 import { PaymentModal, type PaymentModalTarget } from './PaymentModal';
 import { PaymentTrackerTab } from './PaymentTrackerTab';
@@ -57,11 +71,53 @@ interface CondoLoanClientProps {
   initialState: CondoLoanState | null;
   initialTodayIso: string;
   initialTab?: CondoLoanTab;
+  initialAccountId?: string | null;
 }
 
 interface ToastState {
   tone: 'ok' | 'error';
   message: string;
+}
+
+function updateAccountInState(
+  prev: CondoLoanState,
+  accountId: string,
+  updater: (data: {
+    scheduledPayments: CondoLoanState['scheduledPayments'];
+    adHocPayments: CondoLoanState['adHocPayments'];
+  }) => {
+    scheduledPayments: CondoLoanState['scheduledPayments'];
+    adHocPayments: CondoLoanState['adHocPayments'];
+  }
+): CondoLoanState {
+  if (accountId === MAIN_LOAN_ACCOUNT_ID) {
+    const next = updater({
+      scheduledPayments: prev.scheduledPayments,
+      adHocPayments: prev.adHocPayments,
+    });
+    return {
+      ...prev,
+      scheduledPayments: next.scheduledPayments,
+      adHocPayments: next.adHocPayments,
+    };
+  }
+  const subLoans = prev.subLoans ?? [];
+  const nextSubLoans = subLoans.map((sub) => {
+    if (sub.id !== accountId) return sub;
+    const next = updater({
+      scheduledPayments: sub.scheduledPayments,
+      adHocPayments: sub.adHocPayments,
+    });
+    return {
+      ...sub,
+      scheduledPayments: next.scheduledPayments,
+      adHocPayments: next.adHocPayments,
+    };
+  });
+  return {
+    ...prev,
+    subLoans: nextSubLoans,
+  };
 }
 
 export function CondoLoanClient({
@@ -73,6 +129,7 @@ export function CondoLoanClient({
   initialState,
   initialTodayIso,
   initialTab = 'dashboard',
+  initialAccountId = null,
 }: CondoLoanClientProps) {
   const storageKey = userId ? `${CONDOLOAN_STORAGE_KEY}:${userId}` : CONDOLOAN_STORAGE_KEY;
 
@@ -84,6 +141,14 @@ export function CondoLoanClient({
   const [setupKey, setSetupKey] = useState(0);
   const [setupDirty, setSetupDirty] = useState(false);
   const [activeTab, setActiveTab] = useState<CondoLoanTab>(initialTab);
+  const [selectedAccountId, setSelectedAccountId] = useState<'all' | string>(() => {
+    if (initialAccountId) return initialAccountId;
+    const hasSubs = Boolean(initialState?.subLoans && initialState.subLoans.length > 0);
+    return hasSubs ? 'all' : MAIN_LOAN_ACCOUNT_ID;
+  });
+  const [setupEditingAccountId, setSetupEditingAccountId] = useState<string>(() =>
+    initialAccountId && initialAccountId !== 'all' ? initialAccountId : MAIN_LOAN_ACCOUNT_ID
+  );
   const [modalTarget, setModalTarget] = useState<PaymentModalTarget | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [syncState, setSyncState] = useState<'local' | 'saving' | 'synced' | 'error'>(() => {
@@ -148,13 +213,16 @@ export function CondoLoanClient({
           stateRef.current = parsed;
           setIsDemoData(false);
           setSetupKey((k) => k + 1);
+          if (!initialAccountId && parsed.subLoans && parsed.subLoans.length > 0) {
+            setSelectedAccountId('all');
+          }
         }
       } catch {
         // Ignore corrupt localStorage payload
       }
     });
     return () => window.cancelAnimationFrame(id);
-  }, [initialState, storageKey]);
+  }, [initialState, storageKey, initialAccountId]);
 
   useEffect(() => {
     return () => {
@@ -276,6 +344,66 @@ export function CondoLoanClient({
     }
   }, [syncToCloud, showToast]);
 
+  const updateUrlParams = useCallback((nextTab: CondoLoanTab, nextAccount: 'all' | string) => {
+    try {
+      const url = new URL(window.location.href);
+      if (nextTab === 'dashboard') {
+        url.searchParams.delete('tab');
+      } else {
+        url.searchParams.set('tab', nextTab);
+      }
+      if (nextAccount === 'all' || nextAccount === MAIN_LOAN_ACCOUNT_ID) {
+        url.searchParams.delete('account');
+      } else {
+        url.searchParams.set('account', nextAccount);
+      }
+      window.history.replaceState(window.history.state, '', url.toString());
+    } catch {
+      // Ignore history restrictions
+    }
+  }, []);
+
+  const portfolio = useMemo(
+    () => calculatePortfolioProjection(state, todayIso),
+    [state, todayIso]
+  );
+
+  const accounts = useMemo(
+    () => portfolio.accounts.map((entry) => entry.account),
+    [portfolio.accounts]
+  );
+
+  const hasSubLoans = accounts.length > 1;
+
+  const effectiveSelectedAccountId: 'all' | string = useMemo(() => {
+    if (!hasSubLoans) return MAIN_LOAN_ACCOUNT_ID;
+    if (selectedAccountId === 'all') return 'all';
+    if (accounts.some((a) => a.id === selectedAccountId)) return selectedAccountId;
+    return 'all';
+  }, [hasSubLoans, selectedAccountId, accounts]);
+
+  const activeEntry = useMemo(() => {
+    if (effectiveSelectedAccountId === 'all') return null;
+    return (
+      portfolio.accounts.find((e) => e.account.id === effectiveSelectedAccountId) ??
+      portfolio.accounts[0]
+    );
+  }, [effectiveSelectedAccountId, portfolio.accounts]);
+
+  const activeSummary = activeEntry ? activeEntry.projection.summary : portfolio.summary;
+
+  const scopedScheduleRows: PortfolioScheduleRow[] = useMemo(() => {
+    if (effectiveSelectedAccountId === 'all') return portfolio.rows;
+    const entry = activeEntry ?? portfolio.accounts[0];
+    return entry.projection.rows.map((row) => ({
+      ...row,
+      id: `${entry.account.id}:${row.id}`,
+      accountId: entry.account.id,
+      accountCategory: entry.account.category,
+      accountName: entry.account.name,
+    }));
+  }, [effectiveSelectedAccountId, portfolio.rows, portfolio.accounts, activeEntry]);
+
   const navigateTab = useCallback(
     (nextTab: CondoLoanTab) => {
       if (nextTab === activeTab) return;
@@ -287,150 +415,284 @@ export function CondoLoanClient({
         setSetupDirty(false);
       }
       setActiveTab(nextTab);
-      try {
-        const url = new URL(window.location.href);
-        if (nextTab === 'dashboard') {
-          url.searchParams.delete('tab');
-        } else {
-          url.searchParams.set('tab', nextTab);
-        }
-        window.history.replaceState(window.history.state, '', url.toString());
-      } catch {
-        // Ignore history restrictions
-      }
+      updateUrlParams(nextTab, effectiveSelectedAccountId);
     },
-    [activeTab, setupDirty]
+    [activeTab, setupDirty, updateUrlParams, effectiveSelectedAccountId]
   );
 
-  const projection = useMemo(
-    () => calculateLoanProjection(state, todayIso),
-    [state, todayIso]
+  const handleSelectAccount = useCallback(
+    (nextAccountId: 'all' | string) => {
+      if (activeTab === 'setup' && setupDirty) {
+        const leave = window.confirm(
+          'คุณมีการแก้ไขในหน้าตั้งค่าสินเชื่อที่ยังไม่ได้บันทึก ต้องการสลับบัญชีโดยไม่บันทึกใช่ไหม?'
+        );
+        if (!leave) return;
+        setSetupDirty(false);
+      }
+      setSelectedAccountId(nextAccountId);
+      if (nextAccountId !== 'all') {
+        setSetupEditingAccountId(nextAccountId);
+      }
+      updateUrlParams(activeTab, nextAccountId);
+    },
+    [activeTab, setupDirty, updateUrlParams]
   );
 
-  const openScheduledModal = useCallback((row: ScheduleRow) => {
+  const openScheduledModal = useCallback((accountId: string, row: ScheduleRow) => {
     setModalTarget({
       mode: 'scheduled',
+      accountId,
       row,
     });
   }, []);
 
-  const openNewAdHocModal = useCallback(() => {
-    setModalTarget({
-      mode: 'adhoc',
-      defaultDate: todayIso,
-    });
-  }, [todayIso]);
+  const openNewAdHocModal = useCallback(
+    (preferredAccountId?: string) => {
+      const targetAccountId =
+        preferredAccountId ??
+        (effectiveSelectedAccountId !== 'all'
+          ? effectiveSelectedAccountId
+          : portfolio.summary.highestRateAccount?.accountId ?? MAIN_LOAN_ACCOUNT_ID);
+      setModalTarget({
+        mode: 'adhoc',
+        accountId: targetAccountId,
+        defaultDate: todayIso,
+      });
+    },
+    [effectiveSelectedAccountId, portfolio.summary.highestRateAccount, todayIso]
+  );
 
-  const openEditAdHocModal = useCallback((adHocId: string) => {
-    const existing = stateRef.current.adHocPayments.find((a) => a.id === adHocId);
+  const openEditAdHocModal = useCallback((accountId: string, adHocId: string) => {
+    const current = stateRef.current;
+    const list =
+      accountId === MAIN_LOAN_ACCOUNT_ID
+        ? current.adHocPayments
+        : current.subLoans?.find((s) => s.id === accountId)?.adHocPayments ?? [];
+    const existing = list.find((a) => a.id === adHocId);
     if (!existing) return;
     setModalTarget({
       mode: 'adhoc',
+      accountId,
       existing,
     });
   }, []);
 
+  const getAccountName = useCallback((accountId: string): string => {
+    if (accountId === MAIN_LOAN_ACCOUNT_ID) return 'สินเชื่อคอนโดหลัก';
+    return (
+      stateRef.current.subLoans?.find((s) => s.id === accountId)?.name ?? 'บัญชีเงินกู้ย่อย'
+    );
+  }, []);
+
   const handleSaveScheduled = useCallback(
-    (payload: {
-      installmentNumber: number;
-      paidDate: string;
-      totalPaid: number;
-      actualInterestPaid?: number | null;
-      note: string;
-    }) => {
+    (
+      accountId: string,
+      payload: {
+        installmentNumber: number;
+        paidDate: string;
+        totalPaid: number;
+        actualInterestPaid?: number | null;
+        note: string;
+      }
+    ) => {
+      const accLabel =
+        (stateRef.current.subLoans?.length ?? 0) > 0 ? ` (${getAccountName(accountId)})` : '';
       void persistState(
-        (prev) => ({
-          ...prev,
-          scheduledPayments: {
-            ...prev.scheduledPayments,
-            [payload.installmentNumber]: {
-              installmentNumber: payload.installmentNumber,
-              isPaid: true,
-              paidDate: payload.paidDate,
-              totalPaid: payload.totalPaid,
-              ...(payload.actualInterestPaid !== undefined &&
-              payload.actualInterestPaid !== null
-                ? { actualInterestPaid: payload.actualInterestPaid }
-                : {}),
-              note: payload.note,
+        (prev) =>
+          updateAccountInState(prev, accountId, (acc) => ({
+            ...acc,
+            scheduledPayments: {
+              ...acc.scheduledPayments,
+              [payload.installmentNumber]: {
+                installmentNumber: payload.installmentNumber,
+                isPaid: true,
+                paidDate: payload.paidDate,
+                totalPaid: payload.totalPaid,
+                ...(payload.actualInterestPaid !== undefined &&
+                payload.actualInterestPaid !== null
+                  ? { actualInterestPaid: payload.actualInterestPaid }
+                  : {}),
+                note: payload.note,
+              },
             },
-          },
-        }),
-        `บันทึกการชำระงวดที่ ${payload.installmentNumber} และคำนวณยอดคงเหลือใหม่แล้ว`
+          })),
+        `บันทึกการชำระงวดที่ ${payload.installmentNumber}${accLabel} และคำนวณยอดคงเหลือใหม่แล้ว`
       );
     },
-    [persistState]
+    [persistState, getAccountName]
+  );
+
+  const handleRecordAllDueThisCycle = useCallback(
+    (items: Array<{ accountId: string; row: ScheduleRow }>) => {
+      if (items.length === 0) return;
+      void persistState((prev) => {
+        let next = prev;
+        for (const item of items) {
+          if (item.row.installmentNumber === null) continue;
+          const instNum = item.row.installmentNumber;
+          const payDate = item.row.dueDate ?? todayIso;
+          next = updateAccountInState(next, item.accountId, (acc) => ({
+            ...acc,
+            scheduledPayments: {
+              ...acc.scheduledPayments,
+              [instNum]: {
+                installmentNumber: instNum,
+                isPaid: true,
+                paidDate: payDate,
+                totalPaid: item.row.totalPaid,
+                note: 'บันทึกจ่ายพร้อมกันทุกบัญชีตามค่างวด',
+              },
+            },
+          }));
+        }
+        return next;
+      }, `บันทึกการชำระตามค่างวดครบทั้ง ${items.length} บัญชีเรียบร้อยแล้ว`);
+    },
+    [persistState, todayIso]
   );
 
   const handleUnmarkScheduled = useCallback(
-    (installmentNumber: number) => {
-      void persistState((prev) => {
-        const nextPayments = { ...prev.scheduledPayments };
-        delete nextPayments[installmentNumber];
-        return {
-          ...prev,
-          scheduledPayments: nextPayments,
-        };
-      }, `ยกเลิกสถานะชำระแล้วของงวดที่ ${installmentNumber} และคำนวณใหม่แล้ว`);
+    (accountId: string, installmentNumber: number) => {
+      const accLabel =
+        (stateRef.current.subLoans?.length ?? 0) > 0 ? ` (${getAccountName(accountId)})` : '';
+      void persistState(
+        (prev) =>
+          updateAccountInState(prev, accountId, (acc) => {
+            const nextPayments = { ...acc.scheduledPayments };
+            delete nextPayments[installmentNumber];
+            return {
+              ...acc,
+              scheduledPayments: nextPayments,
+            };
+          }),
+        `ยกเลิกสถานะชำระแล้วของงวดที่ ${installmentNumber}${accLabel} และคำนวณใหม่แล้ว`
+      );
     },
-    [persistState]
+    [persistState, getAccountName]
   );
 
   const handleSaveAdHoc = useCallback(
-    (payload: {
-      id?: string;
-      paidDate: string;
-      amount: number;
-      actualInterestPaid?: number | null;
-      note: string;
-    }) => {
-      void persistState((prev) => {
-        let nextAdHocs = [...prev.adHocPayments];
-        const receiptField =
-          payload.actualInterestPaid !== undefined && payload.actualInterestPaid !== null
-            ? { actualInterestPaid: payload.actualInterestPaid }
-            : {};
-        if (payload.id) {
-          nextAdHocs = nextAdHocs.map((a) =>
-            a.id === payload.id
-              ? {
-                  id: a.id,
-                  paidDate: payload.paidDate,
-                  amount: payload.amount,
-                  ...receiptField,
-                  note: payload.note,
-                }
-              : a
-          );
-        } else {
-          nextAdHocs.push({
-            id: `adhoc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            paidDate: payload.paidDate,
-            amount: payload.amount,
-            ...receiptField,
-            note: payload.note,
-          });
-        }
-        return {
-          ...prev,
-          adHocPayments: nextAdHocs,
-        };
-      }, 'บันทึกการโปะกลางเดือนและคำนวณดอกเบี้ยใหม่เรียบร้อยแล้ว');
+    (
+      accountId: string,
+      payload: {
+        id?: string;
+        paidDate: string;
+        amount: number;
+        actualInterestPaid?: number | null;
+        note: string;
+      }
+    ) => {
+      const accLabel =
+        (stateRef.current.subLoans?.length ?? 0) > 0 ? ` (${getAccountName(accountId)})` : '';
+      void persistState(
+        (prev) =>
+          updateAccountInState(prev, accountId, (acc) => {
+            let nextAdHocs = [...acc.adHocPayments];
+            const receiptField =
+              payload.actualInterestPaid !== undefined && payload.actualInterestPaid !== null
+                ? { actualInterestPaid: payload.actualInterestPaid }
+                : {};
+            if (payload.id) {
+              nextAdHocs = nextAdHocs.map((a) =>
+                a.id === payload.id
+                  ? {
+                      id: a.id,
+                      paidDate: payload.paidDate,
+                      amount: payload.amount,
+                      ...receiptField,
+                      note: payload.note,
+                    }
+                  : a
+              );
+            } else {
+              nextAdHocs.push({
+                id: `adhoc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                paidDate: payload.paidDate,
+                amount: payload.amount,
+                ...receiptField,
+                note: payload.note,
+              });
+            }
+            return {
+              ...acc,
+              adHocPayments: nextAdHocs,
+            };
+          }),
+        `บันทึกการโปะกลางเดือน${accLabel} และคำนวณดอกเบี้ยใหม่เรียบร้อยแล้ว`
+      );
     },
-    [persistState]
+    [persistState, getAccountName]
   );
 
   const handleDeleteAdHoc = useCallback(
-    (id: string) => {
+    (accountId: string, id: string) => {
       void persistState(
-        (prev) => ({
-          ...prev,
-          adHocPayments: prev.adHocPayments.filter((a) => a.id !== id),
-        }),
+        (prev) =>
+          updateAccountInState(prev, accountId, (acc) => ({
+            ...acc,
+            adHocPayments: acc.adHocPayments.filter((a) => a.id !== id),
+          })),
         'ลบรายการโปะกลางเดือนและคำนวณยอดใหม่แล้ว'
       );
     },
     [persistState]
+  );
+
+  const handleAddSubLoan = useCallback(
+    (category: SubLoanCategory) => {
+      const currentSubs = stateRef.current.subLoans ?? [];
+      if (currentSubs.length >= MAX_SUB_LOANS) {
+        showToast(`สามารถเพิ่มบัญชีเงินกู้ย่อยได้สูงสุด ${MAX_SUB_LOANS} บัญชี`, 'error');
+        return;
+      }
+      const newSub = createSubLoanTemplate(category, stateRef.current.config, currentSubs);
+      setSetupDirty(false);
+      void persistState(
+        (prev) => ({
+          ...prev,
+          subLoans: [...(prev.subLoans ?? []), newSub],
+        }),
+        `เพิ่มบัญชี "${newSub.name}" แล้ว กรุณาตรวจสอบวงเงินและดอกเบี้ยตามสัญญาจริง`
+      );
+      setSetupEditingAccountId(newSub.id);
+      setSelectedAccountId('all');
+      setActiveTab('setup');
+      updateUrlParams('setup', 'all');
+    },
+    [persistState, showToast, updateUrlParams]
+  );
+
+  const handleSaveSubLoan = useCallback(
+    (updated: SubLoanAccount) => {
+      setSetupDirty(false);
+      void persistState(
+        (prev) => ({
+          ...prev,
+          subLoans: (prev.subLoans ?? []).map((s) => (s.id === updated.id ? updated : s)),
+        }),
+        `อัปเดตบัญชี "${updated.name}" และคำนวณตารางผ่อนใหม่แล้ว`
+      );
+    },
+    [persistState]
+  );
+
+  const handleDeleteSubLoan = useCallback(
+    (subLoanId: string) => {
+      const targetName = getAccountName(subLoanId);
+      setSetupDirty(false);
+      void persistState((prev) => {
+        const remaining = (prev.subLoans ?? []).filter((s) => s.id !== subLoanId);
+        return {
+          ...prev,
+          ...(remaining.length > 0 ? { subLoans: remaining } : { subLoans: undefined }),
+        };
+      }, `ลบบัญชี "${targetName}" เรียบร้อยแล้ว`);
+      setSetupEditingAccountId(MAIN_LOAN_ACCOUNT_ID);
+      if (selectedAccountId === subLoanId) {
+        setSelectedAccountId('all');
+      }
+    },
+    [persistState, getAccountName, selectedAccountId]
   );
 
   const handleAddOrUpdateExpense = useCallback(
@@ -478,7 +740,7 @@ export function CondoLoanClient({
           ...prev,
           config: nextConfig,
         }),
-        'อัปเดตการตั้งค่าสินเชื่อและคำนวณตารางผ่อนใหม่แล้ว'
+        'อัปเดตการตั้งค่าสินเชื่อหลักและคำนวณตารางผ่อนใหม่แล้ว'
       );
     },
     [persistState]
@@ -501,20 +763,38 @@ export function CondoLoanClient({
     };
     stateRef.current = freshEmpty;
     setState(freshEmpty);
+    setSelectedAccountId(MAIN_LOAN_ACCOUNT_ID);
+    setSetupEditingAccountId(MAIN_LOAN_ACCOUNT_ID);
     setSetupKey((k) => k + 1);
     navigateTab('setup');
     showToast('ล้างข้อมูลตัวอย่างแล้ว กรอกข้อมูลสินเชื่อจริงของคุณแล้วกดบันทึกได้เลย', 'ok');
   }, [todayIso, navigateTab, showToast]);
 
   const handleExportScheduleCsv = useCallback(() => {
-    const csv = exportScheduleToCsv(projection.rows);
+    const csv = exportScheduleToCsv(
+      effectiveSelectedAccountId === 'all' && hasSubLoans
+        ? portfolio.rows
+        : (activeEntry ?? portfolio.accounts[0]).projection.rows
+    );
+    const suffix =
+      effectiveSelectedAccountId === 'all' && hasSubLoans
+        ? 'all-accounts'
+        : effectiveSelectedAccountId;
     triggerTextDownload(
       csv,
-      `condoloan-schedule-${todayIso}.csv`,
+      `condoloan-schedule-${suffix}-${todayIso}.csv`,
       'text/csv;charset=utf-8'
     );
     showToast('ส่งออกตารางผ่อนชำระเป็นไฟล์ CSV เรียบร้อยแล้ว');
-  }, [projection.rows, todayIso, showToast]);
+  }, [
+    effectiveSelectedAccountId,
+    hasSubLoans,
+    portfolio.rows,
+    portfolio.accounts,
+    activeEntry,
+    todayIso,
+    showToast,
+  ]);
 
   const handleExportExpensesCsv = useCallback(() => {
     const csv = exportExpensesToCsv(state.expenses);
@@ -549,10 +829,15 @@ export function CondoLoanClient({
         }
         setSetupDirty(false);
         void persistState(validated, 'กู้คืนข้อมูลสินเชื่อจากไฟล์ JSON สำเร็จแล้ว');
+        setSetupEditingAccountId(MAIN_LOAN_ACCOUNT_ID);
+        setSelectedAccountId(
+          validated.subLoans && validated.subLoans.length > 0 ? 'all' : MAIN_LOAN_ACCOUNT_ID
+        );
         setSetupKey((k) => k + 1);
+        const totalAccs = 1 + (validated.subLoans?.length ?? 0);
         return {
           ok: true,
-          message: `กู้คืนข้อมูล "${validated.config.condoName}" เรียบร้อยแล้ว`,
+          message: `กู้คืนข้อมูล "${validated.config.condoName}" (${totalAccs} บัญชี) เรียบร้อยแล้ว`,
         };
       } catch {
         return {
@@ -571,6 +856,8 @@ export function CondoLoanClient({
       markAsRealData: false,
     });
     setIsDemoData(true);
+    setSelectedAccountId(MAIN_LOAN_ACCOUNT_ID);
+    setSetupEditingAccountId(MAIN_LOAN_ACCOUNT_ID);
     setSetupKey((k) => k + 1);
   }, [persistState]);
 
@@ -610,6 +897,7 @@ export function CondoLoanClient({
               <p className="text-xs text-stone-500 sm:text-sm dark:text-slate-400">
                 {state.config.condoName} · ลดต้นลดดอกรายวัน (
                 {state.config.dayCountBasis === 'actual' ? 'ฐาน 365/366 วัน' : 'ฐาน 365 วัน'})
+                {hasSubLoans && ` · ${accounts.length} บัญชีเงินกู้`}
               </p>
             </div>
           </div>
@@ -651,7 +939,7 @@ export function CondoLoanClient({
           <button
             type="button"
             id="header-adhoc-btn"
-            onClick={openNewAdHocModal}
+            onClick={() => openNewAdHocModal()}
             className="btn-interactive inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#3f7660] to-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm shadow-emerald-900/15 hover:brightness-110 dark:from-emerald-700 dark:to-teal-600"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -719,7 +1007,7 @@ export function CondoLoanClient({
       />
 
       {/* Amortization Warning */}
-      {projection.summary.isAmortizationWarning && (
+      {activeSummary.isAmortizationWarning && (
         <div className="animate-fade-in flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
@@ -728,20 +1016,20 @@ export function CondoLoanClient({
         </div>
       )}
 
-      {/* Term Exceeded Warning (uses configured termMonths) */}
-      {projection.summary.isTermExceededWarning && (
+      {/* Term Exceeded Warning */}
+      {activeSummary.isTermExceededWarning && (
         <div className="animate-fade-in flex items-start gap-3 rounded-2xl border border-amber-200/90 bg-amber-50/70 p-4 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
             <strong>ค่างวดอาจผ่อนนานกว่าอายุสัญญา:</strong> คาดการณ์ปัจจุบันใช้เวลา{' '}
-            <strong>{formatMonthsToThaiDuration(projection.summary.projectedTotalMonths)}</strong>{' '}
-            ซึ่งเกินระยะเวลากู้ที่ตั้งไว้ ({formatMonthsToThaiDuration(projection.summary.termMonths)}) แนะนำใช้ปุ่มคำนวณค่างวด (PMT) ในหน้าตั้งค่า หรือวางแผนโปะ/รีไฟแนนซ์
+            <strong>{formatMonthsToThaiDuration(activeSummary.projectedTotalMonths)}</strong>{' '}
+            ซึ่งเกินระยะเวลากู้ที่ตั้งไว้ ({formatMonthsToThaiDuration(activeSummary.termMonths)}) แนะนำใช้ปุ่มคำนวณค่างวด (PMT) ในหน้าตั้งค่า หรือวางแผนโปะ/รีไฟแนนซ์
           </div>
         </div>
       )}
 
       {/* Out-of-order / Unmarked earlier installment notice */}
-      {projection.summary.hasOutOfOrderPaymentWarning && (
+      {activeSummary.hasOutOfOrderPaymentWarning && (
         <div className="animate-fade-in flex flex-col gap-2 rounded-2xl border border-amber-200/80 bg-amber-50/60 p-4 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-800/60 dark:bg-amber-950/25 dark:text-amber-200">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -756,6 +1044,74 @@ export function CondoLoanClient({
           >
             ตรวจสอบตารางผ่อน
           </button>
+        </div>
+      )}
+
+      {/* Multi-Account Switcher Bar (shown whenever decoration / insurance accounts exist) */}
+      {hasSubLoans && (
+        <div
+          role="region"
+          aria-label="เลือกบัญชีเงินกู้"
+          className="surface-card-warm no-scrollbar flex items-center gap-1.5 overflow-x-auto rounded-2xl p-1.5"
+        >
+          <button
+            type="button"
+            id="account-filter-all"
+            onClick={() => handleSelectAccount('all')}
+            className={`btn-interactive inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+              effectiveSelectedAccountId === 'all'
+                ? 'bg-stone-900 text-white shadow-xs dark:bg-slate-100 dark:text-slate-900'
+                : 'text-stone-600 hover:bg-stone-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            รวมทุกบัญชี ({accounts.length})
+            <span
+              className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${
+                effectiveSelectedAccountId === 'all'
+                  ? 'bg-white/15 text-white dark:bg-slate-900/15 dark:text-slate-900'
+                  : 'bg-stone-200/70 text-stone-600 dark:bg-slate-800 dark:text-slate-400'
+              }`}
+            >
+              ฿{formatThbCompact(portfolio.summary.remainingPrincipal)}
+            </span>
+          </button>
+
+          {portfolio.accounts.map(({ account, projection: accProj }) => {
+            const meta = LOAN_ACCOUNT_META[account.category];
+            const active = effectiveSelectedAccountId === account.id;
+            return (
+              <button
+                key={account.id}
+                type="button"
+                id={`account-filter-${account.id}`}
+                onClick={() => handleSelectAccount(account.id)}
+                className={`btn-interactive inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                  active
+                    ? meta.pillActiveClass
+                    : 'text-stone-600 hover:bg-stone-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                {account.category === 'decoration' ? (
+                  <Paintbrush className="h-3.5 w-3.5" />
+                ) : account.category === 'insurance' ? (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                ) : (
+                  <Landmark className="h-3.5 w-3.5" />
+                )}
+                <span>{account.name}</span>
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-stone-100 text-stone-500 dark:bg-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  ฿{formatThbCompact(accProj.summary.remainingPrincipal)}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -797,12 +1153,16 @@ export function CondoLoanClient({
       </nav>
 
       {/* Active Tab View with Smooth Transition */}
-      <div key={activeTab} className="animate-tab-enter">
+      <div key={`${activeTab}-${effectiveSelectedAccountId}`} className="animate-tab-enter">
         {activeTab === 'dashboard' && (
           <DashboardTab
-            config={state.config}
-            projection={projection}
-            onRecordNextPayment={(row) => openScheduledModal(row)}
+            selectedAccountId={effectiveSelectedAccountId}
+            portfolio={portfolio}
+            activeEntry={activeEntry}
+            onSelectAccount={handleSelectAccount}
+            onAddSubLoan={handleAddSubLoan}
+            onRecordNextPayment={openScheduledModal}
+            onRecordAllDueThisCycle={handleRecordAllDueThisCycle}
             onOpenAdHocModal={openNewAdHocModal}
             onGoToSchedule={() => navigateTab('schedule')}
             onGoToSimulator={() => navigateTab('simulator')}
@@ -811,22 +1171,31 @@ export function CondoLoanClient({
 
         {activeTab === 'schedule' && (
           <PaymentTrackerTab
-            projection={projection}
-            onEditScheduled={(row) => openScheduledModal(row)}
+            rows={scopedScheduleRows}
+            summary={activeSummary}
+            showAccountColumn={effectiveSelectedAccountId === 'all' && hasSubLoans}
+            onEditScheduled={openScheduledModal}
             onEditAdHoc={openEditAdHocModal}
-            onOpenNewAdHoc={openNewAdHocModal}
+            onOpenNewAdHoc={() => openNewAdHocModal()}
             onExportCsv={handleExportScheduleCsv}
           />
         )}
 
         {activeTab === 'simulator' && (
-          <SimulatorTab state={state} todayIso={todayIso} />
+          <SimulatorTab
+            state={state}
+            accounts={accounts}
+            selectedAccountId={effectiveSelectedAccountId}
+            onSelectAccount={handleSelectAccount}
+            highestRateAccount={portfolio.summary.highestRateAccount}
+            todayIso={todayIso}
+          />
         )}
 
         {activeTab === 'expenses' && (
           <ExpensesTab
             expenses={state.expenses}
-            totalLoanPaid={projection.summary.totalPaid}
+            totalLoanPaid={portfolio.summary.totalPaid}
             todayIso={todayIso}
             onAddOrUpdateExpense={handleAddOrUpdateExpense}
             onDeleteExpense={handleDeleteExpense}
@@ -838,8 +1207,14 @@ export function CondoLoanClient({
           <LoanSetupTab
             key={setupKey}
             config={state.config}
+            subLoans={state.subLoans ?? []}
+            editingAccountId={setupEditingAccountId}
+            onSelectEditingAccount={setSetupEditingAccountId}
+            onAddSubLoan={handleAddSubLoan}
             onDirtyChange={setSetupDirty}
             onSaveConfig={handleSaveConfig}
+            onSaveSubLoan={handleSaveSubLoan}
+            onDeleteSubLoan={handleDeleteSubLoan}
             onExportScheduleCsv={handleExportScheduleCsv}
             onExportExpensesCsv={handleExportExpensesCsv}
             onDownloadJsonBackup={handleDownloadJsonBackup}
@@ -853,6 +1228,7 @@ export function CondoLoanClient({
       <PaymentModal
         target={modalTarget}
         state={state}
+        accounts={accounts}
         todayIso={todayIso}
         onClose={() => setModalTarget(null)}
         onSaveScheduled={handleSaveScheduled}

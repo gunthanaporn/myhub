@@ -10,9 +10,13 @@ import {
   Coins,
   FileCheck2,
   Flame,
+  Landmark,
+  Paintbrush,
   PiggyBank,
   Plus,
   RefreshCw,
+  ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import {
   Area,
@@ -37,23 +41,30 @@ import {
 } from '@/lib/condoloan/dates';
 import { TAX_DEDUCTION_CAP_THB } from '@/lib/condoloan/engine';
 import type {
-  ChartPoint,
-  LoanConfig,
-  LoanProjectionResult,
+  AccountProjectionEntry,
+  LoanAccountCategory,
+  PortfolioChartPoint,
+  PortfolioProjectionResult,
   ScheduleRow,
+  SubLoanCategory,
 } from '@/lib/condoloan/types';
 import {
   formatPercent,
   formatThb,
   formatThbCompact,
   getChartPalette,
+  LOAN_ACCOUNT_META,
 } from './formatters';
 
 interface DashboardTabProps {
-  config: LoanConfig;
-  projection: LoanProjectionResult;
-  onRecordNextPayment: (row: ScheduleRow) => void;
-  onOpenAdHocModal: () => void;
+  selectedAccountId: 'all' | string;
+  portfolio: PortfolioProjectionResult;
+  activeEntry: AccountProjectionEntry | null;
+  onSelectAccount: (accountId: 'all' | string) => void;
+  onAddSubLoan: (category: SubLoanCategory) => void;
+  onRecordNextPayment: (accountId: string, row: ScheduleRow) => void;
+  onRecordAllDueThisCycle: (items: Array<{ accountId: string; row: ScheduleRow }>) => void;
+  onOpenAdHocModal: (accountId?: string) => void;
   onGoToSchedule: () => void;
   onGoToSimulator: () => void;
 }
@@ -63,15 +74,30 @@ interface CustomTooltipProps {
   payload?: Array<{
     dataKey?: string;
     value?: number;
-    payload?: ChartPoint;
+    payload?: PortfolioChartPoint;
   }>;
+  accounts?: AccountProjectionEntry[];
 }
 
-function BalanceChartTooltip({ active, payload }: CustomTooltipProps) {
+function AccountCategoryIcon({
+  category,
+  className = 'h-4 w-4',
+}: {
+  category: LoanAccountCategory;
+  className?: string;
+}) {
+  if (category === 'decoration') return <Paintbrush className={className} />;
+  if (category === 'insurance') return <ShieldCheck className={className} />;
+  return <Landmark className={className} />;
+}
+
+function BalanceChartTooltip({ active, payload, accounts }: CustomTooltipProps) {
   if (!active || !payload || payload.length === 0) return null;
   const point = payload[0]?.payload;
   if (!point) return null;
   const diff = Math.max(0, point.normalBalance - point.actualBalance);
+  const showBreakdown =
+    accounts && accounts.length > 1 && point.byAccount && Object.keys(point.byAccount).length > 1;
 
   return (
     <div className="rounded-xl border border-stone-200 bg-white/95 p-3 shadow-lg shadow-stone-900/5 backdrop-blur-xs dark:border-slate-700 dark:bg-slate-900/95">
@@ -97,6 +123,28 @@ function BalanceChartTooltip({ active, payload }: CustomTooltipProps) {
             ฿{formatThb(point.actualBalance)}
           </span>
         </div>
+        {showBreakdown && (
+          <div className="mt-1.5 space-y-1 border-t border-stone-100 pt-1.5 text-[11px] dark:border-slate-800">
+            {accounts.map(({ account }) => {
+              const bal = point.byAccount?.[account.id] ?? 0;
+              const meta = LOAN_ACCOUNT_META[account.category];
+              return (
+                <div key={account.id} className="flex items-center justify-between gap-4">
+                  <span className="inline-flex items-center gap-1.5 text-stone-500 dark:text-slate-400">
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: meta.dotColor }}
+                    />
+                    {account.name}
+                  </span>
+                  <span className="font-medium text-stone-700 dark:text-slate-300">
+                    ฿{formatThb(bal)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
         {diff > 0 && (
           <div className="mt-1.5 flex items-center justify-between gap-4 border-t border-stone-100 pt-1.5 text-[11px] dark:border-slate-800">
             <span className="text-stone-500 dark:text-slate-400">เงินต้นลดลงกว่าแผนปกติ</span>
@@ -111,9 +159,13 @@ function BalanceChartTooltip({ active, payload }: CustomTooltipProps) {
 }
 
 export function DashboardTab({
-  config,
-  projection,
+  selectedAccountId,
+  portfolio,
+  activeEntry,
+  onSelectAccount,
+  onAddSubLoan,
   onRecordNextPayment,
+  onRecordAllDueThisCycle,
   onOpenAdHocModal,
   onGoToSchedule,
   onGoToSimulator,
@@ -122,6 +174,7 @@ export function DashboardTab({
   const reducedMotion = usePrefersReducedMotion();
   const [chartRange, setChartRange] = useState<'full' | 'promo'>('full');
   const [selectedTaxYear, setSelectedTaxYear] = useState<number | null>(null);
+  const [confirmBatchPay, setConfirmBatchPay] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
 
   useEffect(() => {
@@ -129,7 +182,16 @@ export function DashboardTab({
     return () => window.cancelAnimationFrame(id);
   }, []);
 
-  const { summary, chartFullTerm, chartFirst36Months } = projection;
+  const isCombinedView = selectedAccountId === 'all' && portfolio.accounts.length > 1;
+  const currentAccount = activeEntry?.account ?? null;
+  const summary = isCombinedView ? portfolio.summary : activeEntry!.projection.summary;
+  const chartFullTerm: PortfolioChartPoint[] = isCombinedView
+    ? portfolio.chartFullTerm
+    : activeEntry!.projection.chartFullTerm;
+  const chartFirst36Months: PortfolioChartPoint[] = isCombinedView
+    ? portfolio.chartFirst36Months
+    : activeEntry!.projection.chartFirst36Months;
+
   const chartData = chartRange === 'full' ? chartFullTerm : chartFirst36Months;
   const palette = getChartPalette(theme === 'dark');
 
@@ -145,7 +207,7 @@ export function DashboardTab({
       ? Math.round((summary.totalPrincipalPaid / summary.totalPaid) * 100)
       : 0;
 
-  // Tax deduction year selection (default: current year, or latest year with paid interest)
+  // Tax deduction year selection
   const availableTaxYears = summary.yearlyInterestSummaries;
   const activeTaxSummary =
     (selectedTaxYear !== null
@@ -158,11 +220,28 @@ export function DashboardTab({
     100,
     Math.round((activeTaxSummary.taxDeductibleInterest / TAX_DEDUCTION_CAP_THB) * 100)
   );
+  const isNonDeductibleSingleAccount = Boolean(currentAccount && !currentAccount.taxDeductible);
+  const excludedSubLoanInterestForYear = isCombinedView
+    ? portfolio.summary.nonTaxDeductibleYearlyInterest[activeTaxSummary.year] ?? 0
+    : 0;
 
   const chartMaxMonth = chartData[chartData.length - 1]?.monthIndex ?? 0;
   const showMilestoneLine =
     summary.refinance.milestoneMonths > 0 &&
     summary.refinance.milestoneMonths <= chartMaxMonth;
+
+  const hasDecorationLoan = portfolio.accounts.some((a) => a.account.category === 'decoration');
+  const hasInsuranceLoan = portfolio.accounts.some((a) => a.account.category === 'insurance');
+
+  const heroBarClass = currentAccount
+    ? LOAN_ACCOUNT_META[currentAccount.category].progressBarClass
+    : 'from-[#3f7660] via-emerald-400 to-teal-500';
+
+  const nextDueItemsCombined = portfolio.summary.nextDueByAccount;
+  const totalCombinedNextDue = nextDueItemsCombined.reduce(
+    (sum, item) => sum + item.row.totalPaid,
+    0
+  );
 
   return (
     <div className="space-y-6">
@@ -170,13 +249,23 @@ export function DashboardTab({
       <section className="surface-card-warm relative overflow-hidden rounded-2xl p-6">
         <div
           aria-hidden="true"
-          className="animate-gradient-subtle pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#3f7660] via-emerald-400 to-teal-500 opacity-85"
+          className={`animate-gradient-subtle pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${heroBarClass} opacity-85`}
         />
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium tracking-wide text-stone-500 dark:text-slate-400">
+              {currentAccount && portfolio.accounts.length > 1 && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${LOAN_ACCOUNT_META[currentAccount.category].badgeClass}`}
+                >
+                  <AccountCategoryIcon category={currentAccount.category} className="h-3 w-3" />
+                  {currentAccount.name}
+                </span>
+              )}
               <span>
-                ยอดเงินต้นคงเหลือปัจจุบัน · ดอกเบี้ยช่วงนี้ {formatPercent(summary.currentAnnualRate)}/ปี
+                {isCombinedView
+                  ? `ยอดเงินต้นคงเหลือรวม (${portfolio.accounts.length} บัญชี) · ดอกเบี้ยเฉลี่ย ${formatPercent(summary.currentAnnualRate)}/ปี`
+                  : `ยอดเงินต้นคงเหลือปัจจุบัน · ดอกเบี้ยช่วงนี้ ${formatPercent(summary.currentAnnualRate)}/ปี`}
               </span>
               {summary.dailyInterestNow > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-amber-800 ring-1 ring-amber-200/70 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/60">
@@ -194,27 +283,45 @@ export function DashboardTab({
                 className="text-3xl font-bold tracking-tight text-stone-900 sm:text-4xl dark:text-slate-50"
               />
               <span className="text-sm text-stone-500 tabular-nums dark:text-slate-400">
-                จากวงเงิน ฿{formatThb(summary.initialLoanAmount)}
+                จากวงเงินรวม ฿{formatThb(summary.initialLoanAmount)}
               </span>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {summary.nextDueRow && (
+            {!isCombinedView && summary.nextDueRow && currentAccount && (
               <button
                 type="button"
                 id="dashboard-record-next-btn"
-                onClick={() => onRecordNextPayment(summary.nextDueRow!)}
+                onClick={() => onRecordNextPayment(currentAccount.id, summary.nextDueRow!)}
                 className="btn-interactive inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#3f7660] to-emerald-700 px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-emerald-900/15 hover:brightness-110 dark:from-emerald-700 dark:to-teal-600"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 บันทึกจ่ายงวดที่ {summary.nextDueRow.installmentNumber}
               </button>
             )}
+            {isCombinedView && nextDueItemsCombined[0] && (
+              <button
+                type="button"
+                id="dashboard-record-next-btn"
+                onClick={() =>
+                  onRecordNextPayment(
+                    nextDueItemsCombined[0].accountId,
+                    nextDueItemsCombined[0].row
+                  )
+                }
+                className="btn-interactive inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#3f7660] to-emerald-700 px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-emerald-900/15 hover:brightness-110 dark:from-emerald-700 dark:to-teal-600"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                บันทึกจ่าย ({nextDueItemsCombined[0].accountName})
+              </button>
+            )}
             <button
               type="button"
               id="dashboard-adhoc-btn"
-              onClick={onOpenAdHocModal}
+              onClick={() =>
+                onOpenAdHocModal(isCombinedView ? undefined : currentAccount?.id)
+              }
               className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50/90 px-3.5 py-2.5 text-xs font-semibold text-stone-700 hover:border-stone-300 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <Plus className="h-4 w-4" />
@@ -227,7 +334,7 @@ export function DashboardTab({
         <div className="mt-6">
           <div className="flex items-center justify-between text-xs">
             <span className="font-medium text-stone-600 dark:text-slate-300">
-              ความคืบหน้าการตัดเงินต้น
+              {isCombinedView ? 'ความคืบหน้าการตัดเงินต้นรวมทุกบัญชี' : 'ความคืบหน้าการตัดเงินต้น'}
             </span>
             <AnimatedNumber
               value={summary.payoffProgressPercent}
@@ -245,7 +352,7 @@ export function DashboardTab({
             className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-stone-100 dark:bg-slate-800"
           >
             <div
-              className="animate-gradient-subtle h-full rounded-full bg-gradient-to-r from-[#3f7660] via-emerald-500 to-teal-500 transition-all duration-500 ease-out"
+              className={`animate-gradient-subtle h-full rounded-full bg-gradient-to-r ${heroBarClass} transition-all duration-500 ease-out`}
               style={{
                 width: `${
                   summary.payoffProgressPercent > 0
@@ -261,12 +368,191 @@ export function DashboardTab({
               {formatPercent(100 - summary.payoffProgressPercent, 1)})
             </span>
             <span>
-              ค่างวดขั้นต่ำ ฿{formatThb(config.scheduledPayment)}/เดือน · ครบกำหนดทุกวันที่{' '}
-              {config.dueDay}
+              {isCombinedView ? (
+                <>
+                  ค่างวดรวมทุกบัญชี ฿{formatThb(portfolio.summary.totalScheduledMonthlyPayment)}/เดือน ·{' '}
+                  {portfolio.summary.activeAccountsCount}/{portfolio.summary.totalAccountsCount} บัญชีที่กำลังผ่อน
+                </>
+              ) : (
+                <>
+                  ค่างวดขั้นต่ำ ฿{formatThb(currentAccount!.config.scheduledPayment)}/เดือน · ครบกำหนดทุกวันที่{' '}
+                  {currentAccount!.config.dueDay}
+                </>
+              )}
             </span>
           </div>
         </div>
       </section>
+
+      {/* Multi-Account Breakdown Strip (shown when >= 2 accounts exist) */}
+      {portfolio.accounts.length > 1 ? (
+        <section aria-label="สรุปแยกตามบัญชีเงินกู้" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-stone-900 dark:text-slate-100">
+                แยกตามบัญชีเงินกู้ ({portfolio.accounts.length} บัญชี)
+              </h2>
+              <p className="text-[11px] text-stone-500 dark:text-slate-400">
+                คลิกที่การ์ดเพื่อดูรายละเอียด ตารางผ่อน และจำลองการโปะเฉพาะบัญชีนั้น
+              </p>
+            </div>
+            {(!hasDecorationLoan || !hasInsuranceLoan) && (
+              <div className="flex flex-wrap gap-1.5">
+                {!hasDecorationLoan && (
+                  <button
+                    type="button"
+                    onClick={() => onAddSubLoan('decoration')}
+                    className="btn-interactive inline-flex items-center gap-1 rounded-xl border border-amber-200/90 bg-amber-50/75 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100/70 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300"
+                  >
+                    <Plus className="h-3 w-3" />
+                    เพิ่มบัญชีตกแต่งเพิ่ม
+                  </button>
+                )}
+                {!hasInsuranceLoan && (
+                  <button
+                    type="button"
+                    onClick={() => onAddSubLoan('insurance')}
+                    className="btn-interactive inline-flex items-center gap-1 rounded-xl border border-indigo-200/90 bg-indigo-50/75 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100/70 dark:border-indigo-800/60 dark:bg-indigo-950/40 dark:text-indigo-300"
+                  >
+                    <Plus className="h-3 w-3" />
+                    เพิ่มบัญชีประกัน MRTA
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+            {portfolio.accounts.map(({ account, projection: accProj }, idx) => {
+              const meta = LOAN_ACCOUNT_META[account.category];
+              const isSelected = selectedAccountId === account.id;
+              const isHighestSubLoan =
+                account.category !== 'main' &&
+                portfolio.summary.highestRateAccount?.accountId === account.id;
+              const sharePercent =
+                portfolio.summary.remainingPrincipal > 0
+                  ? Math.round(
+                      (accProj.summary.remainingPrincipal /
+                        portfolio.summary.remainingPrincipal) *
+                        100
+                    )
+                  : 0;
+
+              return (
+                <button
+                  key={account.id}
+                  type="button"
+                  onClick={() => onSelectAccount(isSelected ? 'all' : account.id)}
+                  style={{ '--stagger-index': idx } as React.CSSProperties}
+                  className={`surface-card-warm hover-lift stagger-item text-left rounded-2xl p-4 transition-all ${
+                    isSelected
+                      ? 'ring-2 ring-[#3f7660]/50 border-[#3f7660]/60 dark:ring-emerald-500/45 dark:border-emerald-600/70'
+                      : ''
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${meta.badgeClass}`}
+                      >
+                        <AccountCategoryIcon category={account.category} className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-stone-900 dark:text-slate-100">
+                          {account.name}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-stone-500 dark:text-slate-400">
+                          <span>{formatPercent(accProj.summary.currentAnnualRate)}/ปี</span>
+                          <span>·</span>
+                          <span>
+                            {account.taxDeductible ? 'ลดหย่อนภาษีได้' : 'ไม่ลดหย่อนภาษีบ้าน'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {isHighestSubLoan ? (
+                      <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                        ดอกเบี้ยสูงสุด
+                      </span>
+                    ) : (
+                      <span className="shrink-0 text-[11px] font-semibold tabular-nums text-stone-400 dark:text-slate-500">
+                        {sharePercent}%
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
+                    <span className="text-lg font-bold text-stone-900 dark:text-slate-50">
+                      ฿{formatThb(accProj.summary.remainingPrincipal, 0)}
+                    </span>
+                    <span className="text-[11px] text-stone-500 dark:text-slate-400">
+                      / ฿{formatThb(accProj.summary.initialLoanAmount)}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stone-100 dark:bg-slate-800">
+                    <div
+                      className={`h-full rounded-full bg-gradient-to-r ${meta.progressBarClass} transition-all duration-500`}
+                      style={{
+                        width: `${
+                          accProj.summary.payoffProgressPercent > 0
+                            ? Math.max(accProj.summary.payoffProgressPercent, 2)
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+
+                  <div className="mt-2.5 flex items-center justify-between text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
+                    <span>ค่างวด ฿{formatThb(account.config.scheduledPayment)}/ด.</span>
+                    <span>
+                      ดอก ฿{formatThb(accProj.summary.dailyInterestNow, 2)}/วัน
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : (
+        /* Subtle 1-click prompt to add Decoration / Insurance loan accounts when only main exists */
+        <section className="surface-card-warm flex flex-col gap-3 rounded-2xl border-dashed p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5 text-xs">
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+              <Sparkles className="h-4 w-4" />
+            </span>
+            <div>
+              <div className="font-bold text-stone-900 dark:text-slate-100">
+                มีบัญชีเงินกู้ตกแต่งเพิ่ม หรือกู้ซื้อประกัน (MRTA) แยกสัญญาไหม?
+              </div>
+              <p className="mt-0.5 text-[11px] text-stone-500 dark:text-slate-400">
+                เพิ่มบัญชีแยกเพื่อติดตามวงเงิน ดอกเบี้ย ค่างวด และการโปะของแต่ละสัญญาได้ชัดเจน พร้อมแยกลดหย่อนภาษีดอกเบี้ยบ้านให้อัตโนมัติ
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <button
+              type="button"
+              id="dashboard-add-decoration-btn"
+              onClick={() => onAddSubLoan('decoration')}
+              className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/85 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100/80 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-300"
+            >
+              <Paintbrush className="h-3.5 w-3.5" />
+              + บัญชีตกแต่งเพิ่ม
+            </button>
+            <button
+              type="button"
+              id="dashboard-add-insurance-btn"
+              onClick={() => onAddSubLoan('insurance')}
+              className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-indigo-200/90 bg-indigo-50/85 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100/80 dark:border-indigo-800/60 dark:bg-indigo-950/50 dark:text-indigo-300"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              + บัญชีประกัน MRTA
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* 4 Summary KPI Cards */}
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -277,7 +563,9 @@ export function DashboardTab({
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
-              ลดหย่อนภาษีดอกเบี้ยบ้าน
+              {isNonDeductibleSingleAccount
+                ? 'ดอกเบี้ยสะสมรายปี'
+                : 'ลดหย่อนภาษีดอกเบี้ยบ้าน'}
             </span>
             <div className="flex items-center gap-1.5">
               {availableTaxYears.length > 1 ? (
@@ -303,27 +591,50 @@ export function DashboardTab({
               </span>
             </div>
           </div>
-          <div className="mt-2.5 flex items-baseline gap-1.5 tabular-nums">
-            <AnimatedNumber
-              value={activeTaxSummary.taxDeductibleInterest}
-              prefix="฿"
-              className="text-xl font-bold text-stone-900 dark:text-slate-50"
-            />
-            <span className="text-[11px] text-stone-400 dark:text-slate-500">
-              / ฿100,000
-            </span>
-          </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stone-100 dark:bg-slate-800">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-400 transition-all duration-500 ease-out"
-              style={{ width: `${taxProgressPercent}%` }}
-            />
-          </div>
-          <p className="mt-1.5 text-[11px] text-stone-500 tabular-nums dark:text-slate-400">
-            {activeTaxSummary.remainingTaxAllowance <= 0
-              ? 'ใช้สิทธิ์ลดหย่อนเต็ม ฿100,000 แล้ว'
-              : `เหลือสิทธิ์อีก ฿${formatThb(activeTaxSummary.remainingTaxAllowance)} (${taxProgressPercent}%)`}
-          </p>
+
+          {isNonDeductibleSingleAccount ? (
+            <>
+              <div className="mt-2.5 flex items-baseline gap-1.5 tabular-nums">
+                <AnimatedNumber
+                  value={activeTaxSummary.interestPaid}
+                  prefix="฿"
+                  className="text-xl font-bold text-stone-900 dark:text-slate-50"
+                />
+              </div>
+              <p className="mt-2 text-[11px] leading-relaxed text-stone-500 dark:text-slate-400">
+                บัญชีนี้ไม่นับเข้าสิทธิ์ลดหย่อนภาษีดอกเบี้ยบ้าน (ปรับได้ในหน้าตั้งค่า)
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="mt-2.5 flex items-baseline gap-1.5 tabular-nums">
+                <AnimatedNumber
+                  value={activeTaxSummary.taxDeductibleInterest}
+                  prefix="฿"
+                  className="text-xl font-bold text-stone-900 dark:text-slate-50"
+                />
+                <span className="text-[11px] text-stone-400 dark:text-slate-500">
+                  / ฿100,000
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stone-100 dark:bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-400 transition-all duration-500 ease-out"
+                  style={{ width: `${taxProgressPercent}%` }}
+                />
+              </div>
+              <p className="mt-1.5 text-[11px] text-stone-500 tabular-nums dark:text-slate-400">
+                {activeTaxSummary.remainingTaxAllowance <= 0
+                  ? 'ใช้สิทธิ์ลดหย่อนเต็ม ฿100,000 แล้ว'
+                  : `เหลือสิทธิ์อีก ฿${formatThb(activeTaxSummary.remainingTaxAllowance)} (${taxProgressPercent}%)`}
+                {excludedSubLoanInterestForYear > 0 && (
+                  <span className="block text-[10px] text-stone-400 dark:text-slate-500">
+                    ไม่รวมดอกเบี้ยตกแต่ง/ประกัน ฿{formatThb(excludedSubLoanInterestForYear)}
+                  </span>
+                )}
+              </p>
+            </>
+          )}
         </article>
 
         {/* Card 2: Total Paid (Principal + Interest split) */}
@@ -333,7 +644,7 @@ export function DashboardTab({
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
-              ยอดที่ชำระไปแล้วทั้งหมด
+              {isCombinedView ? 'ยอดชำระแล้วรวมทุกบัญชี' : 'ยอดที่ชำระไปแล้วทั้งหมด'}
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-50 text-sky-700 transition-transform duration-200 group-hover:scale-105 dark:bg-sky-950/60 dark:text-sky-300">
               <Coins className="h-4 w-4" />
@@ -385,7 +696,7 @@ export function DashboardTab({
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
-              งวดที่ผ่อนแล้ว / คงเหลือ
+              {isCombinedView ? 'ปิดหนี้ครบทุกบัญชี' : 'งวดที่ผ่อนแล้ว / คงเหลือ'}
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-stone-100 text-stone-600 transition-transform duration-200 group-hover:scale-105 dark:bg-slate-800 dark:text-slate-300">
               <Calendar className="h-4 w-4" />
@@ -410,7 +721,7 @@ export function DashboardTab({
         </article>
       </section>
 
-      {/* Refinance Milestone Countdown Banner (dynamic label) */}
+      {/* Refinance Milestone Countdown Banner */}
       <Reveal delay={40}>
         <section
           className={`hover-lift rounded-2xl border p-5 transition-all duration-200 ${
@@ -444,7 +755,7 @@ export function DashboardTab({
                   </span>
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-stone-600 dark:text-slate-300">
-                  {refinanceCountdownText} · เงินต้นที่คาดว่าจะคงเหลือ ณ งวดที่{' '}
+                  {refinanceCountdownText} · เงินต้น{isCombinedView ? 'รวมทุกบัญชี' : ''}ที่คาดว่าจะคงเหลือ ณ งวดที่{' '}
                   {summary.refinance.milestoneMonths}:{' '}
                   <strong className="tabular-nums text-stone-900 dark:text-slate-100">
                     ฿{formatThb(summary.refinance.projectedBalanceAtMilestone)}
@@ -473,7 +784,9 @@ export function DashboardTab({
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
-                  เปรียบเทียบยอดเงินต้นคงเหลือ
+                  {isCombinedView
+                    ? 'เปรียบเทียบยอดเงินต้นคงเหลือรวมทุกบัญชี'
+                    : 'เปรียบเทียบยอดเงินต้นคงเหลือ'}
                 </h2>
                 <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
                   แผนการผ่อนปกติ vs แผนปัจจุบันที่มีการโปะเพิ่ม
@@ -521,7 +834,7 @@ export function DashboardTab({
               {isMounted ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart
-                    key={chartRange}
+                    key={`${selectedAccountId}-${chartRange}`}
                     data={chartData}
                     margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
                   >
@@ -559,7 +872,13 @@ export function DashboardTab({
                       axisLine={false}
                       width={72}
                     />
-                    <Tooltip content={<BalanceChartTooltip />} />
+                    <Tooltip
+                      content={
+                        <BalanceChartTooltip
+                          accounts={isCombinedView ? portfolio.accounts : undefined}
+                        />
+                      }
+                    />
                     {showMilestoneLine && (
                       <ReferenceLine
                         x={summary.refinance.milestoneMonths}
@@ -614,7 +933,108 @@ export function DashboardTab({
                 <CalendarClock className="h-4.5 w-4.5 text-stone-400" />
               </div>
 
-              {summary.nextDueRow ? (
+              {isCombinedView ? (
+                nextDueItemsCombined.length > 0 ? (
+                  <div className="mt-4 space-y-3">
+                    <div className="rounded-xl border border-stone-200/70 bg-stone-50/90 p-3.5 dark:border-slate-700/70 dark:bg-slate-800/70">
+                      <div className="text-[11px] font-medium text-stone-500 dark:text-slate-400">
+                        รวมค่างวดรอบถัดไป ({nextDueItemsCombined.length} บัญชี)
+                      </div>
+                      <div className="mt-1 text-2xl font-bold tabular-nums text-stone-900 dark:text-slate-50">
+                        ฿{formatThb(totalCombinedNextDue, 2)}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {nextDueItemsCombined.map((item) => {
+                        const meta = LOAN_ACCOUNT_META[item.accountCategory];
+                        return (
+                          <div
+                            key={item.accountId}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-stone-200/70 bg-white/80 px-3 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/70"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className="h-2 w-2 shrink-0 rounded-full"
+                                  style={{ backgroundColor: meta.dotColor }}
+                                />
+                                <span className="truncate font-semibold text-stone-900 dark:text-slate-100">
+                                  {item.accountName}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
+                                งวด {item.row.installmentNumber} ·{' '}
+                                {formatThaiDate(item.row.dueDate)} ·{' '}
+                                <strong className="text-stone-700 dark:text-slate-200">
+                                  ฿{formatThb(item.row.totalPaid)}
+                                </strong>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onRecordNextPayment(item.accountId, item.row)}
+                              className="btn-interactive shrink-0 rounded-lg bg-[#3f7660] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#346451] dark:bg-emerald-700 dark:hover:bg-emerald-600"
+                            >
+                              บันทึก
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {summary.overdueCount > 0 && (
+                      <div className="flex items-center gap-2 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span>มี {summary.overdueCount} งวดที่เลยวันครบกำหนดแล้ว</span>
+                      </div>
+                    )}
+
+                    {nextDueItemsCombined.length > 1 &&
+                      (!confirmBatchPay ? (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmBatchPay(true)}
+                          className="btn-interactive w-full rounded-xl bg-gradient-to-r from-[#3f7660] to-emerald-700 px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-emerald-900/15 hover:brightness-110 dark:from-emerald-700 dark:to-teal-600"
+                        >
+                          บันทึกจ่ายครบทุกบัญชีตามค่างวด (฿{formatThb(totalCombinedNextDue)})
+                        </button>
+                      ) : (
+                        <div className="animate-fade-in flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onRecordAllDueThisCycle(
+                                nextDueItemsCombined.map((item) => ({
+                                  accountId: item.accountId,
+                                  row: item.row,
+                                }))
+                              );
+                              setConfirmBatchPay(false);
+                            }}
+                            className="btn-interactive flex-1 rounded-xl bg-[#3f7660] px-3 py-2 text-xs font-semibold text-white hover:bg-[#346451] dark:bg-emerald-700"
+                          >
+                            ยืนยันบันทึก {nextDueItemsCombined.length} บัญชี
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmBatchPay(false)}
+                            className="btn-interactive rounded-xl border border-stone-200 px-3 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            ยกเลิก
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                ) : (
+                  <div className="mt-4 rounded-xl bg-emerald-50/80 p-4 text-center dark:bg-emerald-950/30">
+                    <CheckCircle2 className="mx-auto h-7 w-7 text-[#3f7660] dark:text-emerald-400" />
+                    <p className="mt-2 text-sm font-semibold text-emerald-900 dark:text-emerald-200">
+                      ยินดีด้วย! ผ่อนครบทุกบัญชีแล้ว
+                    </p>
+                  </div>
+                )
+              ) : summary.nextDueRow && currentAccount ? (
                 <div className="mt-4 space-y-4">
                   <div className="rounded-xl border border-stone-200/70 bg-stone-50/90 p-4 dark:border-slate-700/70 dark:bg-slate-800/70">
                     <div className="flex items-center justify-between">
@@ -669,7 +1089,7 @@ export function DashboardTab({
 
                   <button
                     type="button"
-                    onClick={() => onRecordNextPayment(summary.nextDueRow!)}
+                    onClick={() => onRecordNextPayment(currentAccount.id, summary.nextDueRow!)}
                     className="btn-interactive w-full rounded-xl bg-gradient-to-r from-[#3f7660] to-emerald-700 px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-emerald-900/15 hover:brightness-110 dark:from-emerald-700 dark:to-teal-600"
                   >
                     บันทึกการชำระงวดที่ {summary.nextDueRow.installmentNumber}
@@ -679,7 +1099,7 @@ export function DashboardTab({
                 <div className="mt-4 rounded-xl bg-emerald-50/80 p-4 text-center dark:bg-emerald-950/30">
                   <CheckCircle2 className="mx-auto h-7 w-7 text-[#3f7660] dark:text-emerald-400" />
                   <p className="mt-2 text-sm font-semibold text-emerald-900 dark:text-emerald-200">
-                    ยินดีด้วย! ผ่อนคอนโดครบแล้ว
+                    ยินดีด้วย! ผ่อนบัญชีนี้ครบแล้ว
                   </p>
                 </div>
               )}

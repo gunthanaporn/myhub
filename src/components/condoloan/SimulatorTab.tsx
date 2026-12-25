@@ -41,15 +41,28 @@ import {
 import {
   simulateExtraPayments,
   simulateRefinanceComparison,
+  toAccountLoanState,
 } from '@/lib/condoloan/engine';
 import type {
   CondoLoanState,
+  LoanAccountDescriptor,
+  PortfolioProjectionSummary,
   SimulationChartPoint,
 } from '@/lib/condoloan/types';
-import { formatThb, formatThbCompact, getChartPalette } from './formatters';
+import {
+  formatPercent,
+  formatThb,
+  formatThbCompact,
+  getChartPalette,
+  LOAN_ACCOUNT_META,
+} from './formatters';
 
 interface SimulatorTabProps {
   state: CondoLoanState;
+  accounts: LoanAccountDescriptor[];
+  selectedAccountId: 'all' | string;
+  onSelectAccount?: (accountId: 'all' | string) => void;
+  highestRateAccount?: PortfolioProjectionSummary['highestRateAccount'];
   todayIso: string;
 }
 
@@ -98,7 +111,116 @@ function SimBalanceTooltip({ active, payload }: SimTooltipProps) {
   );
 }
 
-export function SimulatorTab({ state, todayIso }: SimulatorTabProps) {
+export function SimulatorTab({
+  state,
+  accounts,
+  selectedAccountId,
+  onSelectAccount,
+  highestRateAccount,
+  todayIso,
+}: SimulatorTabProps) {
+  const [localAccountId, setLocalAccountId] = useState<string>(() =>
+    selectedAccountId !== 'all' ? selectedAccountId : accounts[0]?.id ?? 'main'
+  );
+
+  const effectiveAccountId = useMemo(() => {
+    if (selectedAccountId !== 'all' && accounts.some((a) => a.id === selectedAccountId)) {
+      return selectedAccountId;
+    }
+    if (accounts.some((a) => a.id === localAccountId)) {
+      return localAccountId;
+    }
+    return accounts[0]?.id ?? 'main';
+  }, [selectedAccountId, localAccountId, accounts]);
+
+  const activeAccount = useMemo(
+    () => accounts.find((a) => a.id === effectiveAccountId) ?? accounts[0],
+    [accounts, effectiveAccountId]
+  );
+
+  const activeState = useMemo(
+    () => toAccountLoanState(state, activeAccount.id) ?? state,
+    [state, activeAccount.id]
+  );
+
+  const handlePickAccount = (accId: string) => {
+    setLocalAccountId(accId);
+    if (selectedAccountId !== 'all' && onSelectAccount) {
+      onSelectAccount(accId);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {accounts.length > 1 && (
+        <section className="surface-card-warm rounded-2xl p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="text-xs font-bold text-stone-900 dark:text-slate-100">
+                เลือกบัญชีเงินกู้ที่ต้องการจำลอง
+              </div>
+              {highestRateAccount && highestRateAccount.category !== 'main' && (
+                <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                  เคล็ดลับประหยัดดอกเบี้ย: <strong>{highestRateAccount.accountName}</strong> มีดอกเบี้ยสูงสุด ({formatPercent(highestRateAccount.currentAnnualRate)}/ปี) แนะนำลองจำลองโปะบัญชีนี้ก่อน
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {accounts.map((acc) => {
+                const meta = LOAN_ACCOUNT_META[acc.category];
+                const active = acc.id === activeAccount.id;
+                const isHighest = highestRateAccount?.accountId === acc.id && accounts.length > 1;
+                return (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => handlePickAccount(acc.id)}
+                    className={`btn-interactive inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                      active
+                        ? meta.pillActiveClass
+                        : 'border border-stone-200 bg-stone-50/80 text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: active ? '#ffffff' : meta.dotColor }}
+                    />
+                    {acc.name}
+                    {isHighest && acc.category !== 'main' && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                          active
+                            ? 'bg-white/20 text-white'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                        }`}
+                      >
+                        เรตสูงสุด
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
+
+      <SimulatorTabContent
+        key={activeAccount.id}
+        state={activeState}
+        todayIso={todayIso}
+      />
+    </div>
+  );
+}
+
+function SimulatorTabContent({
+  state,
+  todayIso,
+}: {
+  state: CondoLoanState;
+  todayIso: string;
+}) {
   const { theme } = useTheme();
   const reducedMotion = usePrefersReducedMotion();
   const [simMode, setSimMode] = useState<SimMode>('extra');

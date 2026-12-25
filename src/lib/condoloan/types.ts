@@ -63,11 +63,38 @@ export interface CondoExpense {
   nextDueDate?: string | null;
 }
 
+export type LoanAccountCategory = 'main' | 'decoration' | 'insurance';
+
+export type SubLoanCategory = Exclude<LoanAccountCategory, 'main'>;
+
+export interface SubLoanAccount {
+  id: string;
+  category: SubLoanCategory;
+  name: string;
+  /** Whether interest paid on this sub-loan counts toward the Thai ฿100,000/yr mortgage interest tax deduction. Defaults to false. */
+  taxDeductible?: boolean;
+  config: LoanConfig;
+  scheduledPayments: Record<number, ScheduledPaymentOverride>;
+  adHocPayments: AdHocPayment[];
+}
+
+export interface LoanAccountDescriptor {
+  id: string;
+  category: LoanAccountCategory;
+  name: string;
+  taxDeductible: boolean;
+  config: LoanConfig;
+  scheduledPayments: Record<number, ScheduledPaymentOverride>;
+  adHocPayments: AdHocPayment[];
+}
+
 export interface CondoLoanState {
   version: 1;
   config: LoanConfig;
   scheduledPayments: Record<number, ScheduledPaymentOverride>;
   adHocPayments: AdHocPayment[];
+  /** Optional separate loan accounts under the same condo (e.g. decoration loan, MRTA insurance loan). */
+  subLoans?: SubLoanAccount[];
   expenses: CondoExpense[];
   updatedAt: string;
 }
@@ -243,4 +270,47 @@ export interface RefinanceComparisonResult {
   retention: RefinanceOptionMetrics;
   refinance: RefinanceOptionMetrics;
   recommended: 'refinance' | 'retention' | 'stay';
+}
+
+export interface PortfolioScheduleRow extends ScheduleRow {
+  accountId: string;
+  accountCategory: LoanAccountCategory;
+  accountName: string;
+}
+
+export interface PortfolioChartPoint extends ChartPoint {
+  byAccount?: Record<string, number>;
+}
+
+export interface AccountProjectionEntry {
+  account: LoanAccountDescriptor;
+  projection: LoanProjectionResult;
+}
+
+export interface PortfolioProjectionSummary extends LoanProjectionSummary {
+  totalScheduledMonthlyPayment: number;
+  activeAccountsCount: number;
+  totalAccountsCount: number;
+  nonTaxDeductibleYearlyInterest: Record<number, number>;
+  highestRateAccount: {
+    accountId: string;
+    accountName: string;
+    category: LoanAccountCategory;
+    currentAnnualRate: number;
+    remainingPrincipal: number;
+  } | null;
+  nextDueByAccount: Array<{
+    accountId: string;
+    accountName: string;
+    accountCategory: LoanAccountCategory;
+    row: ScheduleRow;
+  }>;
+}
+
+export interface PortfolioProjectionResult {
+  accounts: AccountProjectionEntry[];
+  rows: PortfolioScheduleRow[];
+  summary: PortfolioProjectionSummary;
+  chartFullTerm: PortfolioChartPoint[];
+  chartFirst36Months: PortfolioChartPoint[];
 }

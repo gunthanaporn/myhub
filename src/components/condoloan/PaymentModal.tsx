@@ -7,21 +7,25 @@ import {
   getScheduledPaymentForInstallment,
   previewPaymentImpact,
   round2,
+  toAccountLoanState,
 } from '@/lib/condoloan/engine';
 import type {
   AdHocPayment,
   CondoLoanState,
+  LoanAccountDescriptor,
   ScheduleRow,
 } from '@/lib/condoloan/types';
-import { formatPercent, formatThb } from './formatters';
+import { formatPercent, formatThb, LOAN_ACCOUNT_META } from './formatters';
 
 export type PaymentModalTarget =
   | {
       mode: 'scheduled';
+      accountId: string;
       row: ScheduleRow;
     }
   | {
       mode: 'adhoc';
+      accountId: string;
       existing?: AdHocPayment;
       defaultDate?: string;
     };
@@ -29,29 +33,37 @@ export type PaymentModalTarget =
 interface PaymentModalProps {
   target: PaymentModalTarget | null;
   state: CondoLoanState;
+  accounts: LoanAccountDescriptor[];
   todayIso: string;
   onClose: () => void;
-  onSaveScheduled: (payload: {
-    installmentNumber: number;
-    paidDate: string;
-    totalPaid: number;
-    actualInterestPaid?: number | null;
-    note: string;
-  }) => void;
-  onUnmarkScheduled: (installmentNumber: number) => void;
-  onSaveAdHoc: (payload: {
-    id?: string;
-    paidDate: string;
-    amount: number;
-    actualInterestPaid?: number | null;
-    note: string;
-  }) => void;
-  onDeleteAdHoc: (id: string) => void;
+  onSaveScheduled: (
+    accountId: string,
+    payload: {
+      installmentNumber: number;
+      paidDate: string;
+      totalPaid: number;
+      actualInterestPaid?: number | null;
+      note: string;
+    }
+  ) => void;
+  onUnmarkScheduled: (accountId: string, installmentNumber: number) => void;
+  onSaveAdHoc: (
+    accountId: string,
+    payload: {
+      id?: string;
+      paidDate: string;
+      amount: number;
+      actualInterestPaid?: number | null;
+      note: string;
+    }
+  ) => void;
+  onDeleteAdHoc: (accountId: string, id: string) => void;
 }
 
 export function PaymentModal({
   target,
   state,
+  accounts,
   todayIso,
   onClose,
   onSaveScheduled,
@@ -65,11 +77,12 @@ export function PaymentModal({
     <PaymentModalContent
       key={
         target.mode === 'scheduled'
-          ? `sched-${target.row.installmentNumber}-${target.row.paidDate ?? 'unpaid'}-${target.row.totalPaid}`
-          : `adhoc-${target.existing?.id ?? 'new'}`
+          ? `sched-${target.accountId}-${target.row.installmentNumber}-${target.row.paidDate ?? 'unpaid'}-${target.row.totalPaid}`
+          : `adhoc-${target.accountId}-${target.existing?.id ?? 'new'}`
       }
       target={target}
       state={state}
+      accounts={accounts}
       todayIso={todayIso}
       onClose={onClose}
       onSaveScheduled={onSaveScheduled}
@@ -83,6 +96,7 @@ export function PaymentModal({
 function PaymentModalContent({
   target,
   state,
+  accounts,
   todayIso,
   onClose,
   onSaveScheduled,
@@ -90,10 +104,24 @@ function PaymentModalContent({
   onSaveAdHoc,
   onDeleteAdHoc,
 }: Omit<PaymentModalProps, 'target'> & { target: PaymentModalTarget }) {
-  const { config } = state;
+  const [selectedAccountId, setSelectedAccountId] = useState(target.accountId);
+  const canSwitchAccount =
+    target.mode === 'adhoc' && !target.existing && accounts.length > 1;
+
+  const activeAccount = useMemo(
+    () => accounts.find((a) => a.id === selectedAccountId) ?? accounts[0],
+    [accounts, selectedAccountId]
+  );
+
+  const accountState = useMemo(
+    () => toAccountLoanState(state, activeAccount.id) ?? state,
+    [state, activeAccount.id]
+  );
+
+  const { config } = accountState;
   const existingScheduledOverride =
     target.mode === 'scheduled' && target.row.installmentNumber !== null
-      ? state.scheduledPayments[target.row.installmentNumber]
+      ? accountState.scheduledPayments[target.row.installmentNumber]
       : undefined;
 
   const tierScheduledPayment =
@@ -158,7 +186,7 @@ function PaymentModalContent({
     }
     if (target.mode === 'scheduled' && target.row.installmentNumber !== null) {
       return previewPaymentImpact(
-        state,
+        accountState,
         {
           mode: 'scheduled',
           installmentNumber: target.row.installmentNumber,
@@ -171,7 +199,7 @@ function PaymentModalContent({
     }
     if (target.mode === 'adhoc') {
       return previewPaymentImpact(
-        state,
+        accountState,
         {
           mode: 'adhoc',
           existingId: target.existing?.id,
@@ -183,7 +211,7 @@ function PaymentModalContent({
       );
     }
     return null;
-  }, [target, state, todayIso, paidDate, parsedAmount, validActualInterest]);
+  }, [target, accountState, todayIso, paidDate, parsedAmount, validActualInterest]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -214,7 +242,7 @@ function PaymentModalContent({
     }
 
     if (target.mode === 'scheduled' && target.row.installmentNumber !== null) {
-      onSaveScheduled({
+      onSaveScheduled(activeAccount.id, {
         installmentNumber: target.row.installmentNumber,
         paidDate,
         totalPaid: round2(parsedAmount),
@@ -226,7 +254,7 @@ function PaymentModalContent({
     }
 
     if (target.mode === 'adhoc') {
-      onSaveAdHoc({
+      onSaveAdHoc(activeAccount.id, {
         id: target.existing?.id,
         paidDate,
         amount: round2(parsedAmount),
@@ -243,6 +271,8 @@ function PaymentModalContent({
     setAmountInput(String(round2(current + delta)));
   };
 
+  const activeAccountMeta = LOAN_ACCOUNT_META[activeAccount.category];
+
   return (
     <div
       role="dialog"
@@ -256,6 +286,17 @@ function PaymentModalContent({
       <div className="animate-modal-enter my-auto w-full max-w-lg rounded-3xl border border-stone-200/90 bg-white p-5 sm:p-6 shadow-2xl shadow-slate-900/25 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-start justify-between gap-3">
           <div>
+            {accounts.length > 1 && (
+              <span
+                className={`mb-1.5 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${activeAccountMeta.badgeClass}`}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: activeAccountMeta.dotColor }}
+                />
+                {activeAccount.name}
+              </span>
+            )}
             <h2
               id="payment-modal-title"
               className="text-base font-bold text-stone-900 dark:text-slate-100"
@@ -285,6 +326,42 @@ function PaymentModalContent({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          {canSwitchAccount && (
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 dark:text-slate-300">
+                เลือกบัญชีเงินกู้ที่ต้องการโปะ
+              </label>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {accounts.map((acc) => {
+                  const meta = LOAN_ACCOUNT_META[acc.category];
+                  const selected = acc.id === activeAccount.id;
+                  return (
+                    <button
+                      key={acc.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedAccountId(acc.id);
+                        setErrorMsg(null);
+                      }}
+                      className={`btn-interactive inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                        selected
+                          ? meta.pillActiveClass
+                          : 'border border-stone-200 bg-stone-50/80 text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{
+                          backgroundColor: selected ? '#ffffff' : meta.dotColor,
+                        }}
+                      />
+                      {acc.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label
@@ -510,7 +587,7 @@ function PaymentModalContent({
                     <button
                       type="button"
                       onClick={() => {
-                        onUnmarkScheduled(target.row.installmentNumber!);
+                        onUnmarkScheduled(activeAccount.id, target.row.installmentNumber!);
                         onClose();
                       }}
                       className="btn-interactive rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
@@ -542,7 +619,7 @@ function PaymentModalContent({
                     <button
                       type="button"
                       onClick={() => {
-                        onDeleteAdHoc(target.existing!.id);
+                        onDeleteAdHoc(activeAccount.id, target.existing!.id);
                         onClose();
                       }}
                       className="btn-interactive rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"

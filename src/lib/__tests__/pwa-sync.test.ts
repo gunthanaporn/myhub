@@ -248,4 +248,46 @@ describe('Web Push reminder evaluator and validators', () => {
     assert.equal(at0d.length, 1);
     assert.equal(at0d[0].dedupKey, 'condo-loan:refinance:2029-01-01:0d');
   });
+
+  it('emits separate due reminders with account deep-link for decoration and MRTA sub-loans', () => {
+    const state = createSampleLoanState({
+      subLoans: [
+        {
+          id: 'sub-deco-1',
+          category: 'decoration',
+          name: 'สินเชื่อตกแต่งเพิ่มเติม',
+          taxDeductible: false,
+          config: {
+            condoName: 'Ideo Q Sukhumvit',
+            initialLoanAmount: 200_000,
+            startDate: '2026-01-01',
+            termMonths: 240,
+            scheduledPayment: 2_000,
+            dueDay: 25,
+            refinanceMilestoneMonths: 36,
+            rateSchedule: [
+              { id: 'd1', label: 'ปี 1-3', fromMonth: 1, toMonth: null, annualRate: 4.5 },
+            ],
+          },
+          scheduledPayments: {},
+          adHocPayments: [],
+        },
+      ],
+    });
+
+    const reminders = evaluateCondoLoanReminders(state, '2026-01-25', {
+      notifyCondoLoanDue: true,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: false,
+    });
+    assert.equal(reminders.length, 2);
+    const mainAlert = reminders.find((r) => r.dedupKey === 'condo-loan:due:1:2026-01-25:today');
+    const decoAlert = reminders.find(
+      (r) => r.dedupKey === 'condo-loan:due:sub-deco-1:1:2026-01-25:today'
+    );
+    assert.ok(mainAlert);
+    assert.ok(decoAlert);
+    assert.equal(decoAlert.url, '/apps/condo-loan?tab=schedule&account=sub-deco-1');
+    assert.match(decoAlert.title, /สินเชื่อตกแต่งเพิ่มเติม/);
+  });
 });

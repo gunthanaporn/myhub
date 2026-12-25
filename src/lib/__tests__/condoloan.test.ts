@@ -474,3 +474,137 @@ describe('CondoLoan storage validation, zero-migration serialization, and CSV ex
     assert.ok(expCsv.includes('ค่าส่วนกลาง'));
   });
 });
+
+describe('CondoLoan multi-account (decoration + MRTA insurance sub-loans)', () => {
+  it('aggregates main, decoration, and MRTA insurance accounts accurately and excludes non-deductible sub-loan interest from tax deduction', async () => {
+    const { calculatePortfolioProjection, toAccountLoanState } = await import(
+      '../condoloan/engine.ts'
+    );
+    const { createSubLoanTemplate } = await import('../condoloan/mock-data.ts');
+
+    const state = createDefaultMockState();
+    const deco = createSubLoanTemplate('decoration', state.config);
+    deco.config.initialLoanAmount = 200_000;
+    deco.config.scheduledPayment = 2_000;
+    deco.scheduledPayments = {
+      1: {
+        installmentNumber: 1,
+        isPaid: true,
+        paidDate: '2026-08-25',
+        totalPaid: 2_000,
+        note: 'ผ่อนตกแต่งงวด 1',
+      },
+    };
+
+    const mrta = createSubLoanTemplate('insurance', state.config, [deco]);
+    mrta.config.initialLoanAmount = 80_000;
+    mrta.config.scheduledPayment = 600;
+    mrta.scheduledPayments = {
+      1: {
+        installmentNumber: 1,
+        isPaid: true,
+        paidDate: '2026-08-25',
+        totalPaid: 600,
+        note: 'ผ่อนประกัน MRTA งวด 1',
+      },
+    };
+
+    state.subLoans = [deco, mrta];
+
+    const mainOnly = calculateLoanProjection(
+      toAccountLoanState(state, 'main')!,
+      '2026-12-24'
+    );
+    const decoOnly = calculateLoanProjection(
+      toAccountLoanState(state, deco.id)!,
+      '2026-12-24'
+    );
+    const mrtaOnly = calculateLoanProjection(
+      toAccountLoanState(state, mrta.id)!,
+      '2026-12-24'
+    );
+    const portfolio = calculatePortfolioProjection(state, '2026-12-24');
+
+    assert.equal(portfolio.accounts.length, 3);
+    assert.equal(portfolio.summary.totalAccountsCount, 3);
+    assert.equal(portfolio.summary.initialLoanAmount, 2_280_000);
+    assert.equal(
+      portfolio.summary.remainingPrincipal,
+      Math.round(
+        (mainOnly.summary.remainingPrincipal +
+          decoOnly.summary.remainingPrincipal +
+          mrtaOnly.summary.remainingPrincipal) *
+          100
+      ) / 100
+    );
+
+    // Decoration has the highest rate (3.5% vs main 2.5% vs MRTA 3.25% in year 1)
+    assert.equal(portfolio.summary.highestRateAccount?.accountId, deco.id);
+    assert.equal(portfolio.summary.highestRateAccount?.category, 'decoration');
+
+    // Tax deduction MUST only count main loan interest (sub-loans default taxDeductible: false)
+    assert.equal(
+      portfolio.summary.currentYearTaxSummary.interestPaid,
+      mainOnly.summary.currentYearTaxSummary.interestPaid
+    );
+    const expectedExcluded =
+      Math.round(
+        (decoOnly.summary.totalInterestPaid + mrtaOnly.summary.totalInterestPaid) * 100
+      ) / 100;
+    assert.equal(portfolio.summary.nonTaxDeductibleYearlyInterest[2026], expectedExcluded);
+
+    // Combined chart includes per-account breakdown
+    assert.ok(portfolio.chartFullTerm[0].byAccount);
+    assert.equal(portfolio.chartFullTerm[0].byAccount!['main'], 2_000_000);
+    assert.equal(portfolio.chartFullTerm[0].byAccount![deco.id], 200_000);
+    assert.equal(portfolio.chartFullTerm[0].byAccount![mrta.id], 80_000);
+    assert.equal(portfolio.chartFullTerm[0].actualBalance, 2_280_000);
+
+    // Combined CSV export includes account column
+    const csv = exportScheduleToCsv(portfolio.rows.slice(0, 6));
+    assert.ok(csv.includes('บัญชีสินเชื่อ'));
+    assert.ok(csv.includes('สินเชื่อคอนโดหลัก'));
+    assert.ok(csv.includes(deco.name));
+  });
+
+  it('round-trips decoration and MRTA insurance sub-loans through zero-migration Supabase serialization', async () => {
+    const { createSubLoanTemplate } = await import('../condoloan/mock-data.ts');
+    const state = createDefaultMockState();
+    const deco = createSubLoanTemplate('decoration', state.config);
+    const mrta = createSubLoanTemplate('insurance', state.config, [deco]);
+    mrta.config.initialLoanAmount = 45_000;
+    mrta.config.scheduledPayment = 250;
+    mrta.adHocPayments.push({
+      id: 'adhoc-mrta-1',
+      paidDate: '2026-09-10',
+      amount: 5_000,
+      note: 'โปะประกันเพิ่ม',
+    });
+    state.subLoans = [deco, mrta];
+
+    const payload = serializeLoanWorkspaceRow('user-123', state);
+    const restored = deserializeLoanWorkspaceRow({
+      condo_name: String(payload.condo_name),
+      initial_loan_amount: Number(payload.initial_loan_amount),
+      start_date: String(payload.start_date),
+      term_months: Number(payload.term_months),
+      scheduled_payment: Number(payload.scheduled_payment),
+      due_day: Number(payload.due_day),
+      refinance_milestone_months: Number(payload.refinance_milestone_months),
+      rate_schedule: payload.rate_schedule,
+      scheduled_payments: payload.scheduled_payments,
+      ad_hoc_payments: payload.ad_hoc_payments,
+      expenses: payload.expenses,
+      updated_at: state.updatedAt,
+    });
+
+    assert.ok(restored);
+    assert.equal(restored.subLoans?.length, 2);
+    assert.equal(restored.subLoans![0].category, 'decoration');
+    assert.equal(restored.subLoans![1].category, 'insurance');
+    assert.equal(restored.subLoans![1].config.initialLoanAmount, 45_000);
+    assert.equal(restored.subLoans![1].config.scheduledPayment, 250);
+    assert.equal(restored.subLoans![1].adHocPayments.length, 1);
+    assert.equal(restored.subLoans![1].taxDeductible, false);
+  });
+});

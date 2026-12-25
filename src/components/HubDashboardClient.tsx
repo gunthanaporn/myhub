@@ -782,7 +782,11 @@ export function HubDashboardClient({
             {widgets.condoLoan.status === 'ready' ? (
               <div className="mt-4 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">เงินต้นคงเหลือ</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {(widgets.condoLoan.accountsCount ?? 1) > 1
+                      ? `เงินต้นคงเหลือ (${widgets.condoLoan.accountsCount} บัญชี)`
+                      : 'เงินต้นคงเหลือ'}
+                  </span>
                   <AnimatedNumber
                     value={widgets.condoLoan.remainingPrincipal}
                     prefix="฿"

@@ -36,10 +36,16 @@ function parseInitialTab(raw: string | string[] | undefined): CondoLoanTab {
   return 'dashboard';
 }
 
+function parseInitialAccount(raw: string | string[] | undefined): string | null {
+  const candidate = Array.isArray(raw) ? raw[0] : raw;
+  const trimmed = candidate?.trim();
+  return trimmed && trimmed.length <= 64 ? trimmed : null;
+}
+
 export default async function CondoLoanPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string | string[] }>;
+  searchParams: Promise<{ tab?: string | string[]; account?: string | string[] }>;
 }) {
   const session = await requireOwnerSession();
   if (session.mode === 'unauthenticated') {
@@ -51,6 +57,7 @@ export default async function CondoLoanPage({
 
   const resolvedParams = await searchParams;
   const initialTab = parseInitialTab(resolvedParams?.tab);
+  const initialAccountId = parseInitialAccount(resolvedParams?.account);
 
   const { condoloanSchema } = getSupabasePublicConfig();
   const switcherApps = await loadHubAppsForUser(session);
@@ -108,6 +115,7 @@ export default async function CondoLoanPage({
         initialState={initialState}
         initialTodayIso={initialTodayIso}
         initialTab={initialTab}
+        initialAccountId={initialAccountId}
       />
     </AppShell>
   );

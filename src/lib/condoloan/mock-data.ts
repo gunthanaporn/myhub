@@ -1,4 +1,11 @@
-import type { CondoLoanState, InterestRateTier } from './types.ts';
+import { calculateSuggestedMonthlyPayment } from './engine.ts';
+import type {
+  CondoLoanState,
+  InterestRateTier,
+  LoanConfig,
+  SubLoanAccount,
+  SubLoanCategory,
+} from './types.ts';
 
 export interface RatePreset {
   id: string;
@@ -40,6 +47,127 @@ export const RATE_PRESETS: RatePreset[] = [
     ],
   },
 ];
+
+export const SUB_LOAN_RATE_PRESETS: Record<SubLoanCategory, RatePreset[]> = {
+  decoration: [
+    {
+      id: 'deco-stepped-3y',
+      name: 'กู้ตกแต่ง โปร 3 ปี (3.5% / 4.0% / 4.5%)',
+      description: 'ปี 1: 3.50%, ปี 2: 4.00%, ปี 3: 4.50%, ปี 4+: 6.25%',
+      tiers: [
+        { id: 'dt-1', label: 'ปีที่ 1', fromMonth: 1, toMonth: 12, annualRate: 3.5 },
+        { id: 'dt-2', label: 'ปีที่ 2', fromMonth: 13, toMonth: 24, annualRate: 4.0 },
+        { id: 'dt-3', label: 'ปีที่ 3', fromMonth: 25, toMonth: 36, annualRate: 4.5 },
+        { id: 'dt-4', label: 'ปีที่ 4 เป็นต้นไป', fromMonth: 37, toMonth: null, annualRate: 6.25 },
+      ],
+    },
+    {
+      id: 'deco-mrr',
+      name: 'กู้ตกแต่ง MRR ลอยตัว (5.75%)',
+      description: 'ปี 1–3: 5.25%, ปี 4+: 6.50%',
+      tiers: [
+        { id: 'dm-1', label: 'ปีที่ 1–3', fromMonth: 1, toMonth: 36, annualRate: 5.25 },
+        { id: 'dm-2', label: 'ปีที่ 4 เป็นต้นไป', fromMonth: 37, toMonth: null, annualRate: 6.5 },
+      ],
+    },
+  ],
+  insurance: [
+    {
+      id: 'mrta-same-promo',
+      name: 'กู้ประกัน MRTA คงที่ 3 ปี (3.25%)',
+      description: 'ปี 1–3: 3.25% คงที่, ปี 4+: 5.50%',
+      tiers: [
+        { id: 'mt-1', label: 'ปีที่ 1–3 (คงที่)', fromMonth: 1, toMonth: 36, annualRate: 3.25 },
+        { id: 'mt-2', label: 'ปีที่ 4 เป็นต้นไป', fromMonth: 37, toMonth: null, annualRate: 5.5 },
+      ],
+    },
+    {
+      id: 'mrta-mrr',
+      name: 'กู้ประกัน MRTA เรตปกติ (4.50% / 5.75%)',
+      description: 'ปี 1–3: 4.50%, ปี 4+: 5.75%',
+      tiers: [
+        { id: 'mm-1', label: 'ปีที่ 1–3', fromMonth: 1, toMonth: 36, annualRate: 4.5 },
+        { id: 'mm-2', label: 'ปีที่ 4 เป็นต้นไป', fromMonth: 37, toMonth: null, annualRate: 5.75 },
+      ],
+    },
+  ],
+};
+
+export function createSubLoanTemplate(
+  category: SubLoanCategory,
+  mainConfig: LoanConfig,
+  existingSubLoans: SubLoanAccount[] = []
+): SubLoanAccount {
+  const existingSameCat = existingSubLoans.filter((s) => s.category === category).length;
+  const suffix = existingSameCat > 0 ? ` (${existingSameCat + 1})` : '';
+  const id = `sub-${category}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+  if (category === 'decoration') {
+    const defaultAmount = Math.max(
+      50_000,
+      Math.round((mainConfig.initialLoanAmount * 0.1) / 10_000) * 10_000
+    );
+    const termMonths = Math.min(mainConfig.termMonths, 360);
+    const tiers = SUB_LOAN_RATE_PRESETS.decoration[0].tiers.map((t, idx) => ({
+      ...t,
+      id: `${id}-tier-${idx + 1}`,
+    }));
+    const postRate = tiers[tiers.length - 1]?.annualRate ?? 6.25;
+    const suggested = calculateSuggestedMonthlyPayment(defaultAmount, postRate, termMonths);
+
+    return {
+      id,
+      category: 'decoration',
+      name: `สินเชื่อตกแต่งเพิ่มเติม${suffix}`,
+      taxDeductible: false,
+      config: {
+        condoName: mainConfig.condoName,
+        initialLoanAmount: defaultAmount,
+        startDate: mainConfig.startDate,
+        ...(mainConfig.firstDueDate ? { firstDueDate: mainConfig.firstDueDate } : {}),
+        termMonths,
+        scheduledPayment: Math.max(500, suggested.roundedUp100),
+        dueDay: mainConfig.dueDay,
+        refinanceMilestoneMonths: mainConfig.refinanceMilestoneMonths,
+        dayCountBasis: mainConfig.dayCountBasis ?? '365',
+        rateSchedule: tiers,
+      },
+      scheduledPayments: {},
+      adHocPayments: [],
+    };
+  }
+
+  // category === 'insurance' (MRTA)
+  const defaultAmount = 100_000;
+  const termMonths = Math.min(mainConfig.termMonths, 360);
+  const tiers = SUB_LOAN_RATE_PRESETS.insurance[0].tiers.map((t, idx) => ({
+    ...t,
+    id: `${id}-tier-${idx + 1}`,
+  }));
+  const postRate = tiers[tiers.length - 1]?.annualRate ?? 5.5;
+  const suggested = calculateSuggestedMonthlyPayment(defaultAmount, postRate, termMonths);
+
+  return {
+    id,
+    category: 'insurance',
+    name: `สินเชื่อซื้อประกัน (MRTA)${suffix}`,
+    taxDeductible: false,
+    config: {
+      condoName: mainConfig.condoName,
+      initialLoanAmount: defaultAmount,
+      startDate: mainConfig.startDate,
+      ...(mainConfig.firstDueDate ? { firstDueDate: mainConfig.firstDueDate } : {}),
+      termMonths,
+      scheduledPayment: Math.max(200, suggested.roundedUp100),
+      dueDay: mainConfig.dueDay,
+      refinanceMilestoneMonths: mainConfig.refinanceMilestoneMonths,
+      dayCountBasis: mainConfig.dayCountBasis ?? '365',
+      rateSchedule: tiers,
+    },
+    scheduledPayments: {},
+    adHocPayments: [],
+  };
+}
 
 export function createDefaultMockState(): CondoLoanState {
   return {

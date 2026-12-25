@@ -6,18 +6,27 @@ import type {
   DayCountBasis,
   ExpenseCategory,
   InterestRateTier,
+  LoanConfig,
+  PortfolioScheduleRow,
   ScheduledPaymentOverride,
   ScheduleRow,
+  SubLoanAccount,
+  SubLoanCategory,
 } from './types.ts';
 
 export const CONDOLOAN_STORAGE_KEY = 'myhub-condoloan-state-v1';
 
 export const MIN_LOAN_AMOUNT = 10_000;
+export const MIN_SUB_LOAN_AMOUNT = 1_000;
 export const MAX_LOAN_AMOUNT = 500_000_000;
 export const MIN_SCHEDULED_PAYMENT = 500;
+export const MIN_SUB_LOAN_PAYMENT = 100;
 export const MAX_SCHEDULED_PAYMENT = 50_000_000;
+export const MAX_SUB_LOANS = 6;
 
 const CONFIG_META_KEY = '__configMeta';
+
+const VALID_SUB_LOAN_CATEGORIES = new Set<SubLoanCategory>(['decoration', 'insurance']);
 
 const VALID_EXPENSE_CATEGORIES = new Set<ExpenseCategory>([
   'common_fee',
@@ -44,8 +53,10 @@ export interface RateScheduleValidationResult {
 }
 
 export function validateRateSchedule(
-  tiers: InterestRateTier[]
+  tiers: InterestRateTier[],
+  options?: { minScheduledPayment?: number }
 ): RateScheduleValidationResult {
+  const minPayment = options?.minScheduledPayment ?? MIN_SCHEDULED_PAYMENT;
   if (!Array.isArray(tiers) || tiers.length === 0) {
     return {
       ok: false,
@@ -113,12 +124,12 @@ export function validateRateSchedule(
     if (
       tier.scheduledPayment !== null &&
       tier.scheduledPayment !== undefined &&
-      (tier.scheduledPayment < MIN_SCHEDULED_PAYMENT ||
+      (tier.scheduledPayment < minPayment ||
         tier.scheduledPayment > MAX_SCHEDULED_PAYMENT)
     ) {
       return {
         ok: false,
-        error: `ค่างวดเฉพาะช่วงของ "${tier.label}" ต้องอยู่ระหว่าง ฿500 – ฿50,000,000`,
+        error: `ค่างวดเฉพาะช่วงของ "${tier.label}" ต้องอยู่ระหว่าง ฿${minPayment.toLocaleString('th-TH')} – ฿50,000,000`,
         sortedTiers,
       };
     }
@@ -144,64 +155,13 @@ export function validateRateSchedule(
   return { ok: true, sortedTiers };
 }
 
-export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Record<string, unknown>;
-  const rawConfig = obj.config as Record<string, unknown> | undefined;
-  if (!rawConfig || typeof rawConfig !== 'object') return null;
-
-  const condoName =
-    typeof rawConfig.condoName === 'string' && rawConfig.condoName.trim().length > 0
-      ? rawConfig.condoName.trim().slice(0, 120)
-      : 'คอนโดของฉัน';
-
-  const initialLoanAmount = Number(rawConfig.initialLoanAmount);
-  const termMonths = Math.round(Number(rawConfig.termMonths));
-  const scheduledPayment = Number(rawConfig.scheduledPayment);
-  const dueDay = Math.round(Number(rawConfig.dueDay));
-  const refinanceMilestoneMonths = Math.round(
-    Number(rawConfig.refinanceMilestoneMonths ?? 36)
-  );
-  const startDate = typeof rawConfig.startDate === 'string' ? rawConfig.startDate.trim() : '';
-
-  const rawFirstDue =
-    typeof rawConfig.firstDueDate === 'string' ? rawConfig.firstDueDate.trim() : '';
-  const firstDueDate =
-    rawFirstDue && isValidIsoDate(rawFirstDue) && rawFirstDue >= startDate
-      ? rawFirstDue
-      : null;
-
-  const dayCountBasis: DayCountBasis =
-    rawConfig.dayCountBasis === 'actual' ? 'actual' : '365';
-
-  if (
-    !isFiniteNumber(initialLoanAmount) ||
-    initialLoanAmount <= 0 ||
-    initialLoanAmount > MAX_LOAN_AMOUNT ||
-    !isFiniteNumber(termMonths) ||
-    termMonths < 12 ||
-    termMonths > 600 ||
-    !isFiniteNumber(scheduledPayment) ||
-    scheduledPayment <= 0 ||
-    scheduledPayment > MAX_SCHEDULED_PAYMENT ||
-    !isFiniteNumber(dueDay) ||
-    dueDay < 1 ||
-    dueDay > 31 ||
-    !isFiniteNumber(refinanceMilestoneMonths) ||
-    refinanceMilestoneMonths < 1 ||
-    refinanceMilestoneMonths > 600 ||
-    !isValidIsoDate(startDate)
-  ) {
-    return null;
-  }
-
-  // Validate interest rate tiers
-  if (!Array.isArray(rawConfig.rateSchedule) || rawConfig.rateSchedule.length === 0) {
+function normalizeRateScheduleRaw(rawSchedule: unknown): InterestRateTier[] | null {
+  if (!Array.isArray(rawSchedule) || rawSchedule.length === 0) {
     return null;
   }
   const rateSchedule: InterestRateTier[] = [];
-  for (let i = 0; i < rawConfig.rateSchedule.length; i += 1) {
-    const t = rawConfig.rateSchedule[i] as Record<string, unknown>;
+  for (let i = 0; i < rawSchedule.length; i += 1) {
+    const t = rawSchedule[i] as Record<string, unknown>;
     if (!t || typeof t !== 'object') return null;
     const fromMonth = Math.round(Number(t.fromMonth));
     const toMonth =
@@ -246,78 +206,219 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
     rateSchedule.push(tierEntry);
   }
   rateSchedule.sort((a, b) => a.fromMonth - b.fromMonth);
+  return rateSchedule;
+}
 
-  // Scheduled payment overrides
+function normalizeLoanConfigRaw(
+  rawConfig: Record<string, unknown>,
+  fallbackCondoName: string,
+  options?: { minLoanAmount?: number; minScheduledPayment?: number }
+): LoanConfig | null {
+  const condoName =
+    typeof rawConfig.condoName === 'string' && rawConfig.condoName.trim().length > 0
+      ? rawConfig.condoName.trim().slice(0, 120)
+      : fallbackCondoName;
+
+  const initialLoanAmount = Number(rawConfig.initialLoanAmount);
+  const termMonths = Math.round(Number(rawConfig.termMonths));
+  const scheduledPayment = Number(rawConfig.scheduledPayment);
+  const dueDay = Math.round(Number(rawConfig.dueDay));
+  const refinanceMilestoneMonths = Math.round(
+    Number(rawConfig.refinanceMilestoneMonths ?? 36)
+  );
+  const startDate = typeof rawConfig.startDate === 'string' ? rawConfig.startDate.trim() : '';
+
+  const rawFirstDue =
+    typeof rawConfig.firstDueDate === 'string' ? rawConfig.firstDueDate.trim() : '';
+  const firstDueDate =
+    rawFirstDue && isValidIsoDate(rawFirstDue) && rawFirstDue >= startDate
+      ? rawFirstDue
+      : null;
+
+  const dayCountBasis: DayCountBasis =
+    rawConfig.dayCountBasis === 'actual' ? 'actual' : '365';
+
+  const minAmt = options?.minLoanAmount ?? 0;
+  const minPay = options?.minScheduledPayment ?? 0;
+
+  if (
+    !isFiniteNumber(initialLoanAmount) ||
+    initialLoanAmount <= 0 ||
+    initialLoanAmount < minAmt ||
+    initialLoanAmount > MAX_LOAN_AMOUNT ||
+    !isFiniteNumber(termMonths) ||
+    termMonths < 12 ||
+    termMonths > 600 ||
+    !isFiniteNumber(scheduledPayment) ||
+    scheduledPayment <= 0 ||
+    scheduledPayment < minPay ||
+    scheduledPayment > MAX_SCHEDULED_PAYMENT ||
+    !isFiniteNumber(dueDay) ||
+    dueDay < 1 ||
+    dueDay > 31 ||
+    !isFiniteNumber(refinanceMilestoneMonths) ||
+    refinanceMilestoneMonths < 1 ||
+    refinanceMilestoneMonths > 600 ||
+    !isValidIsoDate(startDate)
+  ) {
+    return null;
+  }
+
+  const rateSchedule = normalizeRateScheduleRaw(rawConfig.rateSchedule);
+  if (!rateSchedule) return null;
+
+  return {
+    condoName,
+    initialLoanAmount,
+    startDate,
+    ...(firstDueDate ? { firstDueDate } : {}),
+    termMonths,
+    scheduledPayment,
+    dueDay,
+    refinanceMilestoneMonths,
+    dayCountBasis,
+    rateSchedule,
+  };
+}
+
+function normalizeScheduledPaymentsRaw(
+  raw: unknown
+): Record<number, ScheduledPaymentOverride> {
   const scheduledPayments: Record<number, ScheduledPaymentOverride> = {};
-  if (obj.scheduledPayments && typeof obj.scheduledPayments === 'object') {
-    for (const [key, value] of Object.entries(
-      obj.scheduledPayments as Record<string, unknown>
-    )) {
-      if (key === CONFIG_META_KEY || !value || typeof value !== 'object') continue;
-      const item = value as Record<string, unknown>;
-      const num = Math.round(Number(item.installmentNumber ?? key));
-      const totalPaid = Number(item.totalPaid);
-      const paidDate = typeof item.paidDate === 'string' ? item.paidDate.trim() : '';
-      const rawActualInt =
-        item.actualInterestPaid === null ||
-        item.actualInterestPaid === undefined ||
-        item.actualInterestPaid === ''
-          ? null
-          : Number(item.actualInterestPaid);
-      if (
-        !isFiniteNumber(num) ||
-        num < 1 ||
-        num > 720 ||
-        !isFiniteNumber(totalPaid) ||
-        totalPaid < 0 ||
-        !isValidIsoDate(paidDate)
-      ) {
-        continue;
-      }
-      const override: ScheduledPaymentOverride = {
-        installmentNumber: num,
-        isPaid: Boolean(item.isPaid),
-        paidDate,
-        totalPaid,
-        note: typeof item.note === 'string' ? item.note.slice(0, 300) : '',
-      };
-      if (rawActualInt !== null && isFiniteNumber(rawActualInt) && rawActualInt >= 0) {
-        override.actualInterestPaid = Math.round(rawActualInt * 100) / 100;
-      }
-      scheduledPayments[num] = override;
+  if (!raw || typeof raw !== 'object') return scheduledPayments;
+
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key === CONFIG_META_KEY || !value || typeof value !== 'object') continue;
+    const item = value as Record<string, unknown>;
+    const num = Math.round(Number(item.installmentNumber ?? key));
+    const totalPaid = Number(item.totalPaid);
+    const paidDate = typeof item.paidDate === 'string' ? item.paidDate.trim() : '';
+    const rawActualInt =
+      item.actualInterestPaid === null ||
+      item.actualInterestPaid === undefined ||
+      item.actualInterestPaid === ''
+        ? null
+        : Number(item.actualInterestPaid);
+    if (
+      !isFiniteNumber(num) ||
+      num < 1 ||
+      num > 720 ||
+      !isFiniteNumber(totalPaid) ||
+      totalPaid < 0 ||
+      !isValidIsoDate(paidDate)
+    ) {
+      continue;
     }
+    const override: ScheduledPaymentOverride = {
+      installmentNumber: num,
+      isPaid: Boolean(item.isPaid),
+      paidDate,
+      totalPaid,
+      note: typeof item.note === 'string' ? item.note.slice(0, 300) : '',
+    };
+    if (rawActualInt !== null && isFiniteNumber(rawActualInt) && rawActualInt >= 0) {
+      override.actualInterestPaid = Math.round(rawActualInt * 100) / 100;
+    }
+    scheduledPayments[num] = override;
   }
 
-  // Ad-hoc payments
+  return scheduledPayments;
+}
+
+function normalizeAdHocPaymentsRaw(raw: unknown): AdHocPayment[] {
   const adHocPayments: AdHocPayment[] = [];
-  if (Array.isArray(obj.adHocPayments)) {
-    for (let i = 0; i < obj.adHocPayments.length; i += 1) {
-      const item = obj.adHocPayments[i] as Record<string, unknown>;
-      if (!item || typeof item !== 'object') continue;
-      const paidDate = typeof item.paidDate === 'string' ? item.paidDate.trim() : '';
-      const amount = Number(item.amount);
-      const rawActualInt =
-        item.actualInterestPaid === null ||
-        item.actualInterestPaid === undefined ||
-        item.actualInterestPaid === ''
-          ? null
-          : Number(item.actualInterestPaid);
-      if (!isValidIsoDate(paidDate) || !isFiniteNumber(amount) || amount <= 0) continue;
-      const entry: AdHocPayment = {
-        id:
-          typeof item.id === 'string' && item.id.trim()
-            ? item.id.trim()
-            : `adhoc-${i + 1}`,
-        paidDate,
-        amount,
-        note: typeof item.note === 'string' ? item.note.slice(0, 300) : '',
-      };
-      if (rawActualInt !== null && isFiniteNumber(rawActualInt) && rawActualInt >= 0) {
-        entry.actualInterestPaid = Math.round(rawActualInt * 100) / 100;
-      }
-      adHocPayments.push(entry);
+  if (!Array.isArray(raw)) return adHocPayments;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i] as Record<string, unknown>;
+    if (!item || typeof item !== 'object') continue;
+    const paidDate = typeof item.paidDate === 'string' ? item.paidDate.trim() : '';
+    const amount = Number(item.amount);
+    const rawActualInt =
+      item.actualInterestPaid === null ||
+      item.actualInterestPaid === undefined ||
+      item.actualInterestPaid === ''
+        ? null
+        : Number(item.actualInterestPaid);
+    if (!isValidIsoDate(paidDate) || !isFiniteNumber(amount) || amount <= 0) continue;
+    const entry: AdHocPayment = {
+      id:
+        typeof item.id === 'string' && item.id.trim()
+          ? item.id.trim()
+          : `adhoc-${i + 1}`,
+      paidDate,
+      amount,
+      note: typeof item.note === 'string' ? item.note.slice(0, 300) : '',
+    };
+    if (rawActualInt !== null && isFiniteNumber(rawActualInt) && rawActualInt >= 0) {
+      entry.actualInterestPaid = Math.round(rawActualInt * 100) / 100;
     }
+    adHocPayments.push(entry);
   }
+
+  return adHocPayments;
+}
+
+function normalizeSubLoansRaw(raw: unknown, condoName: string): SubLoanAccount[] {
+  if (!Array.isArray(raw)) return [];
+  const subLoans: SubLoanAccount[] = [];
+  const seenIds = new Set<string>(['main', 'all']);
+
+  for (let i = 0; i < raw.length && subLoans.length < MAX_SUB_LOANS; i += 1) {
+    const item = raw[i] as Record<string, unknown>;
+    if (!item || typeof item !== 'object') continue;
+
+    const rawCat = String(item.category ?? '') as SubLoanCategory;
+    const category: SubLoanCategory = VALID_SUB_LOAN_CATEGORIES.has(rawCat)
+      ? rawCat
+      : 'decoration';
+
+    const rawId =
+      typeof item.id === 'string' && item.id.trim()
+        ? item.id.trim().slice(0, 64)
+        : `sub-${category}-${i + 1}`;
+    if (seenIds.has(rawId)) continue;
+
+    const rawConfig = item.config as Record<string, unknown> | undefined;
+    if (!rawConfig || typeof rawConfig !== 'object') continue;
+
+    const config = normalizeLoanConfigRaw(rawConfig, condoName);
+    if (!config) continue;
+
+    const defaultName =
+      category === 'decoration' ? 'สินเชื่อตกแต่งเพิ่มเติม' : 'สินเชื่อซื้อประกัน (MRTA)';
+    const name =
+      typeof item.name === 'string' && item.name.trim()
+        ? item.name.trim().slice(0, 100)
+        : defaultName;
+
+    seenIds.add(rawId);
+    subLoans.push({
+      id: rawId,
+      category,
+      name,
+      taxDeductible: Boolean(item.taxDeductible),
+      config,
+      scheduledPayments: normalizeScheduledPaymentsRaw(item.scheduledPayments),
+      adHocPayments: normalizeAdHocPaymentsRaw(item.adHocPayments),
+    });
+  }
+
+  return subLoans;
+}
+
+export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const rawConfig = obj.config as Record<string, unknown> | undefined;
+  if (!rawConfig || typeof rawConfig !== 'object') return null;
+
+  const config = normalizeLoanConfigRaw(rawConfig, 'คอนโดของฉัน');
+  if (!config) return null;
+
+  const scheduledPayments = normalizeScheduledPaymentsRaw(obj.scheduledPayments);
+  const adHocPayments = normalizeAdHocPaymentsRaw(obj.adHocPayments);
+  const subLoans = normalizeSubLoansRaw(obj.subLoans, config.condoName);
 
   // Expenses
   const expenses: CondoExpense[] = [];
@@ -368,20 +469,10 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
 
   return {
     version: 1,
-    config: {
-      condoName,
-      initialLoanAmount,
-      startDate,
-      ...(firstDueDate ? { firstDueDate } : {}),
-      termMonths,
-      scheduledPayment,
-      dueDay,
-      refinanceMilestoneMonths,
-      dayCountBasis,
-      rateSchedule,
-    },
+    config,
     scheduledPayments,
     adHocPayments,
+    ...(subLoans.length > 0 ? { subLoans } : {}),
     expenses,
     updatedAt:
       typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
@@ -407,7 +498,7 @@ export interface LoanWorkspaceDbRow {
 
 /**
  * Deserializes a `condoloan.loan_workspaces` row into a normalized `CondoLoanState`.
- * Reads optional extended config metadata (`firstDueDate`, `dayCountBasis`) stored
+ * Reads optional extended metadata (`firstDueDate`, `dayCountBasis`, `subLoans`) stored
  * backwards-compatibly inside `scheduled_payments.__configMeta` so no SQL migration is required.
  */
 export function deserializeLoanWorkspaceRow(
@@ -439,6 +530,7 @@ export function deserializeLoanWorkspaceRow(
     },
     scheduledPayments: data.scheduled_payments,
     adHocPayments: data.ad_hoc_payments,
+    subLoans: meta && Array.isArray(meta.subLoans) ? meta.subLoans : undefined,
     expenses: data.expenses,
     updatedAt: String(data.updated_at ?? new Date().toISOString()),
   });
@@ -446,7 +538,7 @@ export function deserializeLoanWorkspaceRow(
 
 /**
  * Serializes `CondoLoanState` into an upsert payload for `condoloan.loan_workspaces`.
- * Packs optional `firstDueDate` / `dayCountBasis` into `scheduled_payments.__configMeta`
+ * Packs optional `firstDueDate`, `dayCountBasis`, and `subLoans` into `scheduled_payments.__configMeta`
  * for zero-migration backwards compatibility with existing Supabase schemas.
  */
 export function serializeLoanWorkspaceRow(
@@ -456,10 +548,16 @@ export function serializeLoanWorkspaceRow(
   const scheduledPaymentsPayload: Record<string, unknown> = {
     ...state.scheduledPayments,
   };
-  if (state.config.firstDueDate || state.config.dayCountBasis === 'actual') {
+  const hasSubLoans = Array.isArray(state.subLoans) && state.subLoans.length > 0;
+  if (
+    state.config.firstDueDate ||
+    state.config.dayCountBasis === 'actual' ||
+    hasSubLoans
+  ) {
     scheduledPaymentsPayload[CONFIG_META_KEY] = {
       ...(state.config.firstDueDate ? { firstDueDate: state.config.firstDueDate } : {}),
       ...(state.config.dayCountBasis ? { dayCountBasis: state.config.dayCountBasis } : {}),
+      ...(hasSubLoans ? { subLoans: state.subLoans } : {}),
     };
   }
 
@@ -498,8 +596,14 @@ const STATUS_LABEL_TH: Record<ScheduleRow['status'], string> = {
   overdue: 'เลยกำหนด',
 };
 
-export function exportScheduleToCsv(rows: ScheduleRow[]): string {
+function isPortfolioRow(row: ScheduleRow | PortfolioScheduleRow): row is PortfolioScheduleRow {
+  return 'accountName' in row && typeof row.accountName === 'string';
+}
+
+export function exportScheduleToCsv(rows: Array<ScheduleRow | PortfolioScheduleRow>): string {
+  const includeAccountCol = rows.some((r) => isPortfolioRow(r));
   const headers = [
+    ...(includeAccountCol ? ['บัญชีสินเชื่อ'] : []),
     'งวดที่ / ประเภท',
     'วันครบกำหนด',
     'วันที่จ่ายจริง',
@@ -522,6 +626,7 @@ export function exportScheduleToCsv(rows: ScheduleRow[]): string {
       row.kind === 'adhoc' ? 'โปะกลางเดือน' : `งวดที่ ${row.installmentNumber}`;
     lines.push(
       [
+        ...(includeAccountCol ? [isPortfolioRow(row) ? row.accountName : 'สินเชื่อคอนโดหลัก'] : []),
         label,
         row.dueDate ? formatThaiDate(row.dueDate) : '-',
         row.paidDate ? formatThaiDate(row.paidDate) : '-',
