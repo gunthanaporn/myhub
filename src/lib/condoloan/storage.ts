@@ -3,6 +3,7 @@ import type {
   AdHocPayment,
   CondoExpense,
   CondoLoanState,
+  DayCountBasis,
   ExpenseCategory,
   InterestRateTier,
   ScheduledPaymentOverride,
@@ -10,6 +11,13 @@ import type {
 } from './types.ts';
 
 export const CONDOLOAN_STORAGE_KEY = 'myhub-condoloan-state-v1';
+
+export const MIN_LOAN_AMOUNT = 10_000;
+export const MAX_LOAN_AMOUNT = 500_000_000;
+export const MIN_SCHEDULED_PAYMENT = 500;
+export const MAX_SCHEDULED_PAYMENT = 50_000_000;
+
+const CONFIG_META_KEY = '__configMeta';
 
 const VALID_EXPENSE_CATEGORIES = new Set<ExpenseCategory>([
   'common_fee',
@@ -27,6 +35,113 @@ const EXPENSE_CATEGORY_LABEL: Record<ExpenseCategory, string> = {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+export interface RateScheduleValidationResult {
+  ok: boolean;
+  error?: string;
+  sortedTiers: InterestRateTier[];
+}
+
+export function validateRateSchedule(
+  tiers: InterestRateTier[]
+): RateScheduleValidationResult {
+  if (!Array.isArray(tiers) || tiers.length === 0) {
+    return {
+      ok: false,
+      error: 'กรุณาระบุช่วงอัตราดอกเบี้ยอย่างน้อย 1 ช่วง',
+      sortedTiers: [],
+    };
+  }
+
+  const sortedTiers: InterestRateTier[] = [...tiers]
+    .map((t, i) => {
+      const rawSched =
+        t.scheduledPayment === null ||
+        t.scheduledPayment === undefined ||
+        (t.scheduledPayment as unknown) === ''
+          ? null
+          : Number(t.scheduledPayment);
+      return {
+        id: typeof t.id === 'string' && t.id.trim() ? t.id.trim() : `tier-${i + 1}`,
+        label: t.label.trim().slice(0, 80) || `ช่วงที่ ${i + 1}`,
+        fromMonth: Math.round(Number(t.fromMonth)),
+        toMonth:
+          t.toMonth === null || t.toMonth === undefined || (t.toMonth as unknown) === ''
+            ? null
+            : Math.round(Number(t.toMonth)),
+        annualRate: Number(t.annualRate),
+        scheduledPayment:
+          rawSched !== null && Number.isFinite(rawSched) && rawSched > 0
+            ? Math.round(rawSched * 100) / 100
+            : null,
+      };
+    })
+    .sort((a, b) => a.fromMonth - b.fromMonth);
+
+  if (!isFiniteNumber(sortedTiers[0].fromMonth) || sortedTiers[0].fromMonth !== 1) {
+    return {
+      ok: false,
+      error: 'ช่วงอัตราดอกเบี้ยแรกต้องเริ่มต้นที่งวดที่ 1',
+      sortedTiers,
+    };
+  }
+
+  for (let i = 0; i < sortedTiers.length; i += 1) {
+    const tier = sortedTiers[i];
+    if (!isFiniteNumber(tier.fromMonth) || tier.fromMonth < 1) {
+      return {
+        ok: false,
+        error: `งวดเริ่มต้นของ "${tier.label}" ต้องเป็นตัวเลขตั้งแต่ 1 ขึ้นไป`,
+        sortedTiers,
+      };
+    }
+    if (!isFiniteNumber(tier.annualRate) || tier.annualRate < 0 || tier.annualRate > 30) {
+      return {
+        ok: false,
+        error: `อัตราดอกเบี้ยของ "${tier.label}" ต้องอยู่ระหว่าง 0% – 30%`,
+        sortedTiers,
+      };
+    }
+    if (tier.toMonth !== null && (!isFiniteNumber(tier.toMonth) || tier.toMonth < tier.fromMonth)) {
+      return {
+        ok: false,
+        error: `ช่วงงวดของ "${tier.label}" ไม่ถูกต้อง (งวดสิ้นสุดน้อยกว่างวดเริ่มต้น)`,
+        sortedTiers,
+      };
+    }
+    if (
+      tier.scheduledPayment !== null &&
+      tier.scheduledPayment !== undefined &&
+      (tier.scheduledPayment < MIN_SCHEDULED_PAYMENT ||
+        tier.scheduledPayment > MAX_SCHEDULED_PAYMENT)
+    ) {
+      return {
+        ok: false,
+        error: `ค่างวดเฉพาะช่วงของ "${tier.label}" ต้องอยู่ระหว่าง ฿500 – ฿50,000,000`,
+        sortedTiers,
+      };
+    }
+    if (i > 0) {
+      const prev = sortedTiers[i - 1];
+      if (prev.toMonth === null || tier.fromMonth <= prev.toMonth) {
+        return {
+          ok: false,
+          error: `ช่วงงวดของ "${tier.label}" ทับซ้อนกับ "${prev.label}" กรุณาตรวจสอบลำดับงวด`,
+          sortedTiers,
+        };
+      }
+      if (tier.fromMonth > prev.toMonth + 1) {
+        return {
+          ok: false,
+          error: `พบช่วงงวดที่ขาดหายระหว่าง "${prev.label}" (ถึงงวด ${prev.toMonth}) และ "${tier.label}" (เริ่มงวด ${tier.fromMonth}) ควรเริ่มต่อเนื่องที่งวด ${prev.toMonth + 1}`,
+          sortedTiers,
+        };
+      }
+    }
+  }
+
+  return { ok: true, sortedTiers };
 }
 
 export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
@@ -49,16 +164,26 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
   );
   const startDate = typeof rawConfig.startDate === 'string' ? rawConfig.startDate.trim() : '';
 
+  const rawFirstDue =
+    typeof rawConfig.firstDueDate === 'string' ? rawConfig.firstDueDate.trim() : '';
+  const firstDueDate =
+    rawFirstDue && isValidIsoDate(rawFirstDue) && rawFirstDue >= startDate
+      ? rawFirstDue
+      : null;
+
+  const dayCountBasis: DayCountBasis =
+    rawConfig.dayCountBasis === 'actual' ? 'actual' : '365';
+
   if (
     !isFiniteNumber(initialLoanAmount) ||
     initialLoanAmount <= 0 ||
-    initialLoanAmount > 500_000_000 ||
+    initialLoanAmount > MAX_LOAN_AMOUNT ||
     !isFiniteNumber(termMonths) ||
     termMonths < 12 ||
     termMonths > 600 ||
     !isFiniteNumber(scheduledPayment) ||
     scheduledPayment <= 0 ||
-    scheduledPayment > 50_000_000 ||
+    scheduledPayment > MAX_SCHEDULED_PAYMENT ||
     !isFiniteNumber(dueDay) ||
     dueDay < 1 ||
     dueDay > 31 ||
@@ -84,6 +209,12 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
         ? null
         : Math.round(Number(t.toMonth));
     const annualRate = Number(t.annualRate);
+    const rawTierPayment =
+      t.scheduledPayment === null ||
+      t.scheduledPayment === undefined ||
+      t.scheduledPayment === ''
+        ? null
+        : Number(t.scheduledPayment);
     if (
       !isFiniteNumber(fromMonth) ||
       fromMonth < 1 ||
@@ -94,7 +225,7 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
     ) {
       return null;
     }
-    rateSchedule.push({
+    const tierEntry: InterestRateTier = {
       id: typeof t.id === 'string' && t.id.trim() ? t.id.trim() : `tier-${i + 1}`,
       label:
         typeof t.label === 'string' && t.label.trim()
@@ -103,7 +234,16 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
       fromMonth,
       toMonth,
       annualRate,
-    });
+    };
+    if (
+      rawTierPayment !== null &&
+      isFiniteNumber(rawTierPayment) &&
+      rawTierPayment > 0 &&
+      rawTierPayment <= MAX_SCHEDULED_PAYMENT
+    ) {
+      tierEntry.scheduledPayment = Math.round(rawTierPayment * 100) / 100;
+    }
+    rateSchedule.push(tierEntry);
   }
   rateSchedule.sort((a, b) => a.fromMonth - b.fromMonth);
 
@@ -113,11 +253,17 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
     for (const [key, value] of Object.entries(
       obj.scheduledPayments as Record<string, unknown>
     )) {
-      if (!value || typeof value !== 'object') continue;
+      if (key === CONFIG_META_KEY || !value || typeof value !== 'object') continue;
       const item = value as Record<string, unknown>;
       const num = Math.round(Number(item.installmentNumber ?? key));
       const totalPaid = Number(item.totalPaid);
       const paidDate = typeof item.paidDate === 'string' ? item.paidDate.trim() : '';
+      const rawActualInt =
+        item.actualInterestPaid === null ||
+        item.actualInterestPaid === undefined ||
+        item.actualInterestPaid === ''
+          ? null
+          : Number(item.actualInterestPaid);
       if (
         !isFiniteNumber(num) ||
         num < 1 ||
@@ -128,13 +274,17 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
       ) {
         continue;
       }
-      scheduledPayments[num] = {
+      const override: ScheduledPaymentOverride = {
         installmentNumber: num,
         isPaid: Boolean(item.isPaid),
         paidDate,
         totalPaid,
         note: typeof item.note === 'string' ? item.note.slice(0, 300) : '',
       };
+      if (rawActualInt !== null && isFiniteNumber(rawActualInt) && rawActualInt >= 0) {
+        override.actualInterestPaid = Math.round(rawActualInt * 100) / 100;
+      }
+      scheduledPayments[num] = override;
     }
   }
 
@@ -146,8 +296,14 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
       if (!item || typeof item !== 'object') continue;
       const paidDate = typeof item.paidDate === 'string' ? item.paidDate.trim() : '';
       const amount = Number(item.amount);
+      const rawActualInt =
+        item.actualInterestPaid === null ||
+        item.actualInterestPaid === undefined ||
+        item.actualInterestPaid === ''
+          ? null
+          : Number(item.actualInterestPaid);
       if (!isValidIsoDate(paidDate) || !isFiniteNumber(amount) || amount <= 0) continue;
-      adHocPayments.push({
+      const entry: AdHocPayment = {
         id:
           typeof item.id === 'string' && item.id.trim()
             ? item.id.trim()
@@ -155,7 +311,11 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
         paidDate,
         amount,
         note: typeof item.note === 'string' ? item.note.slice(0, 300) : '',
-      });
+      };
+      if (rawActualInt !== null && isFiniteNumber(rawActualInt) && rawActualInt >= 0) {
+        entry.actualInterestPaid = Math.round(rawActualInt * 100) / 100;
+      }
+      adHocPayments.push(entry);
     }
   }
 
@@ -172,7 +332,15 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
       if (!isValidIsoDate(date) || !isFiniteNumber(amount) || amount <= 0 || !title) {
         continue;
       }
-      expenses.push({
+      const rawRecurrence =
+        item.recurrenceMonths === null ||
+        item.recurrenceMonths === undefined ||
+        item.recurrenceMonths === ''
+          ? null
+          : Math.round(Number(item.recurrenceMonths));
+      const rawNextDue =
+        typeof item.nextDueDate === 'string' ? item.nextDueDate.trim() : '';
+      const entry: CondoExpense = {
         id:
           typeof item.id === 'string' && item.id.trim()
             ? item.id.trim()
@@ -182,7 +350,19 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
         title: title.slice(0, 150),
         amount,
         note: typeof item.note === 'string' ? item.note.slice(0, 300) : '',
-      });
+      };
+      if (
+        rawRecurrence !== null &&
+        isFiniteNumber(rawRecurrence) &&
+        rawRecurrence >= 1 &&
+        rawRecurrence <= 120
+      ) {
+        entry.recurrenceMonths = rawRecurrence;
+      }
+      if (rawNextDue && isValidIsoDate(rawNextDue)) {
+        entry.nextDueDate = rawNextDue;
+      }
+      expenses.push(entry);
     }
   }
 
@@ -192,10 +372,12 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
       condoName,
       initialLoanAmount,
       startDate,
+      ...(firstDueDate ? { firstDueDate } : {}),
       termMonths,
       scheduledPayment,
       dueDay,
       refinanceMilestoneMonths,
+      dayCountBasis,
       rateSchedule,
     },
     scheduledPayments,
@@ -205,6 +387,95 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
       typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
         ? obj.updatedAt
         : new Date().toISOString(),
+  };
+}
+
+export interface LoanWorkspaceDbRow {
+  condo_name: string;
+  initial_loan_amount: number | string;
+  start_date: string;
+  term_months: number | string;
+  scheduled_payment: number | string;
+  due_day: number | string;
+  refinance_milestone_months?: number | string | null;
+  rate_schedule: unknown;
+  scheduled_payments: unknown;
+  ad_hoc_payments: unknown;
+  expenses: unknown;
+  updated_at?: string | null;
+}
+
+/**
+ * Deserializes a `condoloan.loan_workspaces` row into a normalized `CondoLoanState`.
+ * Reads optional extended config metadata (`firstDueDate`, `dayCountBasis`) stored
+ * backwards-compatibly inside `scheduled_payments.__configMeta` so no SQL migration is required.
+ */
+export function deserializeLoanWorkspaceRow(
+  data: LoanWorkspaceDbRow
+): CondoLoanState | null {
+  const rawSched =
+    data.scheduled_payments && typeof data.scheduled_payments === 'object'
+      ? (data.scheduled_payments as Record<string, unknown>)
+      : {};
+  const meta =
+    rawSched[CONFIG_META_KEY] && typeof rawSched[CONFIG_META_KEY] === 'object'
+      ? (rawSched[CONFIG_META_KEY] as Record<string, unknown>)
+      : null;
+
+  return validateAndNormalizeState({
+    version: 1,
+    config: {
+      condoName: data.condo_name,
+      initialLoanAmount: Number(data.initial_loan_amount),
+      startDate: String(data.start_date),
+      firstDueDate:
+        meta && typeof meta.firstDueDate === 'string' ? meta.firstDueDate : null,
+      termMonths: Number(data.term_months),
+      scheduledPayment: Number(data.scheduled_payment),
+      dueDay: Number(data.due_day),
+      refinanceMilestoneMonths: Number(data.refinance_milestone_months ?? 36),
+      dayCountBasis: meta?.dayCountBasis === 'actual' ? 'actual' : '365',
+      rateSchedule: data.rate_schedule,
+    },
+    scheduledPayments: data.scheduled_payments,
+    adHocPayments: data.ad_hoc_payments,
+    expenses: data.expenses,
+    updatedAt: String(data.updated_at ?? new Date().toISOString()),
+  });
+}
+
+/**
+ * Serializes `CondoLoanState` into an upsert payload for `condoloan.loan_workspaces`.
+ * Packs optional `firstDueDate` / `dayCountBasis` into `scheduled_payments.__configMeta`
+ * for zero-migration backwards compatibility with existing Supabase schemas.
+ */
+export function serializeLoanWorkspaceRow(
+  userId: string,
+  state: CondoLoanState
+): Record<string, unknown> {
+  const scheduledPaymentsPayload: Record<string, unknown> = {
+    ...state.scheduledPayments,
+  };
+  if (state.config.firstDueDate || state.config.dayCountBasis === 'actual') {
+    scheduledPaymentsPayload[CONFIG_META_KEY] = {
+      ...(state.config.firstDueDate ? { firstDueDate: state.config.firstDueDate } : {}),
+      ...(state.config.dayCountBasis ? { dayCountBasis: state.config.dayCountBasis } : {}),
+    };
+  }
+
+  return {
+    user_id: userId,
+    condo_name: state.config.condoName,
+    initial_loan_amount: state.config.initialLoanAmount,
+    start_date: state.config.startDate,
+    term_months: state.config.termMonths,
+    scheduled_payment: state.config.scheduledPayment,
+    due_day: state.config.dueDay,
+    refinance_milestone_months: state.config.refinanceMilestoneMonths,
+    rate_schedule: state.config.rateSchedule,
+    scheduled_payments: scheduledPaymentsPayload,
+    ad_hoc_payments: state.adHocPayments,
+    expenses: state.expenses,
   };
 }
 
@@ -241,6 +512,7 @@ export function exportScheduleToCsv(rows: ScheduleRow[]): string {
     'ตัดดอกเบี้ย (บาท)',
     'ตัดเงินต้น (บาท)',
     'เงินต้นคงเหลือ (บาท)',
+    'ที่มาดอกเบี้ย',
     'หมายเหตุ',
   ];
 
@@ -262,6 +534,7 @@ export function exportScheduleToCsv(rows: ScheduleRow[]): string {
         row.interestPaid.toFixed(2),
         row.principalPaid.toFixed(2),
         row.remainingPrincipal.toFixed(2),
+        row.isInterestOverridden ? 'ตามใบเสร็จธนาคาร' : 'คำนวณอัตโนมัติ',
         row.note,
       ]
         .map(escapeCsvCell)
@@ -273,9 +546,16 @@ export function exportScheduleToCsv(rows: ScheduleRow[]): string {
 }
 
 export function exportExpensesToCsv(expenses: CondoExpense[]): string {
-  const headers = ['วันที่', 'หมวดหมู่', 'รายการ', 'จำนวนเงิน (บาท)', 'หมายเหตุ'];
+  const headers = [
+    'วันที่',
+    'หมวดหมู่',
+    'รายการ',
+    'จำนวนเงิน (บาท)',
+    'ครบกำหนดรอบถัดไป',
+    'หมายเหตุ',
+  ];
   const lines = [headers.map(escapeCsvCell).join(',')];
-  const sorted = [...expenses].sort((a, b) => (a.date < b.date ? 1 : -1));
+  const sorted = [...expenses].sort((a, b) => b.date.localeCompare(a.date));
 
   for (const exp of sorted) {
     lines.push(
@@ -284,6 +564,7 @@ export function exportExpensesToCsv(expenses: CondoExpense[]): string {
         EXPENSE_CATEGORY_LABEL[exp.category],
         exp.title,
         exp.amount.toFixed(2),
+        exp.nextDueDate ? formatThaiDate(exp.nextDueDate) : '-',
         exp.note,
       ]
         .map(escapeCsvCell)

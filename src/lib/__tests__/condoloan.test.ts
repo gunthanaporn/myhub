@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   daysBetween,
+  formatMilestoneLabel,
   getFirstDueDate,
   getInstallmentDueDate,
 } from '../condoloan/dates.ts';
@@ -9,15 +10,22 @@ import {
   calculateLoanProjection,
   calculateNormalSchedule,
   calculatePeriodInterest,
+  calculateSuggestedMonthlyPayment,
+  previewPaymentImpact,
   simulateExtraPayments,
+  simulateRefinanceComparison,
+  TAX_DEDUCTION_CAP_THB,
 } from '../condoloan/engine.ts';
 import { createDefaultMockState } from '../condoloan/mock-data.ts';
 import {
+  deserializeLoanWorkspaceRow,
   escapeCsvCell,
   exportExpensesToCsv,
   exportScheduleToCsv,
   serializeBackupJson,
+  serializeLoanWorkspaceRow,
   validateAndNormalizeState,
+  validateRateSchedule,
 } from '../condoloan/storage.ts';
 import type { CondoLoanState } from '../condoloan/types.ts';
 
@@ -28,16 +36,22 @@ describe('CondoLoan date helpers', () => {
     assert.equal(daysBetween('2026-02-01', '2026-03-01'), 28);
   });
 
-  it('computes first due date and clamps end-of-month due dates cleanly', () => {
+  it('computes first due date, clamps end-of-month due dates, and respects explicit firstDueDate override', () => {
     assert.equal(getFirstDueDate('2026-07-25', 25), '2026-08-25');
     assert.equal(getFirstDueDate('2026-07-05', 25), '2026-07-25');
+    assert.equal(getFirstDueDate('2026-07-12', 25, '2026-07-25'), '2026-07-25');
     assert.equal(getInstallmentDueDate('2026-01-31', 31, 1), '2026-02-28');
     assert.equal(getInstallmentDueDate('2026-01-31', 31, 2), '2026-03-31');
+    assert.equal(getInstallmentDueDate('2026-07-12', 25, 1, '2026-07-25'), '2026-07-25');
+    assert.equal(getInstallmentDueDate('2026-07-12', 25, 2, '2026-07-25'), '2026-08-25');
+    assert.equal(formatMilestoneLabel(36), '3 ปี');
+    assert.equal(formatMilestoneLabel(30), '2 ปี 6 เดือน');
+    assert.equal(formatMilestoneLabel(6), '6 เดือน');
   });
 });
 
 describe('CondoLoan daily reducing balance engine', () => {
-  it('matches Thailand standard daily interest formula exactly', () => {
+  it('matches Thailand standard daily interest formula (365 and Actual 365/366) accurately', () => {
     const state = createDefaultMockState();
     const res = calculatePeriodInterest(
       2_000_000,
@@ -50,6 +64,19 @@ describe('CondoLoan daily reducing balance engine', () => {
     assert.equal(res.days, 31);
     assert.equal(res.interest, 4246.58);
     assert.equal(res.effectiveAnnualRate, 2.5);
+
+    // Leap year (2028) Actual/Actual divides by 366 days
+    const leapActual = calculatePeriodInterest(
+      2_000_000,
+      '2028-02-01',
+      '2028-03-01',
+      '2028-01-01',
+      [{ id: 'r1', label: 'fixed', fromMonth: 1, toMonth: null, annualRate: 3.0 }],
+      'actual'
+    );
+    const expectedLeap = Math.round(((2_000_000 * 0.03 * 29) / 366) * 100) / 100;
+    assert.equal(leapActual.days, 29);
+    assert.equal(leapActual.interest, expectedLeap);
   });
 
   it('splits daily interest accurately across stepped rate tier boundaries', () => {
@@ -67,6 +94,24 @@ describe('CondoLoan daily reducing balance engine', () => {
       (1_000_000 * 0.025 * 15) / 365 + (1_000_000 * 0.03 * 16) / 365;
     assert.equal(res.days, 31);
     assert.equal(res.interest, Math.round(expected * 100) / 100);
+  });
+
+  it('supports stepped scheduled payments per rate tier and PMT calculator helper', () => {
+    const pmt = calculateSuggestedMonthlyPayment(2_000_000, 5.0, 360);
+    // Standard 2M @ 5% for 30y is ~10,736.43 -> rounded up to 10,800
+    assert.equal(pmt.roundedUp100, 10_800);
+    assert.ok(pmt.exact > 10_730 && pmt.exact < 10_740);
+
+    const state = createDefaultMockState();
+    state.scheduledPayments = {};
+    state.adHocPayments = [];
+    state.config.rateSchedule = [
+      { id: 't1', label: 'ปี 1', fromMonth: 1, toMonth: 12, annualRate: 2.5, scheduledPayment: 9_000 },
+      { id: 't2', label: 'ปี 2+', fromMonth: 13, toMonth: null, annualRate: 5.0, scheduledPayment: 13_000 },
+    ];
+    const proj = calculateLoanProjection(state, '2026-07-25');
+    assert.equal(proj.rows[0].scheduledPayment, 9_000);
+    assert.equal(proj.rows[12].scheduledPayment, 13_000);
   });
 
   it('applies extra scheduled payment 100% to principal after interest', () => {
@@ -110,6 +155,62 @@ describe('CondoLoan daily reducing balance engine', () => {
       Math.round((rBase.remainingPrincipal - rExtra.remainingPrincipal) * 100) / 100,
       20_000
     );
+  });
+
+  it('reconciles exact principal when bank receipt actualInterestPaid override is provided', () => {
+    const state = createDefaultMockState();
+    state.adHocPayments = [];
+    state.scheduledPayments = {
+      1: {
+        installmentNumber: 1,
+        isPaid: true,
+        paidDate: '2026-08-25',
+        totalPaid: 11_000,
+        actualInterestPaid: 4_250.0,
+        note: 'ตรงใบเสร็จธนาคาร',
+      },
+    };
+
+    const proj = calculateLoanProjection(state, '2026-09-01');
+    const row1 = proj.rows[0];
+    assert.equal(row1.isInterestOverridden, true);
+    assert.equal(row1.interestPaid, 4_250);
+    assert.equal(row1.principalPaid, 6_750);
+    assert.equal(row1.remainingPrincipal, 1_993_250);
+    assert.equal(proj.summary.remainingPrincipal, 1_993_250);
+  });
+
+  it('provides accurate live payment impact preview for both scheduled and ad-hoc payments', () => {
+    const state = createDefaultMockState();
+    const adhocPreview = previewPaymentImpact(
+      state,
+      {
+        mode: 'adhoc',
+        paidDate: '2026-12-10',
+        amount: 25_000,
+      },
+      '2026-12-10'
+    );
+    assert.ok(adhocPreview);
+    assert.equal(adhocPreview.days, 15);
+    assert.ok(adhocPreview.interestPaid > 0);
+    assert.equal(
+      Math.round((adhocPreview.interestPaid + adhocPreview.principalPaid) * 100) / 100,
+      25_000
+    );
+    assert.equal(adhocPreview.isBeforeStartDate, false);
+
+    const beforeStartPreview = previewPaymentImpact(
+      state,
+      {
+        mode: 'adhoc',
+        paidDate: '2026-07-01',
+        amount: 10_000,
+      },
+      '2026-12-10'
+    );
+    assert.ok(beforeStartPreview);
+    assert.equal(beforeStartPreview.isBeforeStartDate, true);
   });
 
   it('reduces following installment interest when an ad-hoc mid-month payment is added', () => {
@@ -158,7 +259,7 @@ describe('CondoLoan daily reducing balance engine', () => {
     assert.ok(after.summary.monthsSaved >= before.summary.monthsSaved);
   });
 
-  it('produces healthy KPI savings on default mock data', () => {
+  it('produces healthy KPI savings, daily interest burn, and annual tax deduction summary', () => {
     const state = createDefaultMockState();
     const proj = calculateLoanProjection(state, '2026-12-24');
 
@@ -167,9 +268,35 @@ describe('CondoLoan daily reducing balance engine', () => {
     assert.equal(proj.summary.totalExtraPaid, 50_000);
     assert.ok(proj.summary.estimatedInterestSaved > 0);
     assert.ok(proj.summary.monthsSaved > 0);
+    assert.ok(proj.summary.dailyInterestNow > 0);
     assert.equal(proj.summary.isAmortizationWarning, false);
+    assert.equal(proj.summary.hasOutOfOrderPaymentWarning, false);
+    assert.equal(proj.summary.currentYearTaxSummary.year, 2026);
+    assert.equal(
+      proj.summary.currentYearTaxSummary.interestPaid,
+      proj.summary.totalInterestPaid
+    );
+    assert.equal(
+      proj.summary.currentYearTaxSummary.taxDeductibleInterest,
+      Math.min(proj.summary.totalInterestPaid, TAX_DEDUCTION_CAP_THB)
+    );
     assert.ok(proj.chartFirst36Months.length === 37);
     assert.ok(proj.chartFullTerm.length > 10);
+  });
+
+  it('flags term-exceeded warning when configured termMonths is shorter than projected payoff', () => {
+    const state = createDefaultMockState();
+    state.config.termMonths = 120; // 10 years, but 11,000/mo on 2M takes ~20+ years
+    const proj = calculateLoanProjection(state, '2026-12-24');
+    assert.equal(proj.summary.isAmortizationWarning, false);
+    assert.equal(proj.summary.isTermExceededWarning, true);
+  });
+
+  it('flags out-of-order warning when an earlier installment is left unpaid before a later payment', () => {
+    const state = createDefaultMockState();
+    delete state.scheduledPayments[2];
+    const proj = calculateLoanProjection(state, '2026-12-24');
+    assert.equal(proj.summary.hasOutOfOrderPaymentWarning, true);
   });
 
   it('keeps actual remainingPrincipal untouched by unpaid overdue installments', () => {
@@ -185,7 +312,7 @@ describe('CondoLoan daily reducing balance engine', () => {
     assert.equal(projLater.summary.remainingPrincipal, inst4.remainingPrincipal);
   });
 
-  it('simulates extra monthly and annual lump-sum payments accurately', () => {
+  it('simulates extra monthly/annual lump-sum payments and Refinance vs Retention accurately', () => {
     const state = createDefaultMockState();
     const sim = simulateExtraPayments(
       state,
@@ -203,7 +330,30 @@ describe('CondoLoan daily reducing balance engine', () => {
     assert.ok(sim.monthsSavedVsBaseline > sim.monthsSavedVsCurrent);
     assert.ok(sim.interestSavedVsBaseline > sim.interestSavedVsCurrent);
     assert.ok(sim.simulatedProjectedInterest < sim.currentProjectedInterest);
+    assert.ok(sim.simulatedBalanceAtMilestone < sim.currentBalanceAtMilestone);
     assert.ok(sim.chartSeries.length > 5);
+
+    const refi = simulateRefinanceComparison(
+      state,
+      {
+        atMonth: 36,
+        retentionPromoRate: 3.35,
+        retentionPromoMonths: 36,
+        retentionPostRate: 5.0,
+        retentionFee: 0,
+        refinancePromoRate: 2.75,
+        refinancePromoMonths: 36,
+        refinancePostRate: 5.0,
+        refinanceFee: 20_000,
+        compareHorizonMonths: 36,
+      },
+      '2026-12-24'
+    );
+    assert.ok(refi.balanceAtRefinance > 0);
+    assert.ok(refi.retention.horizonNetSavingVsStay > 0);
+    assert.ok(refi.refinance.horizonNetSavingVsStay > 0);
+    assert.ok(refi.refinance.breakEvenMonths !== null && refi.refinance.breakEvenMonths > 0);
+    assert.ok(refi.recommended === 'refinance' || refi.recommended === 'retention');
   });
 
   it('guards against negative amortization without hanging', () => {
@@ -235,7 +385,56 @@ describe('CondoLoan daily reducing balance engine', () => {
   });
 });
 
-describe('CondoLoan storage validation and CSV export', () => {
+describe('CondoLoan storage validation, zero-migration serialization, and CSV export', () => {
+  it('rejects gaps or non-1 start in rate schedules via validateRateSchedule', () => {
+    const gapped = validateRateSchedule([
+      { id: '1', label: 'ปี 1', fromMonth: 1, toMonth: 12, annualRate: 2.5 },
+      { id: '2', label: 'ปี 2', fromMonth: 14, toMonth: null, annualRate: 3.5 },
+    ]);
+    assert.equal(gapped.ok, false);
+
+    const wrongStart = validateRateSchedule([
+      { id: '1', label: 'ปี 1', fromMonth: 2, toMonth: null, annualRate: 3.0 },
+    ]);
+    assert.equal(wrongStart.ok, false);
+
+    const valid = validateRateSchedule([
+      { id: '1', label: 'ปี 1', fromMonth: 1, toMonth: 12, annualRate: 2.5, scheduledPayment: 9_500 },
+      { id: '2', label: 'ปี 2+', fromMonth: 13, toMonth: null, annualRate: 5.0 },
+    ]);
+    assert.equal(valid.ok, true);
+    assert.equal(valid.sortedTiers[0].scheduledPayment, 9_500);
+  });
+
+  it('round-trips extended config metadata through Supabase row serializer/deserializer without SQL changes', () => {
+    const state = createDefaultMockState();
+    state.config.firstDueDate = '2026-08-15';
+    state.config.dayCountBasis = 'actual';
+    state.scheduledPayments[1].actualInterestPaid = 4_200.5;
+
+    const payload = serializeLoanWorkspaceRow('user-123', state);
+    const restored = deserializeLoanWorkspaceRow({
+      condo_name: String(payload.condo_name),
+      initial_loan_amount: Number(payload.initial_loan_amount),
+      start_date: String(payload.start_date),
+      term_months: Number(payload.term_months),
+      scheduled_payment: Number(payload.scheduled_payment),
+      due_day: Number(payload.due_day),
+      refinance_milestone_months: Number(payload.refinance_milestone_months),
+      rate_schedule: payload.rate_schedule,
+      scheduled_payments: payload.scheduled_payments,
+      ad_hoc_payments: payload.ad_hoc_payments,
+      expenses: payload.expenses,
+      updated_at: state.updatedAt,
+    });
+
+    assert.ok(restored);
+    assert.equal(restored.config.firstDueDate, '2026-08-15');
+    assert.equal(restored.config.dayCountBasis, 'actual');
+    assert.equal(restored.scheduledPayments[1].actualInterestPaid, 4_200.5);
+    assert.equal(Object.keys(restored.scheduledPayments).includes('__configMeta'), false);
+  });
+
   it('validates serialized JSON backup and rejects malformed payloads', () => {
     const state = createDefaultMockState();
     const json = serializeBackupJson(state);

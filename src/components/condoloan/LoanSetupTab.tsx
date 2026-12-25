@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Calculator,
   Check,
   Download,
   FileJson,
@@ -12,12 +13,32 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { isValidIsoDate } from '@/lib/condoloan/dates';
+import {
+  formatMilestoneLabel,
+  formatThaiDate,
+  getFirstDueDate,
+  isValidIsoDate,
+} from '@/lib/condoloan/dates';
+import { calculateSuggestedMonthlyPayment } from '@/lib/condoloan/engine';
 import { RATE_PRESETS } from '@/lib/condoloan/mock-data';
-import type { InterestRateTier, LoanConfig } from '@/lib/condoloan/types';
+import {
+  MAX_LOAN_AMOUNT,
+  MAX_SCHEDULED_PAYMENT,
+  MIN_LOAN_AMOUNT,
+  MIN_SCHEDULED_PAYMENT,
+  validateRateSchedule,
+} from '@/lib/condoloan/storage';
+import type {
+  DayCountBasis,
+  InterestRateTier,
+  LoanConfig,
+} from '@/lib/condoloan/types';
+import { Reveal } from '@/components/ui/MotionPrimitives';
+import { formatThb } from './formatters';
 
 interface LoanSetupTabProps {
   config: LoanConfig;
+  onDirtyChange?: (dirty: boolean) => void;
   onSaveConfig: (nextConfig: LoanConfig) => void;
   onExportScheduleCsv: () => void;
   onExportExpensesCsv: () => void;
@@ -26,8 +47,32 @@ interface LoanSetupTabProps {
   onResetMockData: () => void;
 }
 
+interface TierDraft {
+  id: string;
+  label: string;
+  fromMonth: string;
+  toMonth: string;
+  annualRate: string;
+  scheduledPayment: string;
+}
+
+function toTierDrafts(tiers: InterestRateTier[]): TierDraft[] {
+  return tiers.map((t) => ({
+    id: t.id,
+    label: t.label,
+    fromMonth: String(t.fromMonth),
+    toMonth: t.toMonth === null ? '' : String(t.toMonth),
+    annualRate: String(t.annualRate),
+    scheduledPayment:
+      t.scheduledPayment !== undefined && t.scheduledPayment !== null
+        ? String(t.scheduledPayment)
+        : '',
+  }));
+}
+
 export function LoanSetupTab({
   config,
+  onDirtyChange,
   onSaveConfig,
   onExportScheduleCsv,
   onExportExpensesCsv,
@@ -40,6 +85,7 @@ export function LoanSetupTab({
     String(config.initialLoanAmount)
   );
   const [startDate, setStartDate] = useState(config.startDate);
+  const [firstDueDate, setFirstDueDate] = useState(config.firstDueDate ?? '');
   const [termYears, setTermYears] = useState(
     String(Math.max(1, Math.round(config.termMonths / 12)))
   );
@@ -47,11 +93,14 @@ export function LoanSetupTab({
     String(config.scheduledPayment)
   );
   const [dueDay, setDueDay] = useState(String(config.dueDay));
-  const [refinanceYears, setRefinanceYears] = useState(
-    String(Math.max(1, Math.round(config.refinanceMilestoneMonths / 12)))
+  const [refinanceMonths, setRefinanceMonths] = useState(
+    String(Math.max(1, Math.round(config.refinanceMilestoneMonths || 36)))
   );
-  const [rateSchedule, setRateSchedule] = useState<InterestRateTier[]>(() =>
-    config.rateSchedule.map((t) => ({ ...t }))
+  const [dayCountBasis, setDayCountBasis] = useState<DayCountBasis>(
+    config.dayCountBasis === 'actual' ? 'actual' : '365'
+  );
+  const [tierDrafts, setTierDrafts] = useState<TierDraft[]>(() =>
+    toTierDrafts(config.rateSchedule)
   );
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -64,27 +113,100 @@ export function LoanSetupTab({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const isDirty = useMemo(() => {
+    const initialDrafts = toTierDrafts(config.rateSchedule);
+    if (
+      condoName !== config.condoName ||
+      initialLoanAmount !== String(config.initialLoanAmount) ||
+      startDate !== config.startDate ||
+      firstDueDate !== (config.firstDueDate ?? '') ||
+      termYears !== String(Math.max(1, Math.round(config.termMonths / 12))) ||
+      scheduledPayment !== String(config.scheduledPayment) ||
+      dueDay !== String(config.dueDay) ||
+      refinanceMonths !== String(Math.max(1, Math.round(config.refinanceMilestoneMonths || 36))) ||
+      dayCountBasis !== (config.dayCountBasis === 'actual' ? 'actual' : '365') ||
+      tierDrafts.length !== initialDrafts.length
+    ) {
+      return true;
+    }
+    return tierDrafts.some((d, idx) => {
+      const orig = initialDrafts[idx];
+      return (
+        d.label !== orig.label ||
+        d.fromMonth !== orig.fromMonth ||
+        d.toMonth !== orig.toMonth ||
+        d.annualRate !== orig.annualRate ||
+        d.scheduledPayment !== orig.scheduledPayment
+      );
+    });
+  }, [
+    config,
+    condoName,
+    initialLoanAmount,
+    startDate,
+    firstDueDate,
+    termYears,
+    scheduledPayment,
+    dueDay,
+    refinanceMonths,
+    dayCountBasis,
+    tierDrafts,
+  ]);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  const previewFirstDue = useMemo(() => {
+    if (!isValidIsoDate(startDate)) return null;
+    const day = Math.min(31, Math.max(1, Math.round(Number(dueDay) || 25)));
+    const override =
+      firstDueDate.trim() && isValidIsoDate(firstDueDate.trim())
+        ? firstDueDate.trim()
+        : null;
+    return getFirstDueDate(startDate, day, override);
+  }, [startDate, dueDay, firstDueDate]);
+
+  // PMT suggestions based on promo rate (first tier) and post-promo rate (last tier)
+  const pmtSuggestions = useMemo(() => {
+    const amt = Number(initialLoanAmount);
+    const months = Math.max(12, Math.round(Number(termYears) || 0) * 12);
+    if (!Number.isFinite(amt) || amt < MIN_LOAN_AMOUNT) return null;
+    const lastRate = Number(tierDrafts[tierDrafts.length - 1]?.annualRate);
+    const firstRate = Number(tierDrafts[0]?.annualRate);
+    const postRate = Number.isFinite(lastRate) && lastRate >= 0 ? lastRate : 5.0;
+    const promoRate = Number.isFinite(firstRate) && firstRate >= 0 ? firstRate : 3.0;
+    return {
+      postRate,
+      promoRate,
+      postPmt: calculateSuggestedMonthlyPayment(amt, postRate, months),
+      promoPmt: calculateSuggestedMonthlyPayment(amt, promoRate, months),
+    };
+  }, [initialLoanAmount, termYears, tierDrafts]);
+
   const applyPreset = (tiers: InterestRateTier[]) => {
-    setRateSchedule(tiers.map((t, idx) => ({ ...t, id: `tier-${Date.now()}-${idx}` })));
+    setTierDrafts(
+      toTierDrafts(tiers.map((t, idx) => ({ ...t, id: `tier-${Date.now()}-${idx}` })))
+    );
     setErrorMsg(null);
   };
 
-  const updateTier = (
-    idx: number,
-    patch: Partial<Pick<InterestRateTier, 'label' | 'fromMonth' | 'toMonth' | 'annualRate'>>
-  ) => {
-    setRateSchedule((prev) =>
+  const updateTier = (idx: number, patch: Partial<TierDraft>) => {
+    setTierDrafts((prev) =>
       prev.map((tier, i) => (i === idx ? { ...tier, ...patch } : tier))
     );
   };
 
   const addTier = () => {
-    const last = rateSchedule[rateSchedule.length - 1];
-    const nextFrom = last ? (last.toMonth ? last.toMonth + 1 : last.fromMonth + 12) : 1;
-    setRateSchedule((prev) => {
+    setTierDrafts((prev) => {
+      const last = prev[prev.length - 1];
+      const lastFrom = Math.max(1, Math.round(Number(last?.fromMonth) || 1));
+      const lastTo = last?.toMonth.trim() ? Math.round(Number(last.toMonth)) : null;
+      const nextFrom = last ? (lastTo ? lastTo + 1 : lastFrom + 12) : 1;
+
       const updated = prev.map((t, idx) =>
-        idx === prev.length - 1 && t.toMonth === null
-          ? { ...t, toMonth: Math.max(t.fromMonth, nextFrom - 1) }
+        idx === prev.length - 1 && t.toMonth.trim() === ''
+          ? { ...t, toMonth: String(Math.max(lastFrom, nextFrom - 1)) }
           : t
       );
       return [
@@ -92,17 +214,18 @@ export function LoanSetupTab({
         {
           id: `tier-${Date.now()}`,
           label: `ช่วงที่ ${updated.length + 1}`,
-          fromMonth: nextFrom,
-          toMonth: null,
-          annualRate: 5.0,
+          fromMonth: String(nextFrom),
+          toMonth: '',
+          annualRate: '5.0',
+          scheduledPayment: '',
         },
       ];
     });
   };
 
   const removeTier = (idx: number) => {
-    if (rateSchedule.length <= 1) return;
-    setRateSchedule((prev) => prev.filter((_, i) => i !== idx));
+    if (tierDrafts.length <= 1) return;
+    setTierDrafts((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -114,86 +237,106 @@ export function LoanSetupTab({
     const years = Math.round(Number(termYears));
     const payment = Number(scheduledPayment);
     const day = Math.round(Number(dueDay));
-    const refiY = Math.round(Number(refinanceYears));
+    const refiM = Math.round(Number(refinanceMonths));
+    const trimmedFirstDue = firstDueDate.trim();
 
     if (!condoName.trim()) {
       setErrorMsg('กรุณาระบุชื่อโครงการคอนโด');
       return;
     }
-    if (!Number.isFinite(loanAmt) || loanAmt < 10_000) {
-      setErrorMsg('วงเงินกู้เริ่มต้นต้องไม่น้อยกว่า 10,000 บาท');
+    if (!Number.isFinite(loanAmt) || loanAmt < MIN_LOAN_AMOUNT || loanAmt > MAX_LOAN_AMOUNT) {
+      setErrorMsg(
+        `วงเงินกู้เริ่มต้นต้องอยู่ระหว่าง ฿${formatThb(MIN_LOAN_AMOUNT)} – ฿${formatThb(MAX_LOAN_AMOUNT)}`
+      );
       return;
     }
     if (!isValidIsoDate(startDate)) {
-      setErrorMsg('กรุณาเลือกวันที่เริ่มผ่อนให้ถูกต้อง');
+      setErrorMsg('กรุณาเลือกวันที่เริ่มกู้ให้ถูกต้อง');
       return;
+    }
+    if (trimmedFirstDue) {
+      if (!isValidIsoDate(trimmedFirstDue)) {
+        setErrorMsg('รูปแบบวันครบกำหนดงวดแรกไม่ถูกต้อง');
+        return;
+      }
+      if (trimmedFirstDue < startDate) {
+        setErrorMsg('วันครบกำหนดงวดแรกต้องไม่ก่อนวันที่เริ่มกู้');
+        return;
+      }
     }
     if (!Number.isFinite(years) || years < 1 || years > 50) {
       setErrorMsg('ระยะเวลากู้ต้องอยู่ระหว่าง 1–50 ปี');
       return;
     }
-    if (!Number.isFinite(payment) || payment < 500) {
-      setErrorMsg('ค่างวดขั้นต่ำรายเดือนต้องไม่น้อยกว่า 500 บาท');
+    if (
+      !Number.isFinite(payment) ||
+      payment < MIN_SCHEDULED_PAYMENT ||
+      payment > MAX_SCHEDULED_PAYMENT
+    ) {
+      setErrorMsg(
+        `ค่างวดขั้นต่ำรายเดือนต้องอยู่ระหว่าง ฿${formatThb(MIN_SCHEDULED_PAYMENT)} – ฿${formatThb(MAX_SCHEDULED_PAYMENT)}`
+      );
       return;
     }
     if (!Number.isFinite(day) || day < 1 || day > 31) {
       setErrorMsg('วันครบกำหนดชำระต้องอยู่ระหว่างวันที่ 1–31');
       return;
     }
-    if (!Number.isFinite(refiY) || refiY < 1 || refiY > 30) {
-      setErrorMsg('ระยะเวลาแจ้งเตือน Refinance ต้องอยู่ระหว่าง 1–30 ปี');
-      return;
-    }
-    if (rateSchedule.length === 0) {
-      setErrorMsg('กรุณาระบุช่วงอัตราดอกเบี้ยอย่างน้อย 1 ช่วง');
+    if (!Number.isFinite(refiM) || refiM < 1 || refiM > 600) {
+      setErrorMsg('ระยะเวลาแจ้งเตือน Refinance ต้องอยู่ระหว่าง 1–600 เดือน');
       return;
     }
 
-    const sortedTiers = [...rateSchedule]
-      .map((t, i) => ({
-        ...t,
-        label: t.label.trim() || `ช่วงที่ ${i + 1}`,
-        fromMonth: Math.max(1, Math.round(Number(t.fromMonth) || 1)),
-        toMonth:
-          t.toMonth === null
-            ? null
-            : Math.max(1, Math.round(Number(t.toMonth) || 1)),
-        annualRate: Number(t.annualRate),
-      }))
-      .sort((a, b) => a.fromMonth - b.fromMonth);
+    const parsedTiers: InterestRateTier[] = [];
+    for (let i = 0; i < tierDrafts.length; i += 1) {
+      const d = tierDrafts[i];
+      if (d.fromMonth.trim() === '' || d.annualRate.trim() === '') {
+        setErrorMsg(`กรุณากรอกงวดเริ่มต้นและอัตราดอกเบี้ยของ "${d.label || `ช่วงที่ ${i + 1}`}"`);
+        return;
+      }
+      const parsedFrom = Number(d.fromMonth);
+      const parsedTo = d.toMonth.trim() === '' ? null : Number(d.toMonth);
+      const parsedRate = Number(d.annualRate);
+      const parsedTierSched =
+        d.scheduledPayment.trim() === '' ? null : Number(d.scheduledPayment);
 
-    for (let i = 0; i < sortedTiers.length; i += 1) {
-      const tier = sortedTiers[i];
-      if (!Number.isFinite(tier.annualRate) || tier.annualRate < 0 || tier.annualRate > 30) {
-        setErrorMsg(`อัตราดอกเบี้ยของ "${tier.label}" ต้องอยู่ระหว่าง 0% – 30%`);
+      if (
+        d.scheduledPayment.trim() !== '' &&
+        (parsedTierSched === null || !Number.isFinite(parsedTierSched) || parsedTierSched <= 0)
+      ) {
+        setErrorMsg(`ค่างวดเฉพาะช่วงของ "${d.label || `ช่วงที่ ${i + 1}`}" ไม่ถูกต้อง`);
         return;
       }
-      if (tier.toMonth !== null && tier.toMonth < tier.fromMonth) {
-        setErrorMsg(`ช่วงงวดของ "${tier.label}" ไม่ถูกต้อง (งวดสิ้นสุดน้อยกว่างวดเริ่มต้น)`);
-        return;
-      }
-      if (i > 0) {
-        const prev = sortedTiers[i - 1];
-        if (prev.toMonth === null || tier.fromMonth <= prev.toMonth) {
-          setErrorMsg(
-            `ช่วงงวดของ "${tier.label}" ทับซ้อนกับ "${prev.label}" กรุณาตรวจสอบลำดับงวด`
-          );
-          return;
-        }
-      }
+
+      parsedTiers.push({
+        id: d.id,
+        label: d.label,
+        fromMonth: parsedFrom,
+        toMonth: parsedTo,
+        annualRate: parsedRate,
+        ...(parsedTierSched !== null ? { scheduledPayment: parsedTierSched } : {}),
+      });
+    }
+
+    const validation = validateRateSchedule(parsedTiers);
+    if (!validation.ok) {
+      setErrorMsg(validation.error ?? 'ตารางอัตราดอกเบี้ยไม่ถูกต้อง');
+      return;
     }
 
     onSaveConfig({
       condoName: condoName.trim(),
       initialLoanAmount: Math.round(loanAmt * 100) / 100,
       startDate,
+      ...(trimmedFirstDue ? { firstDueDate: trimmedFirstDue } : { firstDueDate: null }),
       termMonths: years * 12,
       scheduledPayment: Math.round(payment * 100) / 100,
       dueDay: day,
-      refinanceMilestoneMonths: refiY * 12,
-      rateSchedule: sortedTiers,
+      refinanceMilestoneMonths: refiM,
+      dayCountBasis,
+      rateSchedule: validation.sortedTiers,
     });
-    setRateSchedule(sortedTiers);
+    setTierDrafts(toTierDrafts(validation.sortedTiers));
     setSavedNotice('บันทึกการตั้งค่าสินเชื่อและคำนวณตารางผ่อนใหม่เรียบร้อยแล้ว');
   };
 
@@ -221,13 +364,22 @@ export function LoanSetupTab({
     <div className="space-y-6">
       <form onSubmit={handleSave} className="space-y-6">
         {/* Core Loan Parameters */}
-        <section className="rounded-2xl border border-stone-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
-            ข้อมูลสัญญาและเงื่อนไขสินเชื่อคอนโด
-          </h2>
-          <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
-            ปรับข้อมูลได้ตลอดเวลา ระบบจะคำนวณดอกเบี้ยลดต้นลดดอกรายวันใหม่ทั้งตารางให้อัตโนมัติ
-          </p>
+        <section className="surface-card-warm rounded-2xl p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
+                ข้อมูลสัญญาและเงื่อนไขสินเชื่อคอนโด
+              </h2>
+              <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
+                ปรับข้อมูลได้ตลอดเวลา ระบบจะคำนวณดอกเบี้ยลดต้นลดดอกรายวันใหม่ทั้งตารางให้อัตโนมัติ
+              </p>
+            </div>
+            {isDirty && (
+              <span className="animate-fade-in rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                มีการแก้ไขที่ยังไม่บันทึก
+              </span>
+            )}
+          </div>
 
           <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <div className="sm:col-span-2 lg:col-span-3">
@@ -244,7 +396,7 @@ export function LoanSetupTab({
                 maxLength={120}
                 value={condoName}
                 onChange={(e) => setCondoName(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
@@ -259,11 +411,12 @@ export function LoanSetupTab({
                 id="setup-loan-amount"
                 type="number"
                 step="1000"
-                min="10000"
+                min={MIN_LOAN_AMOUNT}
+                max={MAX_LOAN_AMOUNT}
                 required
                 value={initialLoanAmount}
                 onChange={(e) => setInitialLoanAmount(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
@@ -272,7 +425,7 @@ export function LoanSetupTab({
                 htmlFor="setup-start-date"
                 className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
               >
-                วันที่เริ่มกู้ / วันทำสัญญา
+                วันที่เริ่มกู้ / วันโอนกรรมสิทธิ์
               </label>
               <input
                 id="setup-start-date"
@@ -280,7 +433,7 @@ export function LoanSetupTab({
                 required
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
@@ -299,7 +452,7 @@ export function LoanSetupTab({
                 required
                 value={termYears}
                 onChange={(e) => setTermYears(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
@@ -314,12 +467,29 @@ export function LoanSetupTab({
                 id="setup-scheduled-payment"
                 type="number"
                 step="100"
-                min="500"
+                min={MIN_SCHEDULED_PAYMENT}
+                max={MAX_SCHEDULED_PAYMENT}
                 required
                 value={scheduledPayment}
                 onChange={(e) => setScheduledPayment(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
+              {pmtSuggestions && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500 dark:text-slate-400">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setScheduledPayment(String(pmtSuggestions.postPmt.roundedUp100))
+                    }
+                    className="btn-interactive inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2 py-0.5 font-medium text-[#3f7660] hover:bg-emerald-100/70 dark:border-emerald-800/60 dark:bg-emerald-950/50 dark:text-emerald-300"
+                    title={`คำนวณ PMT ที่อัตราดอกเบี้ยลอยตัว ${pmtSuggestions.postRate}%`}
+                  >
+                    <Calculator className="h-3 w-3" />
+                    แนะนำ PMT: ฿{formatThb(pmtSuggestions.postPmt.roundedUp100)}
+                  </button>
+                  <span className="text-[10px]">(ที่เรต {pmtSuggestions.postRate}%)</span>
+                </div>
+              )}
             </div>
 
             <div>
@@ -337,282 +507,360 @@ export function LoanSetupTab({
                 required
                 value={dueDay}
                 onChange={(e) => setDueDay(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
             <div>
               <label
-                htmlFor="setup-refinance-years"
+                htmlFor="setup-first-due-date"
                 className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
               >
-                แจ้งเตือนครบ Refinance / Retention (ปี)
+                วันครบกำหนดงวดแรก (ไม่บังคับ)
               </label>
               <input
-                id="setup-refinance-years"
+                id="setup-first-due-date"
+                type="date"
+                min={startDate}
+                value={firstDueDate}
+                onChange={(e) => setFirstDueDate(e.target.value)}
+                className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+              <div className="mt-1 flex items-center justify-between text-[11px] text-stone-400 dark:text-slate-500">
+                <span>
+                  {previewFirstDue
+                    ? `งวดที่ 1: ${formatThaiDate(previewFirstDue)}`
+                    : 'เว้นว่างเพื่อคำนวณอัตโนมัติ'}
+                </span>
+                {firstDueDate && (
+                  <button
+                    type="button"
+                    onClick={() => setFirstDueDate('')}
+                    className="underline transition hover:text-stone-700 dark:hover:text-slate-300"
+                  >
+                    อัตโนมัติ
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="setup-refinance-months"
+                className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
+              >
+                ครบกำหนด Refinance / Retention (เดือน) ·{' '}
+                {formatMilestoneLabel(Math.max(1, Math.round(Number(refinanceMonths) || 36)))}
+              </label>
+              <input
+                id="setup-refinance-months"
                 type="number"
                 min="1"
-                max="30"
+                max="600"
                 required
-                value={refinanceYears}
-                onChange={(e) => setRefinanceYears(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                value={refinanceMonths}
+                onChange={(e) => setRefinanceMonths(e.target.value)}
+                className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {[24, 36, 48, 60].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setRefinanceMonths(String(m))}
+                    className={`btn-interactive rounded-md px-2 py-0.5 text-[10px] font-medium ${
+                      Number(refinanceMonths) === m
+                        ? 'bg-[#3f7660] text-white shadow-2xs dark:bg-emerald-700'
+                        : 'bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {m / 12} ปี
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="setup-day-count"
+                className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
+              >
+                ฐานจำนวนวันคิดดอกเบี้ยต่อปี (สูตรธนาคาร)
+              </label>
+              <select
+                id="setup-day-count"
+                value={dayCountBasis}
+                onChange={(e) =>
+                  setDayCountBasis(e.target.value === 'actual' ? 'actual' : '365')
+                }
+                className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              >
+                <option value="365">365 วันคงที่ทุกปี (Actual/365 — มาตรฐานส่วนใหญ่)</option>
+                <option value="actual">365 / 366 วันตามปีอธิกสุรทิน (Actual/Actual — เช่น ธอส./กรุงไทย)</option>
+              </select>
             </div>
           </div>
         </section>
 
         {/* Stepped Interest Rate Schedule */}
-        <section className="rounded-2xl border border-stone-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
-                ตารางอัตราดอกเบี้ยขั้นบันได (Interest Rate Schedule)
-              </h2>
-              <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
-                รองรับโปรดอกเบี้ยธนาคารไทย เช่น ปีที่ 1–3 คงที่/ขั้นบันได และปีที่ 4 เป็นต้นไป (MRR ลบส่วนลด)
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={addTier}
-              className="inline-flex items-center gap-1.5 self-start rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              เพิ่มช่วงดอกเบี้ย
-            </button>
-          </div>
-
-          {/* Quick Thai Bank Presets */}
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-medium text-stone-400 dark:text-slate-500">
-              รูปแบบแนะนำ:
-            </span>
-            {RATE_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => applyPreset(preset.tiers)}
-                title={preset.description}
-                className="rounded-lg border border-stone-200 bg-stone-50/80 px-2.5 py-1 text-[11px] font-medium text-stone-600 transition hover:border-emerald-300 hover:text-[#3f7660] dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:border-emerald-700 dark:hover:text-emerald-300"
-              >
-                {preset.name}
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-4 space-y-2.5">
-            {rateSchedule.map((tier, idx) => (
-              <div
-                key={tier.id}
-                className="grid gap-3 rounded-xl border border-stone-200/70 bg-stone-50/60 p-3 sm:grid-cols-12 sm:items-end dark:border-slate-800 dark:bg-slate-950/40"
-              >
-                <div className="sm:col-span-4">
-                  <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
-                    ชื่อช่วงดอกเบี้ย
-                  </label>
-                  <input
-                    type="text"
-                    value={tier.label}
-                    onChange={(e) => updateTier(idx, { label: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
-                    ตั้งแต่งวดที่
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={tier.fromMonth}
-                    onChange={(e) =>
-                      updateTier(idx, { fromMonth: Math.max(1, Number(e.target.value) || 1) })
-                    }
-                    className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
-                    ถึงงวด (ว่าง=จบ)
-                  </label>
-                  <input
-                    type="number"
-                    min={tier.fromMonth}
-                    placeholder="จนจบสัญญา"
-                    value={tier.toMonth ?? ''}
-                    onChange={(e) =>
-                      updateTier(idx, {
-                        toMonth:
-                          e.target.value.trim() === ''
-                            ? null
-                            : Math.max(1, Number(e.target.value) || 1),
-                      })
-                    }
-                    className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
-                    อัตราดอกเบี้ย (% ต่อปี)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    max={30}
-                    value={tier.annualRate}
-                    onChange={(e) =>
-                      updateTier(idx, { annualRate: Number(e.target.value) || 0 })
-                    }
-                    className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div className="flex justify-end sm:col-span-1">
-                  <button
-                    type="button"
-                    disabled={rateSchedule.length <= 1}
-                    onClick={() => removeTier(idx)}
-                    aria-label="ลบช่วงดอกเบี้ย"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 dark:hover:bg-rose-950/50"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
+        <Reveal delay={40}>
+          <section className="surface-card-warm rounded-2xl p-5 sm:p-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
+                  ตารางอัตราดอกเบี้ย &amp; ค่างวดขั้นบันได
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
+                  รองรับดอกเบี้ยขั้นบันไดและค่างวดขั้นบันไดของธนาคารไทย (เว้นช่องค่างวดช่วงไว้หากใช้ค่างวดปกติเท่ากันทุกช่วง)
+                </p>
               </div>
-            ))}
-          </div>
 
-          {errorMsg && (
-            <div className="mt-4 rounded-xl bg-rose-50 px-4 py-2.5 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
-              {errorMsg}
+              <button
+                type="button"
+                onClick={addTier}
+                className="btn-interactive inline-flex items-center gap-1.5 self-start rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                เพิ่มช่วงดอกเบี้ย
+              </button>
             </div>
-          )}
 
-          {savedNotice && (
-            <div className="mt-4 flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
-              <Check className="h-4 w-4 shrink-0" />
-              {savedNotice}
+            {/* Quick Thai Bank Presets */}
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-medium text-stone-400 dark:text-slate-500">
+                รูปแบบแนะนำ:
+              </span>
+              {RATE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset.tiers)}
+                  title={preset.description}
+                  className="btn-interactive rounded-lg border border-stone-200 bg-stone-50/80 px-2.5 py-1 text-[11px] font-medium text-stone-600 hover:border-emerald-300 hover:text-[#3f7660] dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:border-emerald-700 dark:hover:text-emerald-300"
+                >
+                  {preset.name}
+                </button>
+              ))}
             </div>
-          )}
 
-          <div className="mt-5 flex justify-end">
-            <button
-              type="submit"
-              id="setup-save-btn"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#3f7660] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#346451] dark:bg-emerald-700 dark:hover:bg-emerald-600"
-            >
-              <Save className="h-4 w-4" />
-              บันทึกการตั้งค่าและคำนวณใหม่
-            </button>
-          </div>
-        </section>
+            <div className="mt-4 space-y-2.5">
+              {tierDrafts.map((tier, idx) => (
+                <div
+                  key={tier.id}
+                  className="animate-fade-in grid gap-3 rounded-xl border border-stone-200/70 bg-stone-50/60 p-3 transition-colors hover:border-stone-300/80 sm:grid-cols-12 sm:items-end dark:border-slate-800 dark:bg-slate-950/40 dark:hover:border-slate-700"
+                >
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
+                      ชื่อช่วงดอกเบี้ย
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={tier.label}
+                      onChange={(e) => updateTier(idx, { label: e.target.value })}
+                      className="input-smooth mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
+                      ตั้งแต่งวดที่
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={tier.fromMonth}
+                      onChange={(e) => updateTier(idx, { fromMonth: e.target.value })}
+                      className="input-smooth mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
+                      ถึงงวด (ว่าง=จบ)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      placeholder="จนจบสัญญา"
+                      value={tier.toMonth}
+                      onChange={(e) => updateTier(idx, { toMonth: e.target.value })}
+                      className="input-smooth mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
+                      ดอกเบี้ย (%/ปี)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={30}
+                      value={tier.annualRate}
+                      onChange={(e) => updateTier(idx, { annualRate: e.target.value })}
+                      className="input-smooth mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
+                      ค่างวดช่วงนี้ (฿)
+                    </label>
+                    <input
+                      type="number"
+                      step="100"
+                      min={MIN_SCHEDULED_PAYMENT}
+                      placeholder="ใช้ค่าปกติ"
+                      value={tier.scheduledPayment}
+                      onChange={(e) => updateTier(idx, { scheduledPayment: e.target.value })}
+                      className="input-smooth mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="flex justify-end sm:col-span-1">
+                    <button
+                      type="button"
+                      disabled={tierDrafts.length <= 1}
+                      onClick={() => removeTier(idx)}
+                      aria-label="ลบช่วงดอกเบี้ย"
+                      className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 dark:hover:bg-rose-950/50"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {errorMsg && (
+              <div className="animate-fade-in mt-4 rounded-xl bg-rose-50 px-4 py-2.5 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                {errorMsg}
+              </div>
+            )}
+
+            {savedNotice && (
+              <div className="animate-fade-in mt-4 flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                <Check className="h-4 w-4 shrink-0" />
+                {savedNotice}
+              </div>
+            )}
+
+            <div className="mt-5 flex justify-end">
+              <button
+                type="submit"
+                id="setup-save-btn"
+                className="btn-interactive inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#3f7660] to-[#2e624d] px-5 py-2.5 text-xs font-semibold text-white shadow-md shadow-emerald-900/15 hover:brightness-105 dark:from-emerald-600 dark:to-teal-600"
+              >
+                <Save className="h-4 w-4" />
+                บันทึกการตั้งค่าและคำนวณใหม่
+              </button>
+            </div>
+          </section>
+        </Reveal>
       </form>
 
       {/* Data Export, Backup & Restore */}
-      <section className="rounded-2xl border border-stone-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
-        <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
-          ส่งออกข้อมูล / สำรองและกู้คืน (Export &amp; Backup)
-        </h2>
-        <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
-          ไฟล์ CSV รองรับภาษาไทยเปิดใน Excel ได้ทันที และไฟล์ JSON ใช้สำรองหรือย้ายข้อมูลข้ามเครื่อง
-        </p>
+      <Reveal delay={70}>
+        <section className="surface-card-warm rounded-2xl p-5 sm:p-6">
+          <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
+            ส่งออกข้อมูล / สำรองและกู้คืน (Export &amp; Backup)
+          </h2>
+          <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
+            ไฟล์ CSV รองรับภาษาไทยเปิดใน Excel ได้ทันที และไฟล์ JSON ใช้สำรองหรือย้ายข้อมูลข้ามเครื่อง
+          </p>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <button
-            type="button"
-            onClick={onExportScheduleCsv}
-            className="flex items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-4 py-3 text-xs font-semibold text-stone-700 transition hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <FileSpreadsheet className="h-4 w-4 text-[#3f7660] dark:text-emerald-400" />
-            ส่งออกตารางผ่อน (CSV)
-          </button>
-
-          <button
-            type="button"
-            onClick={onExportExpensesCsv}
-            className="flex items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-4 py-3 text-xs font-semibold text-stone-700 transition hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <Download className="h-4 w-4 text-sky-700 dark:text-sky-400" />
-            ส่งออกค่าใช้จ่าย (CSV)
-          </button>
-
-          <button
-            type="button"
-            onClick={onDownloadJsonBackup}
-            className="flex items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-4 py-3 text-xs font-semibold text-stone-700 transition hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <FileJson className="h-4 w-4 text-amber-700 dark:text-amber-400" />
-            สำรองข้อมูล (JSON)
-          </button>
-
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-4 py-3 text-xs font-semibold text-stone-700 transition hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <Upload className="h-4 w-4 text-stone-600 dark:text-slate-300" />
-            กู้คืนข้อมูล (JSON)
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json,.json"
-            onChange={handleFileChange}
-            className="hidden"
-          />
-        </div>
-
-        {backupNotice && (
-          <div
-            className={`mt-4 rounded-xl px-4 py-2.5 text-xs font-medium ${
-              backupNotice.type === 'ok'
-                ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
-                : 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
-            }`}
-          >
-            {backupNotice.text}
-          </div>
-        )}
-
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4 dark:border-slate-800">
-          <span className="text-xs text-stone-500 dark:text-slate-400">
-            ต้องการเริ่มทดลองใหม่ด้วยข้อมูลตัวอย่างเริ่มต้น (วงเงิน 2,000,000 บาท)?
-          </span>
-
-          {!confirmReset ? (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <button
               type="button"
-              onClick={() => setConfirmReset(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40"
+              onClick={onExportScheduleCsv}
+              className="btn-interactive hover-lift flex items-center justify-center gap-2 rounded-xl border border-stone-200/90 bg-stone-50/75 px-4 py-3 text-xs font-semibold text-stone-700 hover:border-emerald-300/80 hover:bg-white dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              รีเซ็ตเป็นข้อมูลตัวอย่าง
+              <FileSpreadsheet className="h-4 w-4 text-[#3f7660] dark:text-emerald-400" />
+              ส่งออกตารางผ่อน (CSV)
             </button>
-          ) : (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onResetMockData();
-                  setConfirmReset(false);
-                }}
-                className="rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-700"
-              >
-                ยืนยันรีเซ็ตข้อมูล
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmReset(false)}
-                className="rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-600 dark:border-slate-700 dark:text-slate-300"
-              >
-                ยกเลิก
-              </button>
+
+            <button
+              type="button"
+              onClick={onExportExpensesCsv}
+              className="btn-interactive hover-lift flex items-center justify-center gap-2 rounded-xl border border-stone-200/90 bg-stone-50/75 px-4 py-3 text-xs font-semibold text-stone-700 hover:border-sky-300/80 hover:bg-white dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Download className="h-4 w-4 text-sky-700 dark:text-sky-400" />
+              ส่งออกค่าใช้จ่าย (CSV)
+            </button>
+
+            <button
+              type="button"
+              onClick={onDownloadJsonBackup}
+              className="btn-interactive hover-lift flex items-center justify-center gap-2 rounded-xl border border-stone-200/90 bg-stone-50/75 px-4 py-3 text-xs font-semibold text-stone-700 hover:border-amber-300/80 hover:bg-white dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <FileJson className="h-4 w-4 text-amber-700 dark:text-amber-400" />
+              สำรองข้อมูล (JSON)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="btn-interactive hover-lift flex items-center justify-center gap-2 rounded-xl border border-stone-200/90 bg-stone-50/75 px-4 py-3 text-xs font-semibold text-stone-700 hover:border-stone-300 hover:bg-white dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Upload className="h-4 w-4 text-stone-600 dark:text-slate-300" />
+              กู้คืนข้อมูล (JSON)
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+          </div>
+
+          {backupNotice && (
+            <div
+              className={`animate-fade-in mt-4 rounded-xl px-4 py-2.5 text-xs font-medium ${
+                backupNotice.type === 'ok'
+                  ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                  : 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+              }`}
+            >
+              {backupNotice.text}
             </div>
           )}
-        </div>
-      </section>
+
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4 dark:border-slate-800">
+            <span className="text-xs text-stone-500 dark:text-slate-400">
+              ต้องการเริ่มทดลองใหม่ด้วยข้อมูลตัวอย่างเริ่มต้น (วงเงิน 2,000,000 บาท)?
+            </span>
+
+            {!confirmReset ? (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                รีเซ็ตเป็นข้อมูลตัวอย่าง
+              </button>
+            ) : (
+              <div className="animate-fade-in flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetMockData();
+                    setConfirmReset(false);
+                  }}
+                  className="btn-interactive rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                >
+                  ยืนยันรีเซ็ตข้อมูล
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(false)}
+                  className="btn-interactive rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  ยกเลิก
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+      </Reveal>
     </div>
   );
 }

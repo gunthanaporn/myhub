@@ -7,6 +7,7 @@ import {
   Download,
   Pencil,
   Plus,
+  ReceiptText,
   Sparkles,
 } from 'lucide-react';
 import { formatThaiDate } from '@/lib/condoloan/dates';
@@ -19,10 +20,12 @@ import { formatPercent, formatThb } from './formatters';
 type ScheduleFilter = 'recent' | 'paid' | 'unpaid' | 'extra' | 'all';
 
 const PAGE_SIZE = 24;
+const RECENT_PAID_WINDOW = 6;
+const RECENT_UNPAID_WINDOW = 18;
 
 interface PaymentTrackerTabProps {
   projection: LoanProjectionResult;
-  onEditScheduled: (row: ScheduleRow, rowIndex: number) => void;
+  onEditScheduled: (row: ScheduleRow) => void;
   onEditAdHoc: (adHocId: string) => void;
   onOpenNewAdHoc: () => void;
   onExportCsv: () => void;
@@ -41,13 +44,6 @@ export function PaymentTrackerTab({
 
   const { rows, summary } = projection;
 
-  // Map row id -> global index so we can pass exact preceding balance/date to PaymentModal
-  const indexById = useMemo(() => {
-    const map = new Map<string, number>();
-    rows.forEach((r, idx) => map.set(r.id, idx));
-    return map;
-  }, [rows]);
-
   const availableYears = useMemo(() => {
     const set = new Set<string>();
     for (const r of rows) {
@@ -56,6 +52,11 @@ export function PaymentTrackerTab({
     }
     return Array.from(set).sort();
   }, [rows]);
+
+  const paidRowsCount = useMemo(
+    () => rows.filter((r) => r.status === 'paid').length,
+    [rows]
+  );
 
   const filteredRows = useMemo(() => {
     let base = rows;
@@ -74,10 +75,17 @@ export function PaymentTrackerTab({
       return base.filter((r) => r.kind === 'adhoc' || r.extraPayment > 0);
     }
     if (filter === 'recent') {
-      // Show all paid rows + next 18 upcoming/overdue rows
-      const paid = base.filter((r) => r.status === 'paid');
-      const unpaid = base.filter((r) => r.status !== 'paid').slice(0, 18);
-      return [...paid, ...unpaid];
+      // Keep only the latest 6 paid rows + next 18 unpaid rows, preserving chronological order
+      const indexed = base.map((row, idx) => ({ row, idx }));
+      const recentPaid = indexed
+        .filter((item) => item.row.status === 'paid')
+        .slice(-RECENT_PAID_WINDOW);
+      const upcomingUnpaid = indexed
+        .filter((item) => item.row.status !== 'paid')
+        .slice(0, RECENT_UNPAID_WINDOW);
+      return [...recentPaid, ...upcomingUnpaid]
+        .sort((a, b) => a.idx - b.idx)
+        .map((item) => item.row);
     }
     return base;
   }, [rows, filter, selectedYear]);
@@ -97,7 +105,7 @@ export function PaymentTrackerTab({
   return (
     <div className="space-y-4">
       {/* Compact Stats & Action Toolbar */}
-      <section className="rounded-2xl border border-stone-200/80 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
+      <section className="surface-card-warm rounded-2xl p-4 sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs tabular-nums">
             <div>
@@ -125,7 +133,7 @@ export function PaymentTrackerTab({
               type="button"
               id="schedule-add-adhoc-btn"
               onClick={onOpenNewAdHoc}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#3f7660] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#346451] dark:bg-emerald-700 dark:hover:bg-emerald-600"
+              className="btn-interactive inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#3f7660] to-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm shadow-emerald-900/15 hover:brightness-110 dark:from-emerald-700 dark:to-teal-600"
             >
               <Plus className="h-3.5 w-3.5" />
               โปะกลางเดือน
@@ -133,7 +141,7 @@ export function PaymentTrackerTab({
             <button
               type="button"
               onClick={onExportCsv}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <Download className="h-3.5 w-3.5" />
               ส่งออก CSV
@@ -147,7 +155,7 @@ export function PaymentTrackerTab({
             {(
               [
                 { id: 'recent', label: 'ล่าสุดและถัดไป' },
-                { id: 'paid', label: 'ชำระแล้ว' },
+                { id: 'paid', label: `ชำระแล้ว (${paidRowsCount})` },
                 { id: 'unpaid', label: 'รอชำระ / เลยกำหนด' },
                 { id: 'extra', label: 'เฉพาะที่มีการโปะ' },
                 { id: 'all', label: `ทั้งหมด (${rows.length})` },
@@ -157,9 +165,9 @@ export function PaymentTrackerTab({
                 key={tab.id}
                 type="button"
                 onClick={() => handleFilterChange(tab.id)}
-                className={`rounded-xl px-3 py-1.5 text-xs font-medium transition ${
+                className={`btn-interactive rounded-xl px-3 py-1.5 text-xs font-medium ${
                   filter === tab.id
-                    ? 'bg-stone-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                    ? 'bg-stone-900 text-white shadow-xs dark:bg-slate-100 dark:text-slate-900'
                     : 'bg-stone-100/80 text-stone-600 hover:bg-stone-200/70 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                 }`}
               >
@@ -182,7 +190,7 @@ export function PaymentTrackerTab({
                 setSelectedYear(e.target.value);
                 setPage(1);
               }}
-              className="rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+              className="input-smooth rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
             >
               <option value="all">ทุกปี</option>
               {availableYears.map((y) => (
@@ -195,10 +203,151 @@ export function PaymentTrackerTab({
         </div>
       </section>
 
-      {/* Schedule Table */}
-      <section className="overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
+      {/* Mobile Card List View (< md) */}
+      <section key={`m-${filter}-${selectedYear}-${safePage}`} className="space-y-2.5 md:hidden">
+        {pageRows.length === 0 ? (
+          <div className="surface-card-warm animate-fade-in rounded-2xl px-4 py-10 text-center text-sm text-stone-400 dark:text-slate-500">
+            ไม่พบรายการตามตัวกรองที่เลือก
+          </div>
+        ) : (
+          pageRows.map((row, idx) => {
+            const isAdHoc = row.kind === 'adhoc';
+            return (
+              <article
+                key={row.id}
+                style={{ '--stagger-index': Math.min(idx, 6) } as React.CSSProperties}
+                className={`stagger-item hover-lift rounded-2xl border p-4 shadow-xs ${
+                  isAdHoc
+                    ? 'border-emerald-200/80 bg-emerald-50/40 dark:border-emerald-900/50 dark:bg-emerald-950/25'
+                    : 'surface-card-warm'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isAdHoc ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100/90 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300">
+                          <Sparkles className="h-3 w-3" />
+                          โปะกลางเดือน
+                        </span>
+                      ) : (
+                        <span className="text-sm font-bold text-stone-900 dark:text-slate-100">
+                          งวดที่ {row.installmentNumber}
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          row.status === 'paid'
+                            ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/60'
+                            : row.status === 'overdue'
+                              ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800/60'
+                              : 'bg-stone-100 text-stone-600 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {row.status === 'paid'
+                          ? 'ชำระแล้ว'
+                          : row.status === 'overdue'
+                            ? 'เลยกำหนด'
+                            : 'รอชำระ'}
+                      </span>
+                      {row.isInterestOverridden && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100/90 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
+                          <ReceiptText className="h-2.5 w-2.5" />
+                          ตามใบเสร็จ
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] text-stone-500 dark:text-slate-400">
+                      {row.paidDate
+                        ? `จ่ายจริง ${formatThaiDate(row.paidDate)}`
+                        : `ครบกำหนด ${formatThaiDate(row.dueDate)}`}{' '}
+                      · {formatPercent(row.annualRate)} ({row.daysElapsed} วัน)
+                    </p>
+                  </div>
+
+                  <div className="text-right tabular-nums">
+                    <div className="text-sm font-bold text-stone-900 dark:text-slate-100">
+                      ฿{formatThb(row.totalPaid, 2)}
+                    </div>
+                    {row.extraPayment > 0 && (
+                      <div className="text-[11px] font-semibold text-[#3f7660] dark:text-emerald-400">
+                        โปะ +฿{formatThb(row.extraPayment)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-stone-50/90 px-3 py-2 text-[11px] tabular-nums dark:bg-slate-800/60">
+                  <div>
+                    <div className="text-stone-400 dark:text-slate-500">ตัดดอกเบี้ย</div>
+                    <div className="font-semibold text-amber-700 dark:text-amber-400">
+                      ฿{formatThb(row.interestPaid, 2)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-stone-400 dark:text-slate-500">ตัดเงินต้น</div>
+                    <div className="font-semibold text-[#3f7660] dark:text-emerald-400">
+                      ฿{formatThb(row.principalPaid, 2)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-stone-400 dark:text-slate-500">คงเหลือ</div>
+                    <div className="font-bold text-stone-900 dark:text-slate-100">
+                      ฿{formatThb(row.remainingPrincipal, 0)}
+                    </div>
+                  </div>
+                </div>
+
+                {row.note && (
+                  <p className="mt-2 text-[11px] text-stone-500 dark:text-slate-400">
+                    หมายเหตุ: {row.note}
+                  </p>
+                )}
+
+                <div className="mt-3">
+                  {isAdHoc && row.adHocId ? (
+                    <button
+                      type="button"
+                      onClick={() => onEditAdHoc(row.adHocId!)}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      แก้ไขรายการโปะ
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onEditScheduled(row)}
+                      className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                        row.status === 'paid'
+                          ? 'border border-stone-200 text-stone-700 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
+                          : 'bg-[#3f7660] text-white hover:bg-[#346451] dark:bg-emerald-700 dark:hover:bg-emerald-600'
+                      }`}
+                    >
+                      {row.status === 'paid' ? (
+                        <>
+                          <Pencil className="h-3.5 w-3.5" />
+                          แก้ไขการชำระ
+                        </>
+                      ) : (
+                        'บันทึกการชำระงวดนี้'
+                      )}
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })
+        )}
+      </section>
+
+      {/* Desktop Schedule Table (>= md) */}
+      <section
+        key={`d-${filter}-${selectedYear}-${safePage}`}
+        className="surface-card-warm animate-fade-in hidden overflow-hidden rounded-2xl md:block"
+      >
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1060px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[1040px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-stone-200/80 bg-stone-50/90 text-[11px] font-semibold text-stone-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
                 <th className="px-4 py-3">งวดที่</th>
@@ -229,7 +378,6 @@ export function PaymentTrackerTab({
               ) : (
                 pageRows.map((row) => {
                   const isAdHoc = row.kind === 'adhoc';
-                  const globalIdx = indexById.get(row.id) ?? 0;
 
                   return (
                     <tr
@@ -297,7 +445,12 @@ export function PaymentTrackerTab({
                         ฿{formatThb(row.totalPaid, 2)}
                       </td>
                       <td className="px-3 py-3 text-right whitespace-nowrap text-amber-700 dark:text-amber-400">
-                        ฿{formatThb(row.interestPaid, 2)}
+                        <div>฿{formatThb(row.interestPaid, 2)}</div>
+                        {row.isInterestOverridden && (
+                          <div className="text-[10px] font-semibold text-amber-600 dark:text-amber-300">
+                            ตามใบเสร็จ
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-3 text-right whitespace-nowrap font-medium text-[#3f7660] dark:text-emerald-400">
                         ฿{formatThb(row.principalPaid, 2)}
@@ -305,7 +458,10 @@ export function PaymentTrackerTab({
                       <td className="px-3 py-3 text-right whitespace-nowrap font-bold text-stone-900 dark:text-slate-100">
                         ฿{formatThb(row.remainingPrincipal, 2)}
                       </td>
-                      <td className="max-w-[180px] truncate px-3 py-3 text-stone-500 dark:text-slate-400" title={row.note}>
+                      <td
+                        className="max-w-[180px] truncate px-3 py-3 text-stone-500 dark:text-slate-400"
+                        title={row.note}
+                      >
                         {row.note || '-'}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
@@ -321,7 +477,7 @@ export function PaymentTrackerTab({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => onEditScheduled(row, globalIdx)}
+                            onClick={() => onEditScheduled(row)}
                             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                               row.status === 'paid'
                                 ? 'border border-stone-200 text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -346,40 +502,41 @@ export function PaymentTrackerTab({
             </tbody>
           </table>
         </div>
-
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between border-t border-stone-100 px-4 py-3 text-xs text-stone-500 dark:border-slate-800 dark:text-slate-400">
-            <span>
-              แสดง {(safePage - 1) * PAGE_SIZE + 1}–
-              {Math.min(safePage * PAGE_SIZE, filteredRows.length)} จาก {filteredRows.length} รายการ
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={safePage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 transition hover:bg-stone-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
-                aria-label="หน้าก่อนหน้า"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <span className="px-2 font-semibold tabular-nums text-stone-700 dark:text-slate-200">
-                {safePage} / {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={safePage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 transition hover:bg-stone-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
-                aria-label="หน้าถัดไป"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        )}
       </section>
+
+      {/* Shared Pagination */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between rounded-2xl border border-stone-200/80 bg-white px-4 py-3 text-xs text-stone-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+          <span>
+            แสดง {(safePage - 1) * PAGE_SIZE + 1}–
+            {Math.min(safePage * PAGE_SIZE, filteredRows.length)} จาก {filteredRows.length}{' '}
+            รายการ
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 transition hover:bg-stone-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
+              aria-label="หน้าก่อนหน้า"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span className="px-2 font-semibold tabular-nums text-stone-700 dark:text-slate-200">
+              {safePage} / {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 transition hover:bg-stone-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
+              aria-label="หน้าถัดไป"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

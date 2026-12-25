@@ -248,17 +248,17 @@ export function NotesAppClient({
         <div>
           <Link
             href="/"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+            className="group inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 transition-colors hover:text-indigo-700 dark:text-indigo-400"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-3.5 w-3.5 transition-transform duration-150 group-hover:-translate-x-0.5" />
             กลับหน้า MyHub
           </Link>
           <div className="mt-2 flex items-center gap-2.5">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500 text-white shadow-sm">
+            <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/25">
               <StickyNote className="h-5 w-5" />
             </span>
             <div>
-              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+              <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
                 Quick Notes
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -274,7 +274,7 @@ export function NotesAppClient({
         {/* Form column */}
         <form
           onSubmit={handleSubmit}
-          className="lg:col-span-4 space-y-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 h-fit"
+          className="surface-card lg:col-span-4 space-y-3 rounded-2xl p-5 h-fit"
         >
           <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-slate-100">
             <Plus className="h-4 w-4 text-amber-500" />
@@ -288,7 +288,7 @@ export function NotesAppClient({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="หัวข้อโน้ต..."
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-amber-500/20"
+              className="input-smooth w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-amber-500 focus:ring-3 focus:ring-amber-500/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-amber-500/25"
             />
           </div>
 
@@ -298,7 +298,7 @@ export function NotesAppClient({
               value={content}
               onChange={(e) => setContent(e.target.value)}
               placeholder="จดไอเดีย ลิงก์ หรือรายการที่ต้องทำ..."
-              className="w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-amber-500/20"
+              className="input-smooth w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-amber-500 focus:ring-3 focus:ring-amber-500/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-amber-500/25"
             />
           </div>
 
@@ -308,10 +308,10 @@ export function NotesAppClient({
                 key={t}
                 type="button"
                 onClick={() => setTag(t)}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                className={`btn-interactive rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                   tag === t
-                    ? 'bg-amber-500 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                    ? 'bg-amber-500 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                 }`}
               >
                 #{t}
@@ -319,7 +319,7 @@ export function NotesAppClient({
             ))}
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={isPinned}
@@ -330,7 +330,7 @@ export function NotesAppClient({
           </label>
 
           {errorMsg && (
-            <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
+            <div className="animate-fade-in rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
               {errorMsg}
             </div>
           )}
@@ -339,7 +339,7 @@ export function NotesAppClient({
             <button
               type="submit"
               disabled={saving}
-              className="flex-1 rounded-xl bg-amber-500 py-2 text-xs font-semibold text-white transition hover:bg-amber-600 disabled:opacity-50"
+              className="btn-interactive flex-1 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 py-2 text-xs font-semibold text-white shadow-sm shadow-amber-500/20 hover:brightness-105 disabled:opacity-50"
             >
               {saving ? 'กำลังบันทึก...' : editingId ? 'อัปเดตโน้ต' : 'บันทึกโน้ต'}
             </button>
@@ -347,7 +347,7 @@ export function NotesAppClient({
               <button
                 type="button"
                 onClick={resetForm}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                className="btn-interactive rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 ยกเลิก
               </button>
@@ -365,7 +365,7 @@ export function NotesAppClient({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="ค้นหาโน้ต..."
-                className="w-full rounded-xl border border-slate-200 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                className="input-smooth w-full rounded-xl border border-slate-200 bg-white/90 py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500 focus:ring-3 focus:ring-indigo-500/15 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
             <div className="flex flex-wrap gap-1">
@@ -374,10 +374,10 @@ export function NotesAppClient({
                   key={t}
                   type="button"
                   onClick={() => setActiveTag(t)}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  className={`btn-interactive rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
                     activeTag === t
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-white border border-slate-200 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'bg-white/90 border border-slate-200 text-slate-600 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
                   {t === 'all' ? 'ทั้งหมด' : `#${t}`}
@@ -387,15 +387,16 @@ export function NotesAppClient({
           </div>
 
           {filteredNotes.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-200 bg-white/50 p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
+            <div className="animate-fade-in rounded-2xl border border-dashed border-slate-200 bg-white/60 p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
               ยังไม่มีโน้ตในหมวดนี้ — ลองเพิ่มโน้ตแรกจากกล่องด้านซ้ายได้เลย
             </div>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {filteredNotes.map((note) => (
+            <div key={activeTag} className="grid gap-3 sm:grid-cols-2">
+              {filteredNotes.map((note, idx) => (
                 <article
                   key={note.id}
-                  className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+                  style={{ '--stagger-index': Math.min(idx, 6) } as React.CSSProperties}
+                  className="surface-card hover-lift stagger-item flex flex-col rounded-2xl p-4"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -405,7 +406,7 @@ export function NotesAppClient({
                       <button
                         type="button"
                         onClick={() => togglePin(note)}
-                        className={`rounded-lg p-1 ${
+                        className={`btn-interactive rounded-lg p-1 ${
                           note.isPinned
                             ? 'text-amber-500 bg-amber-50 dark:bg-amber-500/15'
                             : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -417,7 +418,7 @@ export function NotesAppClient({
                       <button
                         type="button"
                         onClick={() => startEdit(note)}
-                        className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+                        className="btn-interactive rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
                         title="แก้ไข"
                       >
                         <Pencil className="h-3.5 w-3.5" />
@@ -425,7 +426,7 @@ export function NotesAppClient({
                       <button
                         type="button"
                         onClick={() => removeNote(note)}
-                        className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15"
+                        className="btn-interactive rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15"
                         title="ลบ"
                       >
                         <Trash2 className="h-3.5 w-3.5" />

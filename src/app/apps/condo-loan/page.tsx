@@ -1,9 +1,12 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { AppShell } from '@/components/AppShell';
-import { CondoLoanClient } from '@/components/condoloan/CondoLoanClient';
+import {
+  CondoLoanClient,
+  type CondoLoanTab,
+} from '@/components/condoloan/CondoLoanClient';
 import { getBangkokTodayIso } from '@/lib/condoloan/dates';
-import { validateAndNormalizeState } from '@/lib/condoloan/storage';
+import { deserializeLoanWorkspaceRow } from '@/lib/condoloan/storage';
 import type { CondoLoanState } from '@/lib/condoloan/types';
 import { loadHubAppsForUser } from '@/lib/server/hub-apps';
 import { getSupabasePublicConfig } from '@/lib/supabase/config';
@@ -17,7 +20,27 @@ export const metadata: Metadata = {
     'ติดตามการผ่อนคอนโดแบบลดต้นลดดอกรายวัน รองรับดอกเบี้ยขั้นบันได โปะกลางเดือน เครื่องคำนวณจำลองการโปะ และบันทึกค่าใช้จ่ายคอนโด',
 };
 
-export default async function CondoLoanPage() {
+const VALID_TABS = new Set<CondoLoanTab>([
+  'dashboard',
+  'schedule',
+  'simulator',
+  'expenses',
+  'setup',
+]);
+
+function parseInitialTab(raw: string | string[] | undefined): CondoLoanTab {
+  const candidate = Array.isArray(raw) ? raw[0] : raw;
+  if (candidate && VALID_TABS.has(candidate as CondoLoanTab)) {
+    return candidate as CondoLoanTab;
+  }
+  return 'dashboard';
+}
+
+export default async function CondoLoanPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string | string[] }>;
+}) {
   const session = await requireOwnerSession();
   if (session.mode === 'unauthenticated') {
     redirect('/login');
@@ -26,10 +49,14 @@ export default async function CondoLoanPage() {
     redirect('/login?error=forbidden');
   }
 
+  const resolvedParams = await searchParams;
+  const initialTab = parseInitialTab(resolvedParams?.tab);
+
   const { condoloanSchema } = getSupabasePublicConfig();
   const switcherApps = await loadHubAppsForUser(session);
   let initialState: CondoLoanState | null = null;
   let supabaseReady = false;
+  let cloudLoadError: string | null = null;
 
   if (session.mode === 'authenticated') {
     // Attempt loading CondoLoan workspace from condoloan schema (graceful fallback if not yet migrated)
@@ -47,28 +74,20 @@ export default async function CondoLoanPage() {
         if (!error) {
           supabaseReady = true;
           if (data) {
-            initialState = validateAndNormalizeState({
-              version: 1,
-              config: {
-                condoName: data.condo_name,
-                initialLoanAmount: Number(data.initial_loan_amount),
-                startDate: String(data.start_date),
-                termMonths: Number(data.term_months),
-                scheduledPayment: Number(data.scheduled_payment),
-                dueDay: Number(data.due_day),
-                refinanceMilestoneMonths: Number(data.refinance_milestone_months ?? 36),
-                rateSchedule: data.rate_schedule,
-              },
-              scheduledPayments: data.scheduled_payments,
-              adHocPayments: data.ad_hoc_payments,
-              expenses: data.expenses,
-              updatedAt: String(data.updated_at ?? new Date().toISOString()),
-            });
+            initialState = deserializeLoanWorkspaceRow(data);
+            if (!initialState) {
+              cloudLoadError =
+                'ข้อมูลสินเชื่อที่บันทึกไว้ใน Supabase ไม่สมบูรณ์ กำลังแสดงข้อมูลสำรองแทน';
+            }
           }
+        } else {
+          cloudLoadError = error.message;
         }
       }
-    } catch {
+    } catch (err) {
       supabaseReady = false;
+      cloudLoadError =
+        err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลจาก Supabase ได้ชั่วคราว';
     }
   }
 
@@ -85,8 +104,10 @@ export default async function CondoLoanPage() {
         userId={session.mode === 'authenticated' ? session.user.id : null}
         condoloanSchema={condoloanSchema}
         supabaseReady={supabaseReady}
+        cloudLoadError={cloudLoadError}
         initialState={initialState}
         initialTodayIso={initialTodayIso}
+        initialTab={initialTab}
       />
     </AppShell>
   );

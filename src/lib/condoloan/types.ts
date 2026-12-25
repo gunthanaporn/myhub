@@ -1,19 +1,27 @@
+export type DayCountBasis = '365' | 'actual';
+
 export interface InterestRateTier {
   id: string;
   label: string;
   fromMonth: number;
   toMonth: number | null;
   annualRate: number;
+  /** Optional stepped monthly payment override for this tier (THB). Falls back to LoanConfig.scheduledPayment when null/undefined. */
+  scheduledPayment?: number | null;
 }
 
 export interface LoanConfig {
   condoName: string;
   initialLoanAmount: number;
   startDate: string;
+  /** Optional explicit first installment due date (ISO YYYY-MM-DD). Auto-computed from startDate + dueDay when omitted. */
+  firstDueDate?: string | null;
   termMonths: number;
   scheduledPayment: number;
   dueDay: number;
   refinanceMilestoneMonths: number;
+  /** Daily interest denominator convention: fixed 365 days (default) or actual 365/366 days per calendar year. */
+  dayCountBasis?: DayCountBasis;
   rateSchedule: InterestRateTier[];
 }
 
@@ -22,6 +30,8 @@ export interface ScheduledPaymentOverride {
   isPaid: boolean;
   paidDate: string;
   totalPaid: number;
+  /** Optional exact interest amount from bank receipt to keep principal 100% reconciled with bank statement. */
+  actualInterestPaid?: number | null;
   note: string;
 }
 
@@ -29,6 +39,8 @@ export interface AdHocPayment {
   id: string;
   paidDate: string;
   amount: number;
+  /** Optional exact interest amount from bank receipt for this ad-hoc payment. */
+  actualInterestPaid?: number | null;
   note: string;
 }
 
@@ -45,6 +57,10 @@ export interface CondoExpense {
   title: string;
   amount: number;
   note: string;
+  /** Optional recurrence interval in months (e.g. 12 = annual common fee, 36 = 3-year fire insurance). */
+  recurrenceMonths?: number | null;
+  /** Optional next renewal/due date (ISO YYYY-MM-DD) for reminder tracking and push alerts. */
+  nextDueDate?: string | null;
 }
 
 export interface CondoLoanState {
@@ -72,6 +88,8 @@ export interface ScheduleRow {
   totalPaid: number;
   interestPaid: number;
   principalPaid: number;
+  unpaidInterestAfter: number;
+  isInterestOverridden: boolean;
   remainingPrincipal: number;
   cumulativePrincipalPaid: number;
   cumulativeInterestPaid: number;
@@ -96,9 +114,20 @@ export interface RefinanceMilestone {
   status: 'upcoming' | 'soon' | 'due';
 }
 
+export interface YearlyInterestSummary {
+  year: number;
+  interestPaid: number;
+  principalPaid: number;
+  totalPaid: number;
+  taxDeductibleInterest: number;
+  remainingTaxAllowance: number;
+  paymentsCount: number;
+}
+
 export interface LoanProjectionSummary {
   initialLoanAmount: number;
   remainingPrincipal: number;
+  unpaidInterest: number;
   totalPaid: number;
   totalPrincipalPaid: number;
   totalInterestPaid: number;
@@ -106,6 +135,8 @@ export interface LoanProjectionSummary {
   payoffProgressPercent: number;
   paidInstallmentsCount: number;
   remainingInstallmentsCount: number;
+  projectedTotalMonths: number;
+  termMonths: number;
   projectedPayoffDate: string;
   baselinePayoffDate: string;
   baselineTotalInterest: number;
@@ -113,10 +144,15 @@ export interface LoanProjectionSummary {
   estimatedInterestSaved: number;
   monthsSaved: number;
   currentAnnualRate: number;
+  dailyInterestNow: number;
   nextDueRow: ScheduleRow | null;
   overdueCount: number;
   refinance: RefinanceMilestone;
   isAmortizationWarning: boolean;
+  isTermExceededWarning: boolean;
+  hasOutOfOrderPaymentWarning: boolean;
+  yearlyInterestSummaries: YearlyInterestSummary[];
+  currentYearTaxSummary: YearlyInterestSummary;
 }
 
 export interface LoanProjectionResult {
@@ -124,6 +160,21 @@ export interface LoanProjectionResult {
   summary: LoanProjectionSummary;
   chartFullTerm: ChartPoint[];
   chartFirst36Months: ChartPoint[];
+}
+
+export interface PaymentImpactPreview {
+  days: number;
+  effectiveAnnualRate: number;
+  calculatedInterest: number;
+  unpaidInterestCarryIn: number;
+  totalInterestDue: number;
+  interestPaid: number;
+  principalPaid: number;
+  remainingPrincipal: number;
+  extraPayment: number;
+  cappedPayoffAmount: number;
+  isOverpayingLoan: boolean;
+  isBeforeStartDate: boolean;
 }
 
 export interface SimulationParams {
@@ -135,6 +186,7 @@ export interface SimulationParams {
 export interface SimulationChartPoint {
   monthIndex: number;
   label: string;
+  date: string;
   normalBalance: number;
   currentBalance: number;
   simulatedBalance: number;
@@ -150,6 +202,45 @@ export interface SimulationResult {
   currentProjectedInterest: number;
   simulatedProjectedInterest: number;
   baselineTotalInterest: number;
+  milestoneMonths: number;
+  currentBalanceAtMilestone: number;
+  simulatedBalanceAtMilestone: number;
   isAmortizationWarning: boolean;
   chartSeries: SimulationChartPoint[];
+}
+
+export interface RefinanceComparisonParams {
+  atMonth: number;
+  refinancePromoRate: number;
+  refinancePromoMonths: number;
+  refinancePostRate: number;
+  refinanceFee: number;
+  retentionPromoRate: number;
+  retentionPromoMonths: number;
+  retentionPostRate: number;
+  retentionFee: number;
+  compareHorizonMonths?: number;
+}
+
+export interface RefinanceOptionMetrics {
+  horizonInterest: number;
+  upfrontFee: number;
+  horizonNetCost: number;
+  fullTermInterest: number;
+  fullTermNetSavingVsStay: number;
+  horizonNetSavingVsStay: number;
+  payoffDate: string;
+  totalMonths: number;
+  breakEvenMonths: number | null;
+}
+
+export interface RefinanceComparisonResult {
+  atMonth: number;
+  refinanceDate: string;
+  balanceAtRefinance: number;
+  horizonMonths: number;
+  stay: RefinanceOptionMetrics;
+  retention: RefinanceOptionMetrics;
+  refinance: RefinanceOptionMetrics;
+  recommended: 'refinance' | 'retention' | 'stay';
 }

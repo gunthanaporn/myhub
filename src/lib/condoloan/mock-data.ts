@@ -52,6 +52,7 @@ export function createDefaultMockState(): CondoLoanState {
       scheduledPayment: 11_000,
       dueDay: 25,
       refinanceMilestoneMonths: 36,
+      dayCountBasis: '365',
       rateSchedule: RATE_PRESETS[0].tiers.map((tier) => ({ ...tier })),
     },
     scheduledPayments: {
@@ -100,6 +101,8 @@ export function createDefaultMockState(): CondoLoanState {
         title: 'ค่าส่วนกลางรายปี (45 ตร.ม. × 55 บ.)',
         amount: 29_700,
         note: 'ชำระล่วงหน้า 12 เดือน',
+        recurrenceMonths: 12,
+        nextDueDate: '2027-07-25',
       },
       {
         id: 'exp-sample-2',
@@ -108,6 +111,8 @@ export function createDefaultMockState(): CondoLoanState {
         title: 'ประกันอัคคีภัยคอนโด (คุ้มครอง 3 ปี)',
         amount: 3_850,
         note: 'ตามเงื่อนไขสินเชื่อธนาคาร',
+        recurrenceMonths: 36,
+        nextDueDate: '2029-07-25',
       },
       {
         id: 'exp-sample-3',

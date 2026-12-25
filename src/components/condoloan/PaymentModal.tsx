@@ -1,12 +1,16 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calculator, Trash2, Undo2, X } from 'lucide-react';
-import { formatThaiDate, getBangkokTodayIso, isValidIsoDate } from '@/lib/condoloan/dates';
-import { calculatePeriodInterest, round2 } from '@/lib/condoloan/engine';
+import { AlertCircle, Calculator, ReceiptText, Trash2, Undo2, X } from 'lucide-react';
+import { formatThaiDate, isValidIsoDate } from '@/lib/condoloan/dates';
+import {
+  getScheduledPaymentForInstallment,
+  previewPaymentImpact,
+  round2,
+} from '@/lib/condoloan/engine';
 import type {
   AdHocPayment,
-  LoanConfig,
+  CondoLoanState,
   ScheduleRow,
 } from '@/lib/condoloan/types';
 import { formatPercent, formatThb } from './formatters';
@@ -15,8 +19,6 @@ export type PaymentModalTarget =
   | {
       mode: 'scheduled';
       row: ScheduleRow;
-      previousDate: string;
-      previousBalance: number;
     }
   | {
       mode: 'adhoc';
@@ -26,12 +28,14 @@ export type PaymentModalTarget =
 
 interface PaymentModalProps {
   target: PaymentModalTarget | null;
-  config: LoanConfig;
+  state: CondoLoanState;
+  todayIso: string;
   onClose: () => void;
   onSaveScheduled: (payload: {
     installmentNumber: number;
     paidDate: string;
     totalPaid: number;
+    actualInterestPaid?: number | null;
     note: string;
   }) => void;
   onUnmarkScheduled: (installmentNumber: number) => void;
@@ -39,6 +43,7 @@ interface PaymentModalProps {
     id?: string;
     paidDate: string;
     amount: number;
+    actualInterestPaid?: number | null;
     note: string;
   }) => void;
   onDeleteAdHoc: (id: string) => void;
@@ -46,7 +51,8 @@ interface PaymentModalProps {
 
 export function PaymentModal({
   target,
-  config,
+  state,
+  todayIso,
   onClose,
   onSaveScheduled,
   onUnmarkScheduled,
@@ -63,7 +69,8 @@ export function PaymentModal({
           : `adhoc-${target.existing?.id ?? 'new'}`
       }
       target={target}
-      config={config}
+      state={state}
+      todayIso={todayIso}
       onClose={onClose}
       onSaveScheduled={onSaveScheduled}
       onUnmarkScheduled={onUnmarkScheduled}
@@ -75,27 +82,46 @@ export function PaymentModal({
 
 function PaymentModalContent({
   target,
-  config,
+  state,
+  todayIso,
   onClose,
   onSaveScheduled,
   onUnmarkScheduled,
   onSaveAdHoc,
   onDeleteAdHoc,
 }: Omit<PaymentModalProps, 'target'> & { target: PaymentModalTarget }) {
+  const { config } = state;
+  const existingScheduledOverride =
+    target.mode === 'scheduled' && target.row.installmentNumber !== null
+      ? state.scheduledPayments[target.row.installmentNumber]
+      : undefined;
+
+  const tierScheduledPayment =
+    target.mode === 'scheduled' && target.row.installmentNumber !== null
+      ? getScheduledPaymentForInstallment(config, target.row.installmentNumber)
+      : config.scheduledPayment;
+
   const [paidDate, setPaidDate] = useState(() => {
     if (target.mode === 'scheduled') {
-      return target.row.paidDate ?? target.row.dueDate ?? getBangkokTodayIso();
+      return target.row.paidDate ?? target.row.dueDate ?? todayIso;
     }
-    return target.existing?.paidDate ?? target.defaultDate ?? getBangkokTodayIso();
+    return target.existing?.paidDate ?? target.defaultDate ?? todayIso;
   });
 
   const [amountInput, setAmountInput] = useState(() => {
     if (target.mode === 'scheduled') {
-      return String(
-        target.row.status === 'paid' ? target.row.totalPaid : target.row.totalPaid
-      );
+      return String(target.row.totalPaid);
     }
     return String(target.existing?.amount ?? 20_000);
+  });
+
+  const [actualInterestInput, setActualInterestInput] = useState(() => {
+    if (target.mode === 'scheduled') {
+      const val = existingScheduledOverride?.actualInterestPaid;
+      return val !== undefined && val !== null ? String(val) : '';
+    }
+    const val = target.existing?.actualInterestPaid;
+    return val !== undefined && val !== null ? String(val) : '';
   });
 
   const [note, setNote] = useState(() => {
@@ -103,6 +129,7 @@ function PaymentModalContent({
     return target.existing?.note ?? '';
   });
 
+  const [confirmDestructive, setConfirmDestructive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -114,34 +141,49 @@ function PaymentModalContent({
   }, [onClose]);
 
   const parsedAmount = Number(amountInput);
+  const hasInterestOverrideInput = actualInterestInput.trim() !== '';
+  const parsedActualInterest = hasInterestOverrideInput
+    ? Number(actualInterestInput)
+    : null;
+  const validActualInterest =
+    parsedActualInterest !== null &&
+    Number.isFinite(parsedActualInterest) &&
+    parsedActualInterest >= 0
+      ? round2(parsedActualInterest)
+      : null;
 
   const preview = useMemo(() => {
-    if (target.mode !== 'scheduled') return null;
     if (!isValidIsoDate(paidDate) || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       return null;
     }
-    const { interest, effectiveAnnualRate, days } = calculatePeriodInterest(
-      target.previousBalance,
-      target.previousDate,
-      paidDate < target.previousDate ? target.previousDate : paidDate,
-      config.startDate,
-      config.rateSchedule
-    );
-    const interestPaid = round2(Math.min(parsedAmount, interest));
-    const principalPaid = round2(
-      Math.min(target.previousBalance, Math.max(0, parsedAmount - interestPaid))
-    );
-    const remainingPrincipal = round2(Math.max(0, target.previousBalance - principalPaid));
-    const extraPayment = Math.max(0, round2(parsedAmount - config.scheduledPayment));
-    return {
-      days,
-      effectiveAnnualRate,
-      interestPaid,
-      principalPaid,
-      remainingPrincipal,
-      extraPayment,
-    };
-  }, [target, paidDate, parsedAmount, config]);
+    if (target.mode === 'scheduled' && target.row.installmentNumber !== null) {
+      return previewPaymentImpact(
+        state,
+        {
+          mode: 'scheduled',
+          installmentNumber: target.row.installmentNumber,
+          paidDate,
+          totalPaid: parsedAmount,
+          actualInterestPaid: validActualInterest,
+        },
+        todayIso
+      );
+    }
+    if (target.mode === 'adhoc') {
+      return previewPaymentImpact(
+        state,
+        {
+          mode: 'adhoc',
+          existingId: target.existing?.id,
+          paidDate,
+          amount: parsedAmount,
+          actualInterestPaid: validActualInterest,
+        },
+        todayIso
+      );
+    }
+    return null;
+  }, [target, state, todayIso, paidDate, parsedAmount, validActualInterest]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -151,8 +193,23 @@ function PaymentModalContent({
       setErrorMsg('กรุณาเลือกวันที่ชำระให้ถูกต้อง');
       return;
     }
+    if (paidDate < config.startDate) {
+      setErrorMsg(
+        `วันที่ชำระต้องไม่ก่อนวันเริ่มสัญญา (${formatThaiDate(config.startDate)})`
+      );
+      return;
+    }
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       setErrorMsg('กรุณาระบุจำนวนเงินที่มากกว่า 0 บาท');
+      return;
+    }
+    if (
+      hasInterestOverrideInput &&
+      (parsedActualInterest === null ||
+        !Number.isFinite(parsedActualInterest) ||
+        parsedActualInterest < 0)
+    ) {
+      setErrorMsg('ยอดดอกเบี้ยตามใบเสร็จต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป');
       return;
     }
 
@@ -161,6 +218,7 @@ function PaymentModalContent({
         installmentNumber: target.row.installmentNumber,
         paidDate,
         totalPaid: round2(parsedAmount),
+        actualInterestPaid: validActualInterest,
         note: note.trim(),
       });
       onClose();
@@ -172,6 +230,7 @@ function PaymentModalContent({
         id: target.existing?.id,
         paidDate,
         amount: round2(parsedAmount),
+        actualInterestPaid: validActualInterest,
         note: note.trim(),
       });
       onClose();
@@ -179,7 +238,7 @@ function PaymentModalContent({
   };
 
   const addQuickAmount = (delta: number) => {
-    const base = target.mode === 'scheduled' ? config.scheduledPayment : 0;
+    const base = target.mode === 'scheduled' ? tierScheduledPayment : 0;
     const current = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : base;
     setAmountInput(String(round2(current + delta)));
   };
@@ -189,12 +248,12 @@ function PaymentModalContent({
       role="dialog"
       aria-modal="true"
       aria-labelledby="payment-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs"
+      className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-sm"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-lg rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl shadow-slate-900/20 dark:border-slate-800 dark:bg-slate-900">
+      <div className="animate-modal-enter my-auto w-full max-w-lg rounded-3xl border border-stone-200/90 bg-white p-5 sm:p-6 shadow-2xl shadow-slate-900/25 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2
@@ -211,7 +270,7 @@ function PaymentModalContent({
             </h2>
             <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
               {target.mode === 'scheduled'
-                ? `วันครบกำหนด ${formatThaiDate(target.row.dueDate)} · ค่างวดปกติ ฿${formatThb(config.scheduledPayment)}`
+                ? `วันครบกำหนด ${formatThaiDate(target.row.dueDate)} · ค่างวดปกติ ฿${formatThb(tierScheduledPayment)}`
                 : 'ระบบจะคำนวณดอกเบี้ยตามจำนวนวันจริงถึงวันที่โปะ และส่วนที่เหลือจะตัดเงินต้น 100% ทันที'}
             </p>
           </div>
@@ -219,7 +278,7 @@ function PaymentModalContent({
             type="button"
             onClick={onClose}
             aria-label="ปิดหน้าต่าง"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 transition hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           >
             <X className="h-4 w-4" />
           </button>
@@ -237,10 +296,11 @@ function PaymentModalContent({
               <input
                 id="modal-paid-date"
                 type="date"
+                min={config.startDate}
                 required
                 value={paidDate}
                 onChange={(e) => setPaidDate(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
@@ -255,11 +315,11 @@ function PaymentModalContent({
                 id="modal-total-paid"
                 type="number"
                 step="0.01"
-                min="1"
+                min="0.01"
                 required
                 value={amountInput}
                 onChange={(e) => setAmountInput(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
           </div>
@@ -269,10 +329,10 @@ function PaymentModalContent({
             {target.mode === 'scheduled' && (
               <button
                 type="button"
-                onClick={() => setAmountInput(String(config.scheduledPayment))}
-                className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-medium text-stone-600 transition hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                onClick={() => setAmountInput(String(tierScheduledPayment))}
+                className="btn-interactive rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-medium text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
               >
-                ตามค่างวด (฿{formatThb(config.scheduledPayment)})
+                ตามค่างวด (฿{formatThb(tierScheduledPayment)})
               </button>
             )}
             {[5_000, 10_000, 20_000, 50_000].map((val) => (
@@ -284,28 +344,103 @@ function PaymentModalContent({
                     ? addQuickAmount(val)
                     : setAmountInput(String(val))
                 }
-                className="rounded-lg border border-emerald-200/70 bg-emerald-50/70 px-2.5 py-1 text-[11px] font-medium text-[#3f7660] transition hover:bg-emerald-100/70 dark:border-emerald-800/60 dark:bg-emerald-950/50 dark:text-emerald-300"
+                className="btn-interactive rounded-lg border border-emerald-200/70 bg-emerald-50/70 px-2.5 py-1 text-[11px] font-medium text-[#3f7660] hover:bg-emerald-100/70 dark:border-emerald-800/60 dark:bg-emerald-950/50 dark:text-emerald-300"
               >
                 {target.mode === 'scheduled' ? `+฿${formatThb(val)}` : `฿${formatThb(val)}`}
               </button>
             ))}
           </div>
 
-          {/* Live Calculation Preview (Scheduled Mode) */}
+          {/* Bank Receipt Actual Interest Override (Reconciliation) */}
+          <div className="rounded-xl border border-stone-200/80 bg-stone-50/50 p-3 dark:border-slate-800 dark:bg-slate-950/40">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="modal-actual-interest"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700 dark:text-slate-300"
+              >
+                <ReceiptText className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                ดอกเบี้ยจริงตามใบเสร็จธนาคาร (ไม่บังคับ)
+              </label>
+              {hasInterestOverrideInput && (
+                <button
+                  type="button"
+                  onClick={() => setActualInterestInput('')}
+                  className="text-[11px] font-medium text-stone-500 underline transition hover:text-stone-800 dark:text-slate-400"
+                >
+                  ใช้สูตรอัตโนมัติ
+                </button>
+              )}
+            </div>
+            <input
+              id="modal-actual-interest"
+              type="number"
+              step="0.01"
+              min="0"
+              placeholder={
+                preview
+                  ? `เว้นว่างเพื่อคำนวณอัตโนมัติ (฿${formatThb(preview.calculatedInterest, 2)})`
+                  : 'เว้นว่างเพื่อคำนวณอัตโนมัติตามจำนวนวัน'
+              }
+              value={actualInterestInput}
+              onChange={(e) => setActualInterestInput(e.target.value)}
+              className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            />
+            <p className="mt-1 text-[11px] text-stone-400 dark:text-slate-500">
+              ใช้เมื่อยอดตัดดอกเบี้ยในใบเสร็จธนาคารต่างจากสูตรเล็กน้อย (เช่น วันหยุดธนาคาร / MRR ปรับ) เพื่อให้ยอดเงินต้นตรงกับธนาคาร 100%
+            </p>
+          </div>
+
+          {/* Live Calculation Preview (Both Scheduled & Ad-hoc) */}
           {preview && (
-            <div className="rounded-xl border border-stone-200/80 bg-stone-50/80 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-800/50">
+            <div className="animate-fade-in rounded-xl border border-stone-200/80 bg-stone-50/80 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-800/50">
               <div className="flex items-center justify-between text-stone-600 dark:text-slate-300">
                 <span className="inline-flex items-center gap-1.5 font-semibold">
                   <Calculator className="h-3.5 w-3.5 text-[#3f7660] dark:text-emerald-400" />
                   ประมาณการตัดยอดทันที
+                  {validActualInterest !== null && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
+                      ตามใบเสร็จ
+                    </span>
+                  )}
                 </span>
                 <span className="tabular-nums text-[11px] text-stone-500 dark:text-slate-400">
                   {preview.days} วัน · {formatPercent(preview.effectiveAnnualRate)}/ปี
                 </span>
               </div>
+
+              {preview.unpaidInterestCarryIn > 0 && validActualInterest === null && (
+                <div className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                  รวมดอกเบี้ยค้างชำระยกยอดมา ฿{formatThb(preview.unpaidInterestCarryIn, 2)}
+                </div>
+              )}
+
+              {preview.isBeforeStartDate && (
+                <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  วันที่เลือกอยู่ก่อนวันเริ่มสัญญา ({formatThaiDate(config.startDate)})
+                </div>
+              )}
+
+              {preview.isOverpayingLoan && preview.cappedPayoffAmount > 0 && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-sky-50 px-2.5 py-1.5 text-[11px] text-sky-800 dark:bg-sky-950/40 dark:text-sky-200">
+                  <span>
+                    ยอดที่กรอกสูงกว่ายอดปิดบัญชีคงเหลือ (฿{formatThb(preview.cappedPayoffAmount, 2)})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAmountInput(String(preview.cappedPayoffAmount))}
+                    className="font-semibold underline hover:text-sky-950 dark:hover:text-white"
+                  >
+                    ใช้ยอดปิดพอดี
+                  </button>
+                </div>
+              )}
+
               <div className="mt-2.5 grid grid-cols-2 gap-2 tabular-nums">
                 <div className="rounded-lg bg-white px-2.5 py-2 dark:bg-slate-900">
-                  <div className="text-[11px] text-stone-500 dark:text-slate-400">ยอดโปะเพิ่ม</div>
+                  <div className="text-[11px] text-stone-500 dark:text-slate-400">
+                    {target.mode === 'scheduled' ? 'ยอดโปะเพิ่ม' : 'ยอดจ่ายครั้งนี้'}
+                  </div>
                   <div className="mt-0.5 font-bold text-[#3f7660] dark:text-emerald-400">
                     ฿{formatThb(preview.extraPayment, 2)}
                   </div>
@@ -346,12 +481,12 @@ function PaymentModalContent({
               placeholder="เช่น โปะเพิ่มจากโบนัส / หักบัญชีอัตโนมัติ"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
           {errorMsg && (
-            <div className="rounded-xl bg-rose-50 px-3.5 py-2 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+            <div className="animate-fade-in rounded-xl bg-rose-50 px-3.5 py-2 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
               {errorMsg}
             </div>
           )}
@@ -360,46 +495,83 @@ function PaymentModalContent({
             <div>
               {target.mode === 'scheduled' &&
                 target.row.status === 'paid' &&
-                target.row.installmentNumber !== null && (
+                target.row.installmentNumber !== null &&
+                (!confirmDestructive ? (
                   <button
                     type="button"
-                    onClick={() => {
-                      onUnmarkScheduled(target.row.installmentNumber!);
-                      onClose();
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                    onClick={() => setConfirmDestructive(true)}
+                    className="btn-interactive inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                   >
                     <Undo2 className="h-3.5 w-3.5" />
                     ยกเลิกสถานะชำระแล้ว
                   </button>
-                )}
-              {target.mode === 'adhoc' && target.existing && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onDeleteAdHoc(target.existing!.id);
-                    onClose();
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  ลบรายการโปะนี้
-                </button>
-              )}
+                ) : (
+                  <div className="animate-fade-in flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUnmarkScheduled(target.row.installmentNumber!);
+                        onClose();
+                      }}
+                      className="btn-interactive rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                    >
+                      ยืนยันยกเลิก
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDestructive(false)}
+                      className="btn-interactive rounded-xl border border-stone-200 px-2.5 py-1.5 text-xs text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      ไม่ยกเลิก
+                    </button>
+                  </div>
+                ))}
+              {target.mode === 'adhoc' &&
+                target.existing &&
+                (!confirmDestructive ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDestructive(true)}
+                    className="btn-interactive inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    ลบรายการโปะนี้
+                  </button>
+                ) : (
+                  <div className="animate-fade-in flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteAdHoc(target.existing!.id);
+                        onClose();
+                      }}
+                      className="btn-interactive rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                    >
+                      ยืนยันลบ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDestructive(false)}
+                      className="btn-interactive rounded-xl border border-stone-200 px-2.5 py-1.5 text-xs text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      ยกเลิก
+                    </button>
+                  </div>
+                ))}
             </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold text-stone-600 transition hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="btn-interactive rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 ยกเลิก
               </button>
               <button
                 type="submit"
                 id="modal-save-payment-btn"
-                className="rounded-xl bg-[#3f7660] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#346451] dark:bg-emerald-700 dark:hover:bg-emerald-600"
+                className="btn-interactive rounded-xl bg-gradient-to-r from-[#3f7660] to-[#2e624d] px-4 py-2 text-xs font-semibold text-white shadow-md shadow-emerald-900/15 hover:brightness-105 dark:from-emerald-600 dark:to-teal-600"
               >
                 บันทึกและคำนวณใหม่
               </button>

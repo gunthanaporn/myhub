@@ -1,4 +1,9 @@
-import { daysBetween, formatThaiDate } from './condoloan/dates.ts';
+import {
+  daysBetween,
+  formatMilestoneLabel,
+  formatThaiDate,
+  isValidIsoDate,
+} from './condoloan/dates.ts';
 import { calculateLoanProjection } from './condoloan/engine.ts';
 import type { CondoLoanState } from './condoloan/types.ts';
 
@@ -37,6 +42,7 @@ export interface StoredPushSubscription {
 }
 
 export const REFINANCE_MILESTONE_DAYS = [90, 60, 30, 7, 0] as const;
+export const EXPENSE_RENEWAL_REMINDER_DAYS = [30, 7, 0] as const;
 
 const formatThb = (amount: number) =>
   new Intl.NumberFormat('th-TH', { maximumFractionDigits: 0 }).format(
@@ -90,7 +96,8 @@ export function evaluateCondoLoanReminders(
     for (const row of unpaidRows) {
       if (!row.dueDate || row.installmentNumber === null) continue;
       const daysUntil = daysBetween(todayIso, row.dueDate);
-      const amountLabel = `฿${formatThb(row.scheduledPayment)}`;
+      // Use actual projected row.totalPaid so the final installment displays exact remaining payoff amount
+      const amountLabel = `฿${formatThb(row.totalPaid)}`;
       const dueDateThai = formatThaiDate(row.dueDate);
 
       if (dueDaysBefore > 0 && daysUntil === dueDaysBefore) {
@@ -99,7 +106,7 @@ export function evaluateCondoLoanReminders(
           dedupKey: `condo-loan:due:${row.installmentNumber}:${row.dueDate}:pre-${dueDaysBefore}d`,
           title: `CondoLoan · อีก ${daysUntil} วันครบกำหนดจ่ายงวดที่ ${row.installmentNumber}`,
           body: `${condoName} · ครบกำหนด ${dueDateThai} ยอดผ่อน ${amountLabel}`,
-          url: '/apps/condo-loan',
+          url: '/apps/condo-loan?tab=schedule',
           tag: `condoloan-due-${row.installmentNumber}`,
           icon: '/icons/shortcut-condoloan.png',
         });
@@ -109,7 +116,7 @@ export function evaluateCondoLoanReminders(
           dedupKey: `condo-loan:due:${row.installmentNumber}:${row.dueDate}:today`,
           title: `CondoLoan · วันนี้ครบกำหนดจ่ายงวดที่ ${row.installmentNumber}`,
           body: `${condoName} · ยอดผ่อน ${amountLabel} แตะเพื่อบันทึกการจ่าย`,
-          url: '/apps/condo-loan',
+          url: '/apps/condo-loan?tab=schedule',
           tag: `condoloan-due-${row.installmentNumber}`,
           icon: '/icons/shortcut-condoloan.png',
         });
@@ -119,8 +126,31 @@ export function evaluateCondoLoanReminders(
           dedupKey: `condo-loan:due:${row.installmentNumber}:${row.dueDate}:overdue-1d`,
           title: `CondoLoan · เลยกำหนดจ่ายงวดที่ ${row.installmentNumber} แล้ว 1 วัน`,
           body: `${condoName} · ครบกำหนดเมื่อ ${dueDateThai} ยอด ${amountLabel}`,
-          url: '/apps/condo-loan',
+          url: '/apps/condo-loan?tab=schedule',
           tag: `condoloan-overdue-${row.installmentNumber}`,
+          icon: '/icons/shortcut-condoloan.png',
+        });
+      }
+    }
+
+    // Recurring condo expense renewals (e.g., annual common fee, 3-year fire insurance)
+    for (const exp of state.expenses) {
+      if (!exp.nextDueDate || !isValidIsoDate(exp.nextDueDate)) continue;
+      const daysUntil = daysBetween(todayIso, exp.nextDueDate);
+      if ((EXPENSE_RENEWAL_REMINDER_DAYS as readonly number[]).includes(daysUntil)) {
+        const dueThai = formatThaiDate(exp.nextDueDate);
+        const amountLabel = `฿${formatThb(exp.amount)}`;
+        const title =
+          daysUntil === 0
+            ? `CondoLoan · วันนี้ครบกำหนด ${exp.title}`
+            : `CondoLoan · อีก ${daysUntil} วันครบกำหนด ${exp.title}`;
+        reminders.push({
+          appSlug: 'condo-loan',
+          dedupKey: `condo-loan:expense:${exp.id}:${exp.nextDueDate}:${daysUntil}d`,
+          title,
+          body: `${condoName} · กำหนด ${dueThai} (รอบก่อน ${amountLabel})`,
+          url: '/apps/condo-loan?tab=expenses',
+          tag: `condoloan-exp-${exp.id}`,
           icon: '/icons/shortcut-condoloan.png',
         });
       }
@@ -132,22 +162,19 @@ export function evaluateCondoLoanReminders(
     if (
       (REFINANCE_MILESTONE_DAYS as readonly number[]).includes(daysRemaining)
     ) {
-      const yearsLabel =
-        milestoneMonths % 12 === 0
-          ? `${milestoneMonths / 12} ปี`
-          : `${milestoneMonths} เดือน`;
+      const milestoneLabel = formatMilestoneLabel(milestoneMonths);
       const balanceLabel = `฿${formatThb(projection.summary.remainingPrincipal)}`;
       const title =
         daysRemaining === 0
-          ? `CondoLoan · ครบกำหนด ${yearsLabel} Refinance / Retention แล้ววันนี้`
-          : `CondoLoan · อีก ${daysRemaining} วันครบกำหนด ${yearsLabel} Refinance`;
+          ? `CondoLoan · ครบกำหนด ${milestoneLabel} Refinance / Retention แล้ววันนี้`
+          : `CondoLoan · อีก ${daysRemaining} วันครบกำหนด ${milestoneLabel} Refinance`;
 
       reminders.push({
         appSlug: 'condo-loan',
         dedupKey: `condo-loan:refinance:${targetDate}:${daysRemaining}d`,
         title,
         body: `${condoName} · เงินต้นคงเหลือ ${balanceLabel} (เป้าหมาย ${formatThaiDate(targetDate)})`,
-        url: '/apps/condo-loan',
+        url: '/apps/condo-loan?tab=simulator',
         tag: `condoloan-refinance-${targetDate}`,
         icon: '/icons/shortcut-condoloan.png',
       });

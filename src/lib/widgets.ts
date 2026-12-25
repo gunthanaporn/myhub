@@ -101,9 +101,12 @@ export interface CondoLoanSummary {
   estimatedInterestSaved: number;
   nextDueDate: string | null;
   refinanceDaysRemaining: number | null;
+  refinanceMilestoneMonths: number;
   refinanceStatus: 'upcoming' | 'soon' | 'due';
   paidInstallmentsCount: number;
   remainingInstallmentsCount: number;
+  overdueCount: number;
+  dailyInterestNow: number;
 }
 
 export interface HubWidgetBundle {
@@ -285,8 +288,11 @@ export function summarizeCondoLoanState(
     estimatedInterestSaved: summary.estimatedInterestSaved,
     nextDueDate: summary.nextDueRow?.dueDate ?? null,
     refinanceDaysRemaining: summary.refinance.daysRemaining,
+    refinanceMilestoneMonths: summary.refinance.milestoneMonths,
     refinanceStatus: summary.refinance.status,
     paidInstallmentsCount: summary.paidInstallmentsCount,
     remainingInstallmentsCount: summary.remainingInstallmentsCount,
+    overdueCount: summary.overdueCount,
+    dailyInterestNow: summary.dailyInterestNow,
   };
 }

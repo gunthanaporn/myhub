@@ -1,4 +1,4 @@
-import { validateAndNormalizeState } from '@/lib/condoloan/storage';
+import { deserializeLoanWorkspaceRow } from '@/lib/condoloan/storage';
 import {
   getSupabasePublicConfig,
   isAdminConfigured,
@@ -70,9 +70,12 @@ function emptyCondoLoan(
     estimatedInterestSaved: 0,
     nextDueDate: null,
     refinanceDaysRemaining: null,
+    refinanceMilestoneMonths: 36,
     refinanceStatus: 'upcoming',
     paidInstallmentsCount: 0,
     remainingInstallmentsCount: 0,
+    overdueCount: 0,
+    dailyInterestNow: 0,
   };
 }
 
@@ -256,23 +259,7 @@ async function fetchCondoLoanSummary(
       );
     }
 
-    const normalized = validateAndNormalizeState({
-      version: 1,
-      config: {
-        condoName: data.condo_name,
-        initialLoanAmount: Number(data.initial_loan_amount),
-        startDate: String(data.start_date),
-        termMonths: Number(data.term_months),
-        scheduledPayment: Number(data.scheduled_payment),
-        dueDay: Number(data.due_day),
-        refinanceMilestoneMonths: Number(data.refinance_milestone_months ?? 36),
-        rateSchedule: data.rate_schedule,
-      },
-      scheduledPayments: data.scheduled_payments,
-      adHocPayments: data.ad_hoc_payments,
-      expenses: data.expenses,
-      updatedAt: String(data.updated_at ?? new Date().toISOString()),
-    });
+    const normalized = deserializeLoanWorkspaceRow(data);
 
     if (!normalized) {
       return emptyCondoLoan('error', 'ข้อมูลสินเชื่อในฐานข้อมูลไม่สมบูรณ์');

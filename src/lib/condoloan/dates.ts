@@ -49,6 +49,14 @@ export function isValidIsoDate(str: string): boolean {
   );
 }
 
+export function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+export function daysInYear(year: number): number {
+  return isLeapYear(year) ? 366 : 365;
+}
+
 export function parseIsoDate(iso: string): Date {
   const match = ISO_DATE_RE.exec(iso.trim());
   if (!match) {
@@ -102,7 +110,18 @@ export function addMonthsToIso(iso: string, addMonths: number): string {
   return addMonthsClamped(year, month, day, addMonths);
 }
 
-export function getFirstDueDate(startDate: string, dueDay: number): string {
+export function getFirstDueDate(
+  startDate: string,
+  dueDay: number,
+  firstDueDateOverride?: string | null
+): string {
+  if (
+    firstDueDateOverride &&
+    isValidIsoDate(firstDueDateOverride) &&
+    firstDueDateOverride >= startDate
+  ) {
+    return firstDueDateOverride;
+  }
   const { year, month } = getIsoParts(startDate);
   const clampedDue = Math.min(Math.max(1, Math.round(dueDay)), 31);
   const sameMonthDue = addMonthsClamped(year, month, clampedDue, 0);
@@ -115,9 +134,13 @@ export function getFirstDueDate(startDate: string, dueDay: number): string {
 export function getInstallmentDueDate(
   startDate: string,
   dueDay: number,
-  installmentNumber: number
+  installmentNumber: number,
+  firstDueDateOverride?: string | null
 ): string {
-  const firstDue = getFirstDueDate(startDate, dueDay);
+  const firstDue = getFirstDueDate(startDate, dueDay, firstDueDateOverride);
+  if (installmentNumber <= 1) {
+    return firstDue;
+  }
   const { year, month } = getIsoParts(firstDue);
   const clampedDue = Math.min(Math.max(1, Math.round(dueDay)), 31);
   return addMonthsClamped(year, month, clampedDue, Math.max(0, installmentNumber - 1));
@@ -159,4 +182,15 @@ export function formatMonthsToThaiDuration(totalMonths: number): string {
   if (years > 0 && months > 0) return `${years} ปี ${months} เดือน`;
   if (years > 0) return `${years} ปี`;
   return `${months} เดือน`;
+}
+
+export function formatMilestoneLabel(milestoneMonths: number): string {
+  const safe = Math.max(1, Math.round(milestoneMonths));
+  if (safe % 12 === 0) {
+    return `${safe / 12} ปี`;
+  }
+  if (safe > 12) {
+    return `${Math.floor(safe / 12)} ปี ${safe % 12} เดือน`;
+  }
+  return `${safe} เดือน`;
 }

@@ -2,8 +2,13 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #f8fafc;
+  --background: #f6f8fb;
   --foreground: #0f172a;
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --motion-fast: 160ms;
+  --motion-base: 240ms;
+  --motion-smooth: 340ms;
   color-scheme: light;
 }
 
@@ -19,23 +24,271 @@
   --font-sans: var(--font-noto-thai), var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 body {
   background-color: var(--background);
   background-image:
-    radial-gradient(ellipse 75% 45% at 50% -10%, rgba(79, 70, 229, 0.08), transparent),
-    radial-gradient(ellipse 50% 35% at 85% 5%, rgba(16, 185, 129, 0.05), transparent);
+    radial-gradient(ellipse 80% 50% at 50% -15%, rgba(79, 70, 229, 0.09), transparent 65%),
+    radial-gradient(ellipse 55% 40% at 88% 8%, rgba(16, 185, 129, 0.065), transparent 60%),
+    radial-gradient(ellipse 45% 35% at 12% 35%, rgba(14, 165, 233, 0.045), transparent 60%);
   background-attachment: fixed;
   color: var(--foreground);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 .dark body {
   background-image:
-    radial-gradient(ellipse 75% 45% at 50% -10%, rgba(99, 102, 241, 0.16), transparent),
-    radial-gradient(ellipse 50% 35% at 85% 5%, rgba(16, 185, 129, 0.08), transparent);
+    radial-gradient(ellipse 80% 50% at 50% -15%, rgba(99, 102, 241, 0.18), transparent 65%),
+    radial-gradient(ellipse 55% 40% at 88% 8%, rgba(16, 185, 129, 0.1), transparent 60%),
+    radial-gradient(ellipse 45% 35% at 12% 35%, rgba(56, 189, 248, 0.07), transparent 60%);
 }
 
+@media (pointer: coarse) {
+  body {
+    background-attachment: scroll;
+  }
+}
+
+/* ============================================================================
+   Motion Keyframes (GPU-composited transform & opacity — zero layout shift)
+   ============================================================================ */
+
+@keyframes myhub-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes myhub-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes myhub-scale-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes myhub-popover-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes myhub-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes myhub-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes myhub-gradient-flow {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+/* ============================================================================
+   Reusable Premium SaaS Surface & Motion Utilities
+   ============================================================================ */
+
+.animate-page-enter {
+  animation: myhub-fade-up var(--motion-smooth) var(--ease-out-expo) backwards;
+}
+
+.animate-tab-enter {
+  animation: myhub-fade-up var(--motion-base) var(--ease-out-expo) backwards;
+}
+
+.animate-fade-in {
+  animation: myhub-fade-in 180ms ease-out backwards;
+}
+
+.animate-modal-enter {
+  animation: myhub-scale-in 240ms var(--ease-out-expo) backwards;
+}
+
+.animate-popover-enter {
+  animation: myhub-popover-in 190ms var(--ease-out-expo) backwards;
+  transform-origin: top right;
+}
+
+.animate-toast-enter {
+  animation: myhub-toast-in 260ms var(--ease-out-expo) backwards;
+}
+
+.stagger-item {
+  animation: myhub-fade-up 320ms var(--ease-out-expo) backwards;
+  animation-delay: calc(var(--stagger-index, 0) * 55ms);
+}
+
+.animate-gradient-subtle {
+  background-size: 200% 200%;
+  animation: myhub-gradient-flow 12s ease-in-out infinite;
+}
+
+/* Premium SaaS Card Surfaces */
+.surface-card {
+  background-color: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(226, 232, 240, 0.82);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 6px 20px -10px rgba(15, 23, 42, 0.06);
+  transition:
+    transform var(--motion-base) var(--ease-out-expo),
+    box-shadow var(--motion-base) var(--ease-out-expo),
+    border-color var(--motion-base) ease,
+    background-color var(--motion-fast) ease;
+}
+
+.dark .surface-card {
+  background-color: rgba(15, 23, 42, 0.84);
+  border-color: rgba(30, 41, 59, 0.92);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.25),
+    0 10px 28px -12px rgba(0, 0, 0, 0.45);
+}
+
+/* Warm-neutral SaaS Card for CondoLoan */
+.surface-card-warm {
+  background-color: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(231, 229, 228, 0.85);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 6px 20px -10px rgba(15, 23, 42, 0.055);
+  transition:
+    transform var(--motion-base) var(--ease-out-expo),
+    box-shadow var(--motion-base) var(--ease-out-expo),
+    border-color var(--motion-base) ease,
+    background-color var(--motion-fast) ease;
+}
+
+.dark .surface-card-warm {
+  background-color: rgba(15, 23, 42, 0.86);
+  border-color: rgba(30, 41, 59, 0.92);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 10px 28px -12px rgba(0, 0, 0, 0.45);
+}
+
+/* Tactile Hover Lift — scoped to hover-capable pointers so mobile never sticks */
+@media (hover: hover) and (pointer: fine) {
+  .hover-lift:hover {
+    transform: translate3d(0, -3px, 0);
+    box-shadow:
+      0 4px 12px -2px rgba(15, 23, 42, 0.06),
+      0 14px 32px -12px rgba(15, 23, 42, 0.11);
+  }
+
+  .dark .hover-lift:hover {
+    box-shadow:
+      0 4px 14px -2px rgba(0, 0, 0, 0.35),
+      0 18px 36px -14px rgba(0, 0, 0, 0.65);
+  }
+}
+
+/* Frosted Glassmorphism */
+.surface-glass {
+  background-color: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+}
+
+.dark .surface-glass {
+  background-color: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+}
+
+/* Tactile Button Micro-interactions */
+.btn-interactive {
+  transition:
+    transform var(--motion-fast) var(--ease-out-expo),
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease,
+    opacity var(--motion-fast) ease;
+}
+
+.btn-interactive:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+/* Form Control Smooth Focus Ring */
+.input-smooth {
+  transition:
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease,
+    background-color var(--motion-fast) ease;
+}
+
+/* Skeleton Loading Shimmer */
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(226, 232, 240, 0.65) 25%,
+    rgba(241, 245, 249, 0.95) 50%,
+    rgba(226, 232, 240, 0.65) 75%
+  );
+  background-size: 200% 100%;
+  animation: myhub-shimmer 1.6s ease-in-out infinite;
+}
+
+.dark .skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(30, 41, 59, 0.7) 25%,
+    rgba(51, 65, 85, 0.75) 50%,
+    rgba(30, 41, 59, 0.7) 75%
+  );
+  background-size: 200% 100%;
+  animation: myhub-shimmer 1.6s ease-in-out infinite;
+}
+
+/* Custom Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -46,10 +299,55 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: rgba(148, 163, 184, 0.55);
   border-radius: 9999px;
 }
 
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.75);
+}
+
 .dark ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: rgba(51, 65, 85, 0.8);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 85, 105, 0.95);
+}
+
+/* Hide scrollbars cleanly on horizontal mobile tab/nav strips */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ============================================================================
+   Accessibility: Respect prefers-reduced-motion globally
+   ============================================================================ */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .animate-page-enter,
+  .animate-tab-enter,
+  .animate-fade-in,
+  .animate-modal-enter,
+  .animate-popover-enter,
+  .animate-toast-enter,
+  .stagger-item,
+  .animate-gradient-subtle,
+  .skeleton-shimmer {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .hover-lift:hover,
+  .btn-interactive:active:not(:disabled) {
+    transform: none !important;
+  }
 }

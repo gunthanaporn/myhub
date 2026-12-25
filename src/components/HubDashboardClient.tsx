@@ -18,7 +18,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { formatThaiDate, getBangkokTodayIso } from '@/lib/condoloan/dates';
+import {
+  formatMilestoneLabel,
+  formatThaiDate,
+  getBangkokTodayIso,
+} from '@/lib/condoloan/dates';
 import { createDefaultMockState } from '@/lib/condoloan/mock-data';
 import {
   CONDOLOAN_STORAGE_KEY,
@@ -40,6 +44,7 @@ import {
   type HubWidgetBundle,
 } from '@/lib/widgets';
 import { AppIcon } from './AppIcon';
+import { AnimatedNumber, FloatingToast, Reveal } from './ui/MotionPrimitives';
 
 const PREVIEW_APPS_KEY = 'myhub-preview-apps';
 
@@ -85,6 +90,15 @@ export function HubDashboardClient({
   const [isPinned, setIsPinned] = useState(true);
 
   useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen]);
+
+  useEffect(() => {
     const id = window.requestAnimationFrame(() => {
       if (mode === 'preview') {
         try {
@@ -106,7 +120,12 @@ export function HubDashboardClient({
 
       if (initialWidgets.condoLoan.status === 'preview') {
         try {
-          const rawLoan = localStorage.getItem(CONDOLOAN_STORAGE_KEY);
+          const scopedKey = userId
+            ? `${CONDOLOAN_STORAGE_KEY}:${userId}`
+            : CONDOLOAN_STORAGE_KEY;
+          const rawLoan =
+            localStorage.getItem(scopedKey) ??
+            localStorage.getItem(CONDOLOAN_STORAGE_KEY);
           const parsedLoan = rawLoan ? validateAndNormalizeState(JSON.parse(rawLoan)) : null;
           const loanState = parsedLoan ?? createDefaultMockState();
           const summary = summarizeCondoLoanState(loanState, getBangkokTodayIso());
@@ -121,7 +140,7 @@ export function HubDashboardClient({
       }
     });
     return () => window.cancelAnimationFrame(id);
-  }, [mode, initialApps, initialWidgets.condoLoan.status]);
+  }, [mode, userId, initialApps, initialWidgets.condoLoan.status]);
 
   const persistPreviewApps = (next: HubApp[]) => {
     setApps(next);
@@ -444,7 +463,7 @@ export function HubDashboardClient({
     <div className="space-y-8">
       {/* Preview / Setup banner */}
       {mode === 'preview' && (
-        <div className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+        <div className="animate-fade-in flex flex-col gap-3 rounded-2xl border border-amber-200/90 bg-amber-50/90 p-4 text-sm text-amber-950 shadow-2xs sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
             <div>
@@ -456,7 +475,7 @@ export function HubDashboardClient({
           </div>
           <Link
             href="/settings"
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-amber-700"
+            className="btn-interactive inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-amber-700"
           >
             <Database className="h-3.5 w-3.5" />
             ดูเช็กลิสต์ตั้งค่า
@@ -464,19 +483,16 @@ export function HubDashboardClient({
         </div>
       )}
 
-      {notice && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
-          {notice}
-        </div>
-      )}
+      <FloatingToast message={notice} onClose={() => setNotice(null)} />
 
       {/* Hero Heading */}
       <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-indigo-50/80 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
             Personal Command Center
-          </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-slate-100">
+          </span>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-slate-100">
             ศูนย์รวมเว็บแอปของคุณ
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
@@ -488,15 +504,15 @@ export function HubDashboardClient({
             type="button"
             onClick={refreshWidgets}
             disabled={refreshingWidgets}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-indigo-300 hover:text-indigo-600 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:border-indigo-300 hover:bg-indigo-50/40 hover:text-indigo-600 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-200 dark:hover:border-indigo-500/50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshingWidgets ? 'animate-spin' : ''}`} />
-            รีเฟรชสรุป
+            {refreshingWidgets ? 'กำลังอัปเดต...' : 'รีเฟรชสรุป'}
           </button>
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm shadow-indigo-500/20 transition hover:bg-indigo-700"
+            className="btn-interactive inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 hover:brightness-110"
           >
             <Plus className="h-4 w-4" />
             เพิ่มแอป
@@ -506,7 +522,7 @@ export function HubDashboardClient({
 
       {/* Live Cross-App Summary Widgets */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">
             สรุปข้อมูลล่าสุดข้ามแอป
           </h2>
@@ -515,12 +531,19 @@ export function HubDashboardClient({
           </span>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <div
+          className={`grid gap-4 md:grid-cols-2 xl:grid-cols-4 transition-opacity duration-200 ${
+            refreshingWidgets ? 'opacity-65' : 'opacity-100'
+          }`}
+        >
           {/* GunKey Widget */}
-          <div className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div
+            className="surface-card hover-lift stagger-item group flex flex-col rounded-2xl p-5"
+            style={{ '--stagger-index': 0 } as React.CSSProperties}
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100/90 text-emerald-700 shadow-2xs transition-transform duration-200 group-hover:scale-105 dark:bg-emerald-500/15 dark:text-emerald-300">
                   <Building2 className="h-4.5 w-4.5" />
                 </span>
                 <div>
@@ -537,10 +560,10 @@ export function HubDashboardClient({
                   href={gunkeyApp.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-emerald-600 dark:hover:bg-slate-800"
+                  className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-emerald-50 hover:text-emerald-600 dark:hover:bg-slate-800"
                   title="เปิด GunKey Condo"
                 >
-                  <ArrowUpRight className="h-4 w-4" />
+                  <ArrowUpRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                 </a>
               )}
             </div>
@@ -563,36 +586,49 @@ export function HubDashboardClient({
                         : 'text-emerald-600 dark:text-emerald-400'
                     }`}
                   >
-                    {widgets.gunkey.unpaidInvoicesCount > 0
-                      ? `${widgets.gunkey.unpaidInvoicesCount} บิล (฿${formatThb(widgets.gunkey.unpaidInvoicesAmount)})`
-                      : 'ไม่มีค้างชำระ'}
+                    {widgets.gunkey.unpaidInvoicesCount > 0 ? (
+                      <>
+                        {widgets.gunkey.unpaidInvoicesCount} บิล (
+                        <AnimatedNumber
+                          value={widgets.gunkey.unpaidInvoicesAmount}
+                          prefix="฿"
+                          format={(v) => formatThb(Math.round(v))}
+                        />
+                        )
+                      </>
+                    ) : (
+                      'ไม่มีค้างชำระ'
+                    )}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">งานแจ้งซ่อมเปิดอยู่</span>
-                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                     {widgets.gunkey.openMaintenanceCount} รายการ
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">แจ้งเตือนใน 7 วัน</span>
-                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                     {widgets.gunkey.upcomingRemindersCount} รายการ
                   </span>
                 </div>
               </div>
             ) : (
-              <p className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+              <p className="mt-4 rounded-xl bg-slate-50/90 p-3 text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
                 {widgets.gunkey.message ?? 'รอการเชื่อมต่อ schema gunkey'}
               </p>
             )}
           </div>
 
           {/* SubTrack Widget */}
-          <div className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div
+            className="surface-card hover-lift stagger-item group flex flex-col rounded-2xl p-5"
+            style={{ '--stagger-index': 1 } as React.CSSProperties}
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-100/90 text-indigo-700 shadow-2xs transition-transform duration-200 group-hover:scale-105 dark:bg-indigo-500/15 dark:text-indigo-300">
                   <CalendarClock className="h-4.5 w-4.5" />
                 </span>
                 <div>
@@ -609,10 +645,10 @@ export function HubDashboardClient({
                   href={subtrackApp.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-slate-800"
+                  className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-slate-800"
                   title="เปิด SubTrack"
                 >
-                  <ArrowUpRight className="h-4 w-4" />
+                  <ArrowUpRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                 </a>
               )}
             </div>
@@ -621,20 +657,23 @@ export function HubDashboardClient({
               <div className="mt-4 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">เฉลี่ยสุทธิต่อเดือน</span>
-                  <span className="font-bold text-indigo-600 dark:text-indigo-300">
-                    ฿{formatThb(widgets.subtrack.monthlyNetThb)}
-                  </span>
+                  <AnimatedNumber
+                    value={widgets.subtrack.monthlyNetThb}
+                    prefix="฿"
+                    format={(v) => formatThb(Math.round(v))}
+                    className="font-bold text-indigo-600 dark:text-indigo-300"
+                  />
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">รายการที่ใช้งานอยู่</span>
-                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                     {widgets.subtrack.activeCount} บริการ
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">สมาชิกตี้หารค้างจ่าย</span>
                   <span
-                    className={`font-semibold ${
+                    className={`font-semibold tabular-nums ${
                       widgets.subtrack.unpaidMembersCount > 0
                         ? 'text-amber-600 dark:text-amber-400'
                         : 'text-emerald-600 dark:text-emerald-400'
@@ -653,17 +692,20 @@ export function HubDashboardClient({
                 </div>
               </div>
             ) : (
-              <p className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+              <p className="mt-4 rounded-xl bg-slate-50/90 p-3 text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
                 {widgets.subtrack.message ?? 'รอการเชื่อมต่อ schema subtrack'}
               </p>
             )}
           </div>
 
           {/* Quick Notes Widget */}
-          <div className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div
+            className="surface-card hover-lift stagger-item group flex flex-col rounded-2xl p-5"
+            style={{ '--stagger-index': 2 } as React.CSSProperties}
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100/90 text-amber-700 shadow-2xs transition-transform duration-200 group-hover:scale-105 dark:bg-amber-500/15 dark:text-amber-300">
                   <StickyNote className="h-4.5 w-4.5" />
                 </span>
                 <div>
@@ -677,10 +719,10 @@ export function HubDashboardClient({
               </div>
               <Link
                 href="/apps/notes"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-amber-600 dark:hover:bg-slate-800"
+                className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-slate-800"
                 title="เปิด Quick Notes"
               >
-                <ArrowUpRight className="h-4 w-4" />
+                <ArrowUpRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
               </Link>
             </div>
 
@@ -688,13 +730,13 @@ export function HubDashboardClient({
               <div className="mt-4 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">โน้ตทั้งหมด</span>
-                  <span className="font-bold text-slate-900 dark:text-slate-100">
-                    {widgets.notes.totalCount} รายการ
+                  <span className="font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                    <AnimatedNumber value={widgets.notes.totalCount} format={(v) => String(Math.round(v))} /> รายการ
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">ปักหมุดไว้</span>
-                  <span className="font-semibold text-amber-600 dark:text-amber-400">
+                  <span className="font-semibold tabular-nums text-amber-600 dark:text-amber-400">
                     {widgets.notes.pinnedCount} รายการ
                   </span>
                 </div>
@@ -703,17 +745,20 @@ export function HubDashboardClient({
                 </div>
               </div>
             ) : (
-              <p className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+              <p className="mt-4 rounded-xl bg-slate-50/90 p-3 text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
                 {widgets.notes.message ?? 'เปิดใช้งานได้ทันทีใน /apps/notes'}
               </p>
             )}
           </div>
 
           {/* CondoLoan Tracker Widget */}
-          <div className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div
+            className="surface-card hover-lift stagger-item group flex flex-col rounded-2xl p-5"
+            style={{ '--stagger-index': 3 } as React.CSSProperties}
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-100 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-100/90 text-teal-700 shadow-2xs transition-transform duration-200 group-hover:scale-105 dark:bg-teal-500/15 dark:text-teal-300">
                   <Landmark className="h-4.5 w-4.5" />
                 </span>
                 <div className="min-w-0">
@@ -727,10 +772,10 @@ export function HubDashboardClient({
               </div>
               <Link
                 href="/apps/condo-loan"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-teal-600 dark:hover:bg-slate-800"
+                className="btn-interactive inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-teal-50 hover:text-teal-600 dark:hover:bg-slate-800"
                 title="เปิด CondoLoan Tracker"
               >
-                <ArrowUpRight className="h-4 w-4" />
+                <ArrowUpRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
               </Link>
             </div>
 
@@ -738,9 +783,12 @@ export function HubDashboardClient({
               <div className="mt-4 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500 dark:text-slate-400">เงินต้นคงเหลือ</span>
-                  <span className="font-bold tabular-nums text-teal-700 dark:text-teal-300">
-                    ฿{formatThb(widgets.condoLoan.remainingPrincipal)}
-                  </span>
+                  <AnimatedNumber
+                    value={widgets.condoLoan.remainingPrincipal}
+                    prefix="฿"
+                    format={(v) => formatThb(Math.round(v))}
+                    className="font-bold text-teal-700 dark:text-teal-300"
+                  />
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500 dark:text-slate-400">ความคืบหน้า</span>
@@ -750,14 +798,24 @@ export function HubDashboardClient({
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500 dark:text-slate-400">งวดถัดไป</span>
-                  <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      widgets.condoLoan.overdueCount > 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
                     {widgets.condoLoan.nextDueDate
-                      ? formatThaiDate(widgets.condoLoan.nextDueDate)
+                      ? widgets.condoLoan.overdueCount > 0
+                        ? `เลยกำหนด ${widgets.condoLoan.overdueCount} งวด`
+                        : formatThaiDate(widgets.condoLoan.nextDueDate)
                       : 'ผ่อนครบแล้ว'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">ครบ 3 ปี Refinance</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    ครบ {formatMilestoneLabel(widgets.condoLoan.refinanceMilestoneMonths)} Refinance
+                  </span>
                   <span
                     className={`font-semibold tabular-nums ${
                       widgets.condoLoan.refinanceStatus === 'due'
@@ -776,7 +834,7 @@ export function HubDashboardClient({
                 </div>
               </div>
             ) : (
-              <p className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+              <p className="mt-4 rounded-xl bg-slate-50/90 p-3 text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
                 {widgets.condoLoan.message ?? 'เปิดใช้งานได้ทันทีใน /apps/condo-loan'}
               </p>
             )}
@@ -785,168 +843,183 @@ export function HubDashboardClient({
       </section>
 
       {/* Apps Launcher Grid */}
-      <section className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-            เว็บแอปทั้งหมด ({visibleApps.length})
-          </h2>
-          <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 text-xs font-semibold dark:bg-slate-800/80">
-            {[
-              { id: 'all', label: 'ทั้งหมด' },
-              { id: 'internal', label: 'ใน MyHub' },
-              { id: 'external', label: 'เว็บภายนอก (.vercel.app)' },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilter(tab.id as FilterMode)}
-                className={`rounded-lg px-3 py-1.5 transition ${
-                  filter === tab.id
-                    ? 'bg-white text-indigo-700 shadow-xs dark:bg-slate-700 dark:text-indigo-200'
-                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+      <Reveal delay={60}>
+        <section className="space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">
+              เว็บแอปทั้งหมด ({visibleApps.length})
+            </h2>
+            <div className="flex items-center gap-1 rounded-xl border border-slate-200/70 bg-slate-100/80 p-1 text-xs font-semibold dark:border-slate-800 dark:bg-slate-800/80">
+              {[
+                { id: 'all', label: 'ทั้งหมด' },
+                { id: 'internal', label: 'ใน MyHub' },
+                { id: 'external', label: 'เว็บภายนอก (.vercel.app)' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id as FilterMode)}
+                  className={`btn-interactive rounded-lg px-3 py-1.5 ${
+                    filter === tab.id
+                      ? 'bg-white text-indigo-700 shadow-xs dark:bg-slate-700 dark:text-indigo-200'
+                      : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {visibleApps.map((app) => {
-            const hasUrl = Boolean(app.url);
-            return (
-              <div
-                key={app.id}
-                className="group relative flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:border-indigo-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 dark:hover:border-indigo-500/50"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <span
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white shadow-sm"
-                    style={{ backgroundColor: app.accentColor }}
-                  >
-                    <AppIcon icon={app.icon} className="h-5 w-5" />
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleTogglePin(app)}
-                      title={app.isPinned ? 'เลิกปักหมุด' : 'ปักหมุด'}
-                      className={`inline-flex h-7 w-7 items-center justify-center rounded-lg transition ${
-                        app.isPinned
-                          ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300'
-                          : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      <Pin className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(app)}
-                      title="แก้ไข"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteApp(app)}
-                      title="ลบ"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="mt-4 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                      {app.name}
-                    </h3>
+          <div key={filter} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {visibleApps.map((app, idx) => {
+              const hasUrl = Boolean(app.url);
+              return (
+                <div
+                  key={app.id}
+                  style={{ '--stagger-index': Math.min(idx, 6) } as React.CSSProperties}
+                  className="surface-card hover-lift stagger-item group relative flex flex-col rounded-2xl p-5 hover:border-indigo-300/90 dark:hover:border-indigo-500/50"
+                >
+                  <div className="flex items-start justify-between gap-3">
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        app.kind === 'internal'
-                          ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
-                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                      }`}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white shadow-md transition-transform duration-200 ease-out group-hover:scale-105 group-hover:-rotate-3"
+                      style={{ backgroundColor: app.accentColor }}
                     >
-                      {app.kind === 'internal' ? 'ใน MyHub' : 'External'}
+                      <AppIcon icon={app.icon} className="h-5 w-5" />
                     </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePin(app)}
+                        title={app.isPinned ? 'เลิกปักหมุด' : 'ปักหมุด'}
+                        className={`btn-interactive inline-flex h-7 w-7 items-center justify-center rounded-lg ${
+                          app.isPinned
+                            ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300'
+                            : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Pin className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(app)}
+                        title="แก้ไข"
+                        className="btn-interactive inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteApp(app)}
+                        title="ลบ"
+                        className="btn-interactive inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                    {app.description || 'ไม่มีคำอธิบาย'}
-                  </p>
+
+                  <div className="mt-4 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                        {app.name}
+                      </h3>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          app.kind === 'internal'
+                            ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200/70 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30'
+                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {app.kind === 'internal' ? 'ใน MyHub' : 'External'}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                      {app.description || 'ไม่มีคำอธิบาย'}
+                    </p>
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                    <span className="truncate font-mono text-[11px] text-slate-400">
+                      {app.schemaName ? `schema: ${app.schemaName}` : 'no schema'}
+                    </span>
+
+                    {app.kind === 'internal' ? (
+                      <Link
+                        href={app.url || '/'}
+                        className="btn-interactive inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-600 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-indigo-400"
+                      >
+                        เปิดแอป
+                        <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                      </Link>
+                    ) : hasUrl ? (
+                      <a
+                        href={app.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-interactive inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-600 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-indigo-400"
+                      >
+                        เปิดเว็บ
+                        <ExternalLink className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(app)}
+                        className="btn-interactive inline-flex items-center gap-1 rounded-xl border border-dashed border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-300"
+                      >
+                        ตั้งค่า URL
+                      </button>
+                    )}
+                  </div>
                 </div>
+              );
+            })}
 
-                <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-                  <span className="truncate font-mono text-[11px] text-slate-400">
-                    {app.schemaName ? `schema: ${app.schemaName}` : 'no schema'}
-                  </span>
-
-                  {app.kind === 'internal' ? (
-                    <Link
-                      href={app.url || '/'}
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-600 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-indigo-400"
-                    >
-                      เปิดแอป
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                    </Link>
-                  ) : hasUrl ? (
-                    <a
-                      href={app.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-600 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-indigo-400"
-                    >
-                      เปิดเว็บ
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(app)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-300"
-                    >
-                      ตั้งค่า URL
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-
-          {/* Add New App Card */}
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="flex min-h-[200px] flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-200 bg-white/40 p-6 text-center transition hover:border-indigo-400 hover:bg-indigo-50/40 dark:border-slate-800 dark:bg-slate-900/30 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-500/5"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300">
-              <Plus className="h-5 w-5" />
-            </span>
-            <span className="text-sm font-bold text-slate-800 dark:text-slate-200">
-              เพิ่มโปรเจกต์ใหม่
-            </span>
-            <span className="max-w-[200px] text-xs text-slate-500 dark:text-slate-400">
-              สร้าง Route ใหม่ใต้ `/apps/...` หรือแปะลิงก์ `.vercel.app`
-            </span>
-          </button>
-        </div>
-      </section>
+            {/* Add New App Card */}
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="btn-interactive hover-lift group flex min-h-[200px] flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-200/90 bg-white/50 p-6 text-center hover:border-indigo-400 hover:bg-indigo-50/40 dark:border-slate-800 dark:bg-slate-900/35 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-500/10"
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 transition-transform duration-200 group-hover:scale-110 group-hover:rotate-90 dark:bg-indigo-500/15 dark:text-indigo-300">
+                <Plus className="h-5 w-5" />
+              </span>
+              <span className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                เพิ่มโปรเจกต์ใหม่
+              </span>
+              <span className="max-w-[200px] text-xs text-slate-500 dark:text-slate-400">
+                สร้าง Route ใหม่ใต้ `/apps/...` หรือแปะลิงก์ `.vercel.app`
+              </span>
+            </button>
+          </div>
+        </section>
+      </Reveal>
 
       {/* Add / Edit App Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="hub-app-modal-title"
+          className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/55 p-4 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setModalOpen(false);
+          }}
+        >
+          <div className="animate-modal-enter my-auto w-full max-w-lg rounded-3xl border border-slate-200/90 bg-white p-6 shadow-2xl shadow-slate-900/20 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              <h3
+                id="hub-app-modal-title"
+                className="text-lg font-bold text-slate-900 dark:text-slate-100"
+              >
                 {editingApp ? `แก้ไข ${editingApp.name}` : 'เพิ่มแอปใหม่เข้า MyHub'}
               </h3>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+                aria-label="ปิดหน้าต่าง"
+                className="btn-interactive rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -960,10 +1033,10 @@ export function HubDashboardClient({
                     setKind('internal');
                     if (!url.startsWith('/')) setUrl('/apps/');
                   }}
-                  className={`rounded-lg py-2 transition ${
+                  className={`btn-interactive rounded-lg py-2 ${
                     kind === 'internal'
                       ? 'bg-white text-indigo-700 shadow-xs dark:bg-slate-700 dark:text-indigo-200'
-                      : 'text-slate-500'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                   }`}
                 >
                   ใน MyHub (/apps/...)
@@ -974,10 +1047,10 @@ export function HubDashboardClient({
                     setKind('external');
                     if (url.startsWith('/')) setUrl('');
                   }}
-                  className={`rounded-lg py-2 transition ${
+                  className={`btn-interactive rounded-lg py-2 ${
                     kind === 'external'
                       ? 'bg-white text-indigo-700 shadow-xs dark:bg-slate-700 dark:text-indigo-200'
-                      : 'text-slate-500'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                   }`}
                 >
                   เว็บภายนอก (.vercel.app)
@@ -995,7 +1068,7 @@ export function HubDashboardClient({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="เช่น Finance Tracker"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-indigo-500/20"
+                    className="input-smooth w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-indigo-500/20"
                   />
                 </div>
                 <div>
@@ -1007,7 +1080,7 @@ export function HubDashboardClient({
                     value={schemaName}
                     onChange={(e) => setSchemaName(e.target.value)}
                     placeholder="เช่น finance"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-indigo-500/20"
+                    className="input-smooth w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-indigo-500/20"
                   />
                 </div>
               </div>
@@ -1026,7 +1099,7 @@ export function HubDashboardClient({
                       ? '/apps/finance'
                       : 'https://my-app.vercel.app'
                   }
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-indigo-500/20"
+                  className="input-smooth w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-indigo-500/20"
                 />
               </div>
 
@@ -1039,7 +1112,7 @@ export function HubDashboardClient({
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="สรุปหน้าที่ของแอปนี้"
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-indigo-500/20"
+                  className="input-smooth w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-indigo-500/20"
                 />
               </div>
 
@@ -1054,9 +1127,9 @@ export function HubDashboardClient({
                         key={iconKey}
                         type="button"
                         onClick={() => setIcon(iconKey)}
-                        className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                        className={`btn-interactive flex h-8 w-8 items-center justify-center rounded-lg border ${
                           icon === iconKey
-                            ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
+                            ? 'border-indigo-500 bg-indigo-50 text-indigo-700 shadow-2xs dark:bg-indigo-500/20 dark:text-indigo-200'
                             : 'border-slate-200 text-slate-500 hover:border-slate-300 dark:border-slate-700 dark:text-slate-400'
                         }`}
                       >
@@ -1076,7 +1149,7 @@ export function HubDashboardClient({
                         key={color}
                         type="button"
                         onClick={() => setAccentColor(color)}
-                        className={`h-7 w-7 rounded-full transition ${
+                        className={`btn-interactive h-7 w-7 rounded-full ${
                           accentColor === color
                             ? 'ring-2 ring-offset-2 ring-indigo-500 dark:ring-offset-slate-900'
                             : 'opacity-80 hover:opacity-100'
@@ -1100,7 +1173,7 @@ export function HubDashboardClient({
               </label>
 
               {formError && (
-                <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
+                <div className="animate-fade-in rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
                   {formError}
                 </div>
               )}
@@ -1109,14 +1182,14 @@ export function HubDashboardClient({
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="btn-interactive rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   ยกเลิก
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                  className="btn-interactive rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 hover:brightness-105 disabled:opacity-50"
                 >
                   {saving ? 'กำลังบันทึก...' : 'บันทึก'}
                 </button>

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getBangkokTodayIso } from '@/lib/condoloan/dates';
-import { validateAndNormalizeState } from '@/lib/condoloan/storage';
+import { deserializeLoanWorkspaceRow } from '@/lib/condoloan/storage';
 import {
   clampDueDaysBefore,
   evaluateCondoLoanReminders,
@@ -78,7 +78,8 @@ async function handleNotificationsCron(request: NextRequest): Promise<NextRespon
     .select(
       'id, user_id, endpoint, p256dh, auth, notify_condoloan_due, notify_condoloan_due_days_before, notify_condoloan_refinance'
     )
-    .eq('enabled', true);
+    .eq('enabled', true)
+    .order('updated_at', { ascending: false });
 
   if (subErr) {
     return NextResponse.json(
@@ -137,23 +138,7 @@ async function handleNotificationsCron(request: NextRequest): Promise<NextRespon
       continue;
     }
 
-    const normalized = validateAndNormalizeState({
-      version: 1,
-      config: {
-        condoName: workspace.condo_name,
-        initialLoanAmount: Number(workspace.initial_loan_amount),
-        startDate: String(workspace.start_date),
-        termMonths: Number(workspace.term_months),
-        scheduledPayment: Number(workspace.scheduled_payment),
-        dueDay: Number(workspace.due_day),
-        refinanceMilestoneMonths: Number(workspace.refinance_milestone_months ?? 36),
-        rateSchedule: workspace.rate_schedule,
-      },
-      scheduledPayments: workspace.scheduled_payments,
-      adHocPayments: workspace.ad_hoc_payments,
-      expenses: workspace.expenses,
-      updatedAt: String(workspace.updated_at ?? new Date().toISOString()),
-    });
+    const normalized = deserializeLoanWorkspaceRow(workspace);
 
     if (!normalized) continue;
 

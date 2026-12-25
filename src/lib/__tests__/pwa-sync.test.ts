@@ -137,7 +137,7 @@ describe('Web Push reminder evaluator and validators', () => {
     );
   });
 
-  it('emits pre-due, due-today, and 1-day overdue reminders with deep-link to /apps/condo-loan', () => {
+  it('emits pre-due, due-today, and 1-day overdue reminders with deep-link to schedule tab', () => {
     const state = createSampleLoanState();
     // First due date is 2026-01-25 (startDate 2026-01-01, dueDay 25 => 24 days >= 15)
     const preDue = evaluateCondoLoanReminders(state, '2026-01-22', {
@@ -146,7 +146,7 @@ describe('Web Push reminder evaluator and validators', () => {
       notifyCondoLoanRefinance: false,
     });
     assert.equal(preDue.length, 1);
-    assert.equal(preDue[0].url, '/apps/condo-loan');
+    assert.equal(preDue[0].url, '/apps/condo-loan?tab=schedule');
     assert.equal(preDue[0].dedupKey, 'condo-loan:due:1:2026-01-25:pre-3d');
     assert.match(preDue[0].title, /อีก 3 วัน/);
 
@@ -165,6 +165,46 @@ describe('Web Push reminder evaluator and validators', () => {
     });
     assert.equal(overdue1d.length, 1);
     assert.equal(overdue1d[0].dedupKey, 'condo-loan:due:1:2026-01-25:overdue-1d');
+  });
+
+  it('uses actual remaining totalPaid on final installment and emits recurring condo expense alerts', () => {
+    const state = createSampleLoanState({
+      config: {
+        condoName: 'Ideo Q Sukhumvit',
+        initialLoanAmount: 5_000,
+        startDate: '2026-01-01',
+        termMonths: 12,
+        scheduledPayment: 15_000,
+        dueDay: 25,
+        refinanceMilestoneMonths: 36,
+        rateSchedule: [{ id: 'r1', label: 'fixed', fromMonth: 1, toMonth: null, annualRate: 0 }],
+      },
+      expenses: [
+        {
+          id: 'exp-cf-1',
+          date: '2025-02-01',
+          category: 'common_fee',
+          title: 'ค่าส่วนกลางรายปี',
+          amount: 24_000,
+          note: '',
+          recurrenceMonths: 12,
+          nextDueDate: '2026-02-01',
+        },
+      ],
+    });
+
+    const onDue = evaluateCondoLoanReminders(state, '2026-01-25', {
+      notifyCondoLoanDue: true,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: false,
+    });
+    const instAlert = onDue.find((r) => r.dedupKey.includes(':due:1:'));
+    const expAlert = onDue.find((r) => r.dedupKey.includes(':expense:exp-cf-1:'));
+    assert.ok(instAlert);
+    assert.match(instAlert.body, /฿5,000/);
+    assert.ok(expAlert);
+    assert.equal(expAlert.url, '/apps/condo-loan?tab=expenses');
+    assert.match(expAlert.title, /อีก 7 วัน/);
   });
 
   it('skips reminder when the installment is already marked paid', () => {
@@ -198,7 +238,7 @@ describe('Web Push reminder evaluator and validators', () => {
     });
     assert.equal(at30d.length, 1);
     assert.equal(at30d[0].dedupKey, 'condo-loan:refinance:2029-01-01:30d');
-    assert.equal(at30d[0].url, '/apps/condo-loan');
+    assert.equal(at30d[0].url, '/apps/condo-loan?tab=simulator');
 
     const at0d = evaluateCondoLoanReminders(state, '2029-01-01', {
       notifyCondoLoanDue: false,

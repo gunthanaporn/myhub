@@ -1,6 +1,7 @@
 import {
   addMonthsClamped,
   daysBetween,
+  daysInYear,
   formatThaiMonthYear,
   getBangkokTodayIso,
   getInstallmentDueDate,
@@ -10,22 +11,56 @@ import type {
   AdHocPayment,
   ChartPoint,
   CondoLoanState,
+  DayCountBasis,
   InterestRateTier,
   LoanConfig,
   LoanProjectionResult,
   LoanProjectionSummary,
+  PaymentImpactPreview,
+  RefinanceComparisonParams,
+  RefinanceComparisonResult,
   RefinanceMilestone,
+  RefinanceOptionMetrics,
   ScheduleRow,
   SimulationChartPoint,
   SimulationParams,
   SimulationResult,
+  YearlyInterestSummary,
 } from './types.ts';
 
 export const MAX_SIMULATION_MONTHS = 720;
+export const TAX_DEDUCTION_CAP_THB = 100_000;
 const EPSILON_PRINCIPAL = 0.005;
 
 export function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export function calculateSuggestedMonthlyPayment(
+  principal: number,
+  annualRatePercent: number,
+  termMonths: number
+): { exact: number; roundedUp100: number } {
+  const safePrincipal = Math.max(0, Number(principal) || 0);
+  const safeMonths = Math.max(1, Math.round(Number(termMonths) || 1));
+  const safeRate = Math.max(0, Number(annualRatePercent) || 0);
+
+  if (safePrincipal <= 0) {
+    return { exact: 0, roundedUp100: 0 };
+  }
+
+  let exact: number;
+  if (safeRate === 0) {
+    exact = safePrincipal / safeMonths;
+  } else {
+    const monthlyRate = safeRate / 100 / 12;
+    const factor = Math.pow(1 + monthlyRate, safeMonths);
+    exact = (safePrincipal * monthlyRate * factor) / (factor - 1);
+  }
+
+  const roundedExact = round2(exact);
+  const roundedUp100 = Math.ceil(roundedExact / 100) * 100;
+  return { exact: roundedExact, roundedUp100 };
 }
 
 interface NormalizedTier {
@@ -33,6 +68,7 @@ interface NormalizedTier {
   fromMonth: number;
   toMonth: number | null;
   annualRate: number;
+  scheduledPayment: number | null;
   startIso: string;
   endIso: string | null;
 }
@@ -54,17 +90,27 @@ function normalizeRateTiers(
   const sorted = [...source].sort((a, b) => a.fromMonth - b.fromMonth);
   const { year, month, day } = getIsoParts(startDate);
 
-  return sorted.map((tier) => ({
-    label: tier.label,
-    fromMonth: Math.max(1, Math.round(tier.fromMonth)),
-    toMonth: tier.toMonth === null ? null : Math.max(1, Math.round(tier.toMonth)),
-    annualRate: Math.max(0, Number(tier.annualRate) || 0),
-    startIso: addMonthsClamped(year, month, day, Math.max(0, Math.round(tier.fromMonth) - 1)),
-    endIso:
-      tier.toMonth === null
-        ? null
-        : addMonthsClamped(year, month, day, Math.max(1, Math.round(tier.toMonth))),
-  }));
+  return sorted.map((tier) => {
+    const rawSched =
+      tier.scheduledPayment !== undefined && tier.scheduledPayment !== null
+        ? Number(tier.scheduledPayment)
+        : null;
+    return {
+      label: tier.label,
+      fromMonth: Math.max(1, Math.round(tier.fromMonth)),
+      toMonth: tier.toMonth === null ? null : Math.max(1, Math.round(tier.toMonth)),
+      annualRate: Math.max(0, Number(tier.annualRate) || 0),
+      scheduledPayment:
+        rawSched !== null && Number.isFinite(rawSched) && rawSched > 0
+          ? round2(rawSched)
+          : null,
+      startIso: addMonthsClamped(year, month, day, Math.max(0, Math.round(tier.fromMonth) - 1)),
+      endIso:
+        tier.toMonth === null
+          ? null
+          : addMonthsClamped(year, month, day, Math.max(1, Math.round(tier.toMonth))),
+    };
+  });
 }
 
 function getTierForDate(tiers: NormalizedTier[], dateIso: string): NormalizedTier {
@@ -74,7 +120,40 @@ function getTierForDate(tiers: NormalizedTier[], dateIso: string): NormalizedTie
     }
   }
   if (dateIso < tiers[0].startIso) return tiers[0];
-  return tiers[tiers.length - 1];
+  // If there is a gap between tiers, prefer the nearest preceding tier rather than jumping to the last tier
+  let preceding: NormalizedTier | null = null;
+  for (const tier of tiers) {
+    if (tier.startIso <= dateIso) {
+      preceding = tier;
+    }
+  }
+  return preceding ?? tiers[tiers.length - 1];
+}
+
+export function getScheduledPaymentForInstallment(
+  config: LoanConfig,
+  installmentNumber: number
+): number {
+  const basePayment = Math.max(0, round2(Number(config.scheduledPayment) || 0));
+  if (!config.rateSchedule || config.rateSchedule.length === 0) {
+    return basePayment;
+  }
+  const sorted = [...config.rateSchedule].sort((a, b) => a.fromMonth - b.fromMonth);
+  for (const tier of sorted) {
+    const from = Math.max(1, Math.round(tier.fromMonth));
+    const to = tier.toMonth === null ? null : Math.max(from, Math.round(tier.toMonth));
+    if (installmentNumber >= from && (to === null || installmentNumber <= to)) {
+      const override =
+        tier.scheduledPayment !== undefined && tier.scheduledPayment !== null
+          ? Number(tier.scheduledPayment)
+          : null;
+      if (override !== null && Number.isFinite(override) && override > 0) {
+        return round2(override);
+      }
+      return basePayment;
+    }
+  }
+  return basePayment;
 }
 
 export function getAnnualRateAtDate(
@@ -91,7 +170,8 @@ export function calculatePeriodInterest(
   fromDate: string,
   toDate: string,
   startDate: string,
-  rateSchedule: InterestRateTier[]
+  rateSchedule: InterestRateTier[],
+  dayCountBasis: DayCountBasis = '365'
 ): { interest: number; effectiveAnnualRate: number; days: number } {
   const totalDays = Math.max(0, daysBetween(fromDate, toDate));
   const tiers = normalizeRateTiers(startDate, rateSchedule);
@@ -115,6 +195,19 @@ export function calculatePeriodInterest(
       boundarySet.add(tier.endIso);
     }
   }
+
+  // For Actual/Actual (365/366) convention, split across calendar year boundaries too
+  if (dayCountBasis === 'actual') {
+    const fromYear = getIsoParts(fromDate).year;
+    const toYear = getIsoParts(toDate).year;
+    for (let y = fromYear + 1; y <= toYear; y += 1) {
+      const jan1 = `${y}-01-01`;
+      if (jan1 > fromDate && jan1 < toDate) {
+        boundarySet.add(jan1);
+      }
+    }
+  }
+
   const boundaries = Array.from(boundarySet).sort();
 
   let cursor = fromDate;
@@ -126,7 +219,9 @@ export function calculatePeriodInterest(
     const segDays = Math.max(0, daysBetween(cursor, segEnd));
     if (segDays > 0) {
       const rate = getTierForDate(tiers, cursor).annualRate;
-      rawInterest += (remainingPrincipal * (rate / 100) * segDays) / 365;
+      const denom =
+        dayCountBasis === 'actual' ? daysInYear(getIsoParts(cursor).year) : 365;
+      rawInterest += (remainingPrincipal * (rate / 100) * segDays) / denom;
       weightedRateSum += rate * segDays;
     }
     cursor = segEnd;
@@ -151,7 +246,7 @@ export interface NormalScheduleResult {
 
 export function calculateNormalSchedule(config: LoanConfig): NormalScheduleResult {
   const initialPrincipal = Math.max(0, Number(config.initialLoanAmount) || 0);
-  const scheduledPayment = Math.max(0, Number(config.scheduledPayment) || 0);
+  const basis: DayCountBasis = config.dayCountBasis === 'actual' ? 'actual' : '365';
 
   let principal = initialPrincipal;
   let unpaidInterest = 0;
@@ -165,13 +260,20 @@ export function calculateNormalSchedule(config: LoanConfig): NormalScheduleResul
 
   while (principal > EPSILON_PRINCIPAL && month < MAX_SIMULATION_MONTHS) {
     month += 1;
-    const dueDate = getInstallmentDueDate(config.startDate, config.dueDay, month);
+    const dueDate = getInstallmentDueDate(
+      config.startDate,
+      config.dueDay,
+      month,
+      config.firstDueDate
+    );
+    const scheduledPayment = getScheduledPaymentForInstallment(config, month);
     const { interest } = calculatePeriodInterest(
       principal,
       lastDate,
       dueDate,
       config.startDate,
-      config.rateSchedule
+      config.rateSchedule,
+      basis
     );
 
     const interestDue = round2(unpaidInterest + interest);
@@ -210,20 +312,27 @@ interface ReplayEvent {
   dueDate: string | null;
   isPaid: boolean;
   amount: number;
+  scheduledAmount: number;
+  actualInterestPaid?: number | null;
   note: string;
 }
 
 interface ActualSnapshot {
   remainingPrincipal: number;
+  unpaidInterest: number;
   totalPaid: number;
   totalPrincipalPaid: number;
   totalInterestPaid: number;
   totalExtraPaid: number;
   paidInstallmentsCount: number;
+  lastPaidDate: string | null;
+  yearlySummaries: YearlyInterestSummary[];
+  hasOutOfOrderPaymentWarning: boolean;
 }
 
 function replayActualPaidOnly(state: CondoLoanState): ActualSnapshot {
   const { config, scheduledPayments, adHocPayments } = state;
+  const basis: DayCountBasis = config.dayCountBasis === 'actual' ? 'actual' : '365';
   const events: ReplayEvent[] = [];
 
   for (const override of Object.values(scheduledPayments)) {
@@ -232,9 +341,16 @@ function replayActualPaidOnly(state: CondoLoanState): ActualSnapshot {
       kind: 'scheduled',
       effectiveDate: override.paidDate,
       installmentNumber: override.installmentNumber,
-      dueDate: getInstallmentDueDate(config.startDate, config.dueDay, override.installmentNumber),
+      dueDate: getInstallmentDueDate(
+        config.startDate,
+        config.dueDay,
+        override.installmentNumber,
+        config.firstDueDate
+      ),
       isPaid: true,
       amount: Math.max(0, Number(override.totalPaid) || 0),
+      scheduledAmount: getScheduledPaymentForInstallment(config, override.installmentNumber),
+      actualInterestPaid: override.actualInterestPaid ?? null,
       note: override.note ?? '',
     });
   }
@@ -249,6 +365,8 @@ function replayActualPaidOnly(state: CondoLoanState): ActualSnapshot {
       dueDate: null,
       isPaid: true,
       amount: Math.max(0, Number(adhoc.amount) || 0),
+      scheduledAmount: 0,
+      actualInterestPaid: adhoc.actualInterestPaid ?? null,
       note: adhoc.note ?? '',
     });
   }
@@ -267,24 +385,39 @@ function replayActualPaidOnly(state: CondoLoanState): ActualSnapshot {
   let principal = Math.max(0, Number(config.initialLoanAmount) || 0);
   let unpaidInterest = 0;
   let lastDate = config.startDate;
+  let lastPaidDate: string | null = null;
   let totalPaid = 0;
   let totalPrincipalPaid = 0;
   let totalInterestPaid = 0;
   let totalExtraPaid = 0;
   let paidInstallmentsCount = 0;
 
+  const byYear = new Map<
+    number,
+    { interestPaid: number; principalPaid: number; totalPaid: number; paymentsCount: number }
+  >();
+
   for (const ev of events) {
-    if (principal <= EPSILON_PRINCIPAL && ev.amount <= 0) continue;
+    if (principal <= EPSILON_PRINCIPAL && unpaidInterest <= EPSILON_PRINCIPAL) break;
     const periodDate = ev.effectiveDate < lastDate ? lastDate : ev.effectiveDate;
     const { interest } = calculatePeriodInterest(
       principal,
       lastDate,
       periodDate,
       config.startDate,
-      config.rateSchedule
+      config.rateSchedule,
+      basis
     );
 
-    const interestDue = round2(unpaidInterest + interest);
+    const hasOverride =
+      ev.actualInterestPaid !== undefined &&
+      ev.actualInterestPaid !== null &&
+      Number.isFinite(ev.actualInterestPaid) &&
+      ev.actualInterestPaid >= 0;
+
+    const interestDue = hasOverride
+      ? round2(ev.actualInterestPaid!)
+      : round2(unpaidInterest + interest);
     const maxDue = round2(principal + interestDue);
     const effectivePaid = round2(Math.min(ev.amount, maxDue));
 
@@ -297,24 +430,85 @@ function replayActualPaidOnly(state: CondoLoanState): ActualSnapshot {
     totalPrincipalPaid = round2(totalPrincipalPaid + principalPaid);
     totalInterestPaid = round2(totalInterestPaid + interestPaid);
 
+    const payYear = getIsoParts(ev.effectiveDate).year;
+    const prevYearAgg = byYear.get(payYear) ?? {
+      interestPaid: 0,
+      principalPaid: 0,
+      totalPaid: 0,
+      paymentsCount: 0,
+    };
+    byYear.set(payYear, {
+      interestPaid: round2(prevYearAgg.interestPaid + interestPaid),
+      principalPaid: round2(prevYearAgg.principalPaid + principalPaid),
+      totalPaid: round2(prevYearAgg.totalPaid + effectivePaid),
+      paymentsCount: prevYearAgg.paymentsCount + 1,
+    });
+
     if (ev.kind === 'scheduled') {
       paidInstallmentsCount += 1;
-      const extra = Math.max(0, round2(effectivePaid - config.scheduledPayment));
+      const extra = Math.max(0, round2(effectivePaid - ev.scheduledAmount));
       totalExtraPaid = round2(totalExtraPaid + extra);
     } else {
       totalExtraPaid = round2(totalExtraPaid + effectivePaid);
     }
 
     lastDate = periodDate;
+    lastPaidDate = ev.effectiveDate;
   }
+
+  // Detect whether any earlier scheduled installment is still unpaid before the latest paid event
+  let hasOutOfOrderPaymentWarning = false;
+  if (lastPaidDate) {
+    let highestPaidInst = 0;
+    for (const override of Object.values(scheduledPayments)) {
+      if (override?.isPaid && override.installmentNumber > highestPaidInst) {
+        highestPaidInst = override.installmentNumber;
+      }
+    }
+    const maxCheck = Math.min(MAX_SIMULATION_MONTHS, Math.max(highestPaidInst, 1) + 24);
+    for (let inst = 1; inst <= maxCheck; inst += 1) {
+      const dueDate = getInstallmentDueDate(
+        config.startDate,
+        config.dueDay,
+        inst,
+        config.firstDueDate
+      );
+      if (dueDate >= lastPaidDate && inst > highestPaidInst) break;
+      if (!scheduledPayments[inst]?.isPaid) {
+        if (inst < highestPaidInst || dueDate < lastPaidDate) {
+          hasOutOfOrderPaymentWarning = true;
+          break;
+        }
+      }
+    }
+  }
+
+  const yearlySummaries: YearlyInterestSummary[] = Array.from(byYear.entries())
+    .sort((a, b) => b[0] - a[0])
+    .map(([year, agg]) => {
+      const taxDeductibleInterest = round2(Math.min(agg.interestPaid, TAX_DEDUCTION_CAP_THB));
+      return {
+        year,
+        interestPaid: agg.interestPaid,
+        principalPaid: agg.principalPaid,
+        totalPaid: agg.totalPaid,
+        taxDeductibleInterest,
+        remainingTaxAllowance: round2(Math.max(0, TAX_DEDUCTION_CAP_THB - taxDeductibleInterest)),
+        paymentsCount: agg.paymentsCount,
+      };
+    });
 
   return {
     remainingPrincipal: principal,
+    unpaidInterest,
     totalPaid,
     totalPrincipalPaid,
     totalInterestPaid,
     totalExtraPaid,
     paidInstallmentsCount,
+    lastPaidDate,
+    yearlySummaries,
+    hasOutOfOrderPaymentWarning,
   };
 }
 
@@ -323,12 +517,14 @@ interface TimelineOptions {
   annualLumpSumFuture?: number;
   annualLumpSumMonth?: number;
   todayIso: string;
+  rateScheduleOverride?: InterestRateTier[];
 }
 
 interface TimelineRunResult {
   rows: ScheduleRow[];
   balanceByMonth: number[];
   dateByMonth: string[];
+  interestByMonth: number[];
   totalMonths: number;
   totalInterest: number;
   payoffDate: string;
@@ -340,6 +536,8 @@ function runCombinedTimeline(
   options: TimelineOptions
 ): TimelineRunResult {
   const { config, scheduledPayments } = state;
+  const activeRates = options.rateScheduleOverride ?? config.rateSchedule;
+  const basis: DayCountBasis = config.dayCountBasis === 'actual' ? 'actual' : '365';
   const extraMonthlyFuture = Math.max(0, Number(options.extraMonthlyFuture) || 0);
   const annualLumpSumFuture = Math.max(0, Number(options.annualLumpSumFuture) || 0);
   const annualLumpSumMonth = Math.min(12, Math.max(1, Math.round(options.annualLumpSumMonth ?? 12)));
@@ -362,6 +560,7 @@ function runCombinedTimeline(
   const rows: ScheduleRow[] = [];
   const balanceByMonth: number[] = [round2(principal)];
   const dateByMonth: string[] = [config.startDate];
+  const interestByMonth: number[] = [0];
 
   const applyEvent = (ev: ReplayEvent) => {
     const periodDate = ev.effectiveDate < lastDate ? lastDate : ev.effectiveDate;
@@ -370,10 +569,19 @@ function runCombinedTimeline(
       lastDate,
       periodDate,
       config.startDate,
-      config.rateSchedule
+      activeRates,
+      basis
     );
 
-    const interestDue = round2(unpaidInterest + interest);
+    const hasOverride =
+      ev.actualInterestPaid !== undefined &&
+      ev.actualInterestPaid !== null &&
+      Number.isFinite(ev.actualInterestPaid) &&
+      ev.actualInterestPaid >= 0;
+
+    const interestDue = hasOverride
+      ? round2(ev.actualInterestPaid!)
+      : round2(unpaidInterest + interest);
     const maxDue = round2(principal + interestDue);
     const totalPaid = round2(Math.min(ev.amount, maxDue));
 
@@ -386,10 +594,10 @@ function runCombinedTimeline(
     cumulativeInterestPaid = round2(cumulativeInterestPaid + interestPaid);
 
     const scheduledPaymentAmount =
-      ev.kind === 'scheduled' ? round2(config.scheduledPayment) : 0;
+      ev.kind === 'scheduled' ? round2(ev.scheduledAmount) : 0;
     const extraPayment =
       ev.kind === 'scheduled'
-        ? Math.max(0, round2(totalPaid - config.scheduledPayment))
+        ? Math.max(0, round2(totalPaid - ev.scheduledAmount))
         : totalPaid;
 
     let status: ScheduleRow['status'];
@@ -420,6 +628,8 @@ function runCombinedTimeline(
       totalPaid,
       interestPaid,
       principalPaid,
+      unpaidInterestAfter: unpaidInterest,
+      isInterestOverridden: hasOverride,
       remainingPrincipal: principal,
       cumulativePrincipalPaid,
       cumulativeInterestPaid,
@@ -430,10 +640,16 @@ function runCombinedTimeline(
   };
 
   while (principal > EPSILON_PRINCIPAL && installmentNumber <= MAX_SIMULATION_MONTHS) {
-    const dueDate = getInstallmentDueDate(config.startDate, config.dueDay, installmentNumber);
+    const dueDate = getInstallmentDueDate(
+      config.startDate,
+      config.dueDay,
+      installmentNumber,
+      config.firstDueDate
+    );
     const override = scheduledPayments[installmentNumber];
     const isPaid = Boolean(override?.isPaid);
     const schedEffectiveDate = isPaid ? override.paidDate : dueDate;
+    const scheduledBase = getScheduledPaymentForInstallment(config, installmentNumber);
 
     // Run any ad-hoc payments strictly earlier than the next scheduled event
     while (
@@ -451,6 +667,8 @@ function runCombinedTimeline(
         dueDate: null,
         isPaid: true,
         amount: Math.max(0, Number(adhoc.amount) || 0),
+        scheduledAmount: 0,
+        actualInterestPaid: adhoc.actualInterestPaid ?? null,
         note: adhoc.note ?? '',
       });
     }
@@ -468,7 +686,7 @@ function runCombinedTimeline(
       const { month: dueMonth } = getIsoParts(dueDate);
       const lumpSum =
         annualLumpSumFuture > 0 && dueMonth === annualLumpSumMonth ? annualLumpSumFuture : 0;
-      amount = round2(config.scheduledPayment + extraMonthlyFuture + lumpSum);
+      amount = round2(scheduledBase + extraMonthlyFuture + lumpSum);
       if (extraMonthlyFuture > 0 && lumpSum > 0) {
         note = 'จำลองโปะรายเดือน + ก้อนใหญ่รายปี';
       } else if (lumpSum > 0) {
@@ -485,6 +703,8 @@ function runCombinedTimeline(
       dueDate,
       isPaid,
       amount,
+      scheduledAmount: scheduledBase,
+      actualInterestPaid: isPaid ? override.actualInterestPaid ?? null : null,
       note,
     });
 
@@ -504,12 +724,15 @@ function runCombinedTimeline(
         dueDate: null,
         isPaid: true,
         amount: Math.max(0, Number(adhoc.amount) || 0),
+        scheduledAmount: 0,
+        actualInterestPaid: adhoc.actualInterestPaid ?? null,
         note: adhoc.note ?? '',
       });
     }
 
     balanceByMonth.push(principal);
     dateByMonth.push(schedEffectiveDate);
+    interestByMonth.push(cumulativeInterestPaid);
     installmentNumber += 1;
   }
 
@@ -517,10 +740,144 @@ function runCombinedTimeline(
     rows,
     balanceByMonth,
     dateByMonth,
+    interestByMonth,
     totalMonths: Math.max(0, balanceByMonth.length - 1),
     totalInterest: cumulativeInterestPaid,
     payoffDate: lastDate,
     isAmortizationWarning: principal > EPSILON_PRINCIPAL,
+  };
+}
+
+export function previewPaymentImpact(
+  state: CondoLoanState,
+  input:
+    | {
+        mode: 'scheduled';
+        installmentNumber: number;
+        paidDate: string;
+        totalPaid: number;
+        actualInterestPaid?: number | null;
+      }
+    | {
+        mode: 'adhoc';
+        existingId?: string;
+        paidDate: string;
+        amount: number;
+        actualInterestPaid?: number | null;
+      },
+  todayIso?: string
+): PaymentImpactPreview | null {
+  const today = todayIso ?? getBangkokTodayIso();
+  const rawAmount = input.mode === 'scheduled' ? input.totalPaid : input.amount;
+  if (!Number.isFinite(rawAmount) || rawAmount <= 0) return null;
+
+  const isBeforeStartDate = input.paidDate < state.config.startDate;
+  const sentinelId =
+    input.mode === 'adhoc' ? (input.existingId ?? '__preview_adhoc__') : undefined;
+
+  let tempState: CondoLoanState;
+  let targetRowId: string;
+
+  if (input.mode === 'scheduled') {
+    targetRowId = `sched-${input.installmentNumber}`;
+    tempState = {
+      ...state,
+      scheduledPayments: {
+        ...state.scheduledPayments,
+        [input.installmentNumber]: {
+          installmentNumber: input.installmentNumber,
+          isPaid: true,
+          paidDate: input.paidDate,
+          totalPaid: round2(rawAmount),
+          actualInterestPaid: input.actualInterestPaid ?? null,
+          note: '',
+        },
+      },
+    };
+  } else {
+    targetRowId = `adhoc-${sentinelId}`;
+    const filtered = input.existingId
+      ? state.adHocPayments.filter((a) => a.id !== input.existingId)
+      : state.adHocPayments;
+    tempState = {
+      ...state,
+      adHocPayments: [
+        ...filtered,
+        {
+          id: sentinelId!,
+          paidDate: input.paidDate,
+          amount: round2(rawAmount),
+          actualInterestPaid: input.actualInterestPaid ?? null,
+          note: '',
+        },
+      ],
+    };
+  }
+
+  const timeline = runCombinedTimeline(tempState, { todayIso: today });
+  const rowIdx = timeline.rows.findIndex((r) => r.id === targetRowId);
+  if (rowIdx === -1) {
+    // Loan is already fully paid off before this event date
+    return {
+      days: 0,
+      effectiveAnnualRate: getAnnualRateAtDate(
+        input.paidDate,
+        state.config.startDate,
+        state.config.rateSchedule
+      ),
+      calculatedInterest: 0,
+      unpaidInterestCarryIn: 0,
+      totalInterestDue: 0,
+      interestPaid: 0,
+      principalPaid: 0,
+      remainingPrincipal: 0,
+      extraPayment: 0,
+      cappedPayoffAmount: 0,
+      isOverpayingLoan: rawAmount > 0,
+      isBeforeStartDate,
+    };
+  }
+
+  const row = timeline.rows[rowIdx];
+  const prevRow = rowIdx > 0 ? timeline.rows[rowIdx - 1] : null;
+  const prevBalance = prevRow ? prevRow.remainingPrincipal : state.config.initialLoanAmount;
+  const prevDate = prevRow ? prevRow.effectiveDate : state.config.startDate;
+  const unpaidInterestCarryIn = prevRow ? prevRow.unpaidInterestAfter : 0;
+  const basis: DayCountBasis = state.config.dayCountBasis === 'actual' ? 'actual' : '365';
+
+  const calc = calculatePeriodInterest(
+    prevBalance,
+    prevDate,
+    input.paidDate < prevDate ? prevDate : input.paidDate,
+    state.config.startDate,
+    state.config.rateSchedule,
+    basis
+  );
+
+  const hasOverride =
+    input.actualInterestPaid !== undefined &&
+    input.actualInterestPaid !== null &&
+    Number.isFinite(input.actualInterestPaid) &&
+    input.actualInterestPaid >= 0;
+
+  const totalInterestDue = hasOverride
+    ? round2(input.actualInterestPaid!)
+    : round2(unpaidInterestCarryIn + calc.interest);
+  const cappedPayoffAmount = round2(prevBalance + totalInterestDue);
+
+  return {
+    days: row.daysElapsed,
+    effectiveAnnualRate: row.annualRate,
+    calculatedInterest: calc.interest,
+    unpaidInterestCarryIn,
+    totalInterestDue,
+    interestPaid: row.interestPaid,
+    principalPaid: row.principalPaid,
+    remainingPrincipal: row.remainingPrincipal,
+    extraPayment: row.extraPayment,
+    cappedPayoffAmount,
+    isOverpayingLoan: rawAmount > cappedPayoffAmount + 0.01,
+    isBeforeStartDate,
   };
 }
 
@@ -554,14 +911,15 @@ function buildComparisonCharts(
     };
   };
 
-  // First 36 months (or full term if shorter)
-  const promoLimit = Math.min(36, Math.max(maxMonths, 1));
+  // Promo window up to milestoneMonths (capped at 60 months for readability; 36 by default)
+  const milestoneWindow = Math.min(60, Math.max(12, Math.round(config.refinanceMilestoneMonths || 36)));
+  const promoLimit = Math.min(milestoneWindow, Math.max(maxMonths, 1));
   const chartFirst36Months: ChartPoint[] = [];
   for (let m = 0; m <= promoLimit; m += 1) {
     chartFirst36Months.push(makePoint(m));
   }
 
-  // Full term sampled cleanly so the chart stays sharp (~35-60 points)
+  // Full term sampled cleanly (~35-60 points); XAxis uses numeric monthIndex so uneven points keep true scale
   const step = maxMonths > 180 ? 12 : 6;
   const indices = new Set<number>([0, maxMonths]);
   if (baseline.totalMonths <= maxMonths) indices.add(baseline.totalMonths);
@@ -586,6 +944,7 @@ export function calculateLoanProjection(
 ): LoanProjectionResult {
   const today = todayIso ?? getBangkokTodayIso();
   const { config } = state;
+  const basis: DayCountBasis = config.dayCountBasis === 'actual' ? 'actual' : '365';
 
   const baseline = calculateNormalSchedule(config);
   const actualSnapshot = replayActualPaidOnly(state);
@@ -599,7 +958,10 @@ export function calculateLoanProjection(
   const initialLoanAmount = Math.max(0, round2(config.initialLoanAmount));
   const payoffProgressPercent =
     initialLoanAmount > 0
-      ? Math.min(100, Math.max(0, round2((actualSnapshot.totalPrincipalPaid / initialLoanAmount) * 100)))
+      ? Math.min(
+          100,
+          Math.max(0, round2((actualSnapshot.totalPrincipalPaid / initialLoanAmount) * 100))
+        )
       : 0;
 
   const remainingInstallmentsCount = timeline.rows.filter(
@@ -618,6 +980,12 @@ export function calculateLoanProjection(
   const monthsSaved = Math.max(0, baseline.totalMonths - timeline.totalMonths);
 
   const currentAnnualRate = getAnnualRateAtDate(today, config.startDate, config.rateSchedule);
+  const todayYear = getIsoParts(today).year;
+  const dailyDenom = basis === 'actual' ? daysInYear(todayYear) : 365;
+  const dailyInterestNow =
+    actualSnapshot.remainingPrincipal > EPSILON_PRINCIPAL
+      ? round2((actualSnapshot.remainingPrincipal * (currentAnnualRate / 100)) / dailyDenom)
+      : 0;
 
   // Refinance / Retention milestone countdown
   const milestoneMonths = Math.max(1, Math.round(config.refinanceMilestoneMonths || 36));
@@ -639,9 +1007,27 @@ export function calculateLoanProjection(
     status: daysRemaining <= 0 ? 'due' : daysRemaining <= 90 ? 'soon' : 'upcoming',
   };
 
+  const currentYearTaxSummary: YearlyInterestSummary =
+    actualSnapshot.yearlySummaries.find((item) => item.year === todayYear) ?? {
+      year: todayYear,
+      interestPaid: 0,
+      principalPaid: 0,
+      totalPaid: 0,
+      taxDeductibleInterest: 0,
+      remainingTaxAllowance: TAX_DEDUCTION_CAP_THB,
+      paymentsCount: 0,
+    };
+
+  const isAmortizationWarning =
+    baseline.isAmortizationWarning || timeline.isAmortizationWarning;
+  const isTermExceededWarning =
+    !isAmortizationWarning &&
+    (timeline.totalMonths > config.termMonths || baseline.totalMonths > config.termMonths);
+
   const summary: LoanProjectionSummary = {
     initialLoanAmount,
     remainingPrincipal: actualSnapshot.remainingPrincipal,
+    unpaidInterest: actualSnapshot.unpaidInterest,
     totalPaid: actualSnapshot.totalPaid,
     totalPrincipalPaid: actualSnapshot.totalPrincipalPaid,
     totalInterestPaid: actualSnapshot.totalInterestPaid,
@@ -649,6 +1035,8 @@ export function calculateLoanProjection(
     payoffProgressPercent,
     paidInstallmentsCount: actualSnapshot.paidInstallmentsCount,
     remainingInstallmentsCount,
+    projectedTotalMonths: timeline.totalMonths,
+    termMonths: config.termMonths,
     projectedPayoffDate: timeline.payoffDate,
     baselinePayoffDate: baseline.payoffDate,
     baselineTotalInterest: baseline.totalInterest,
@@ -656,10 +1044,15 @@ export function calculateLoanProjection(
     estimatedInterestSaved,
     monthsSaved,
     currentAnnualRate,
+    dailyInterestNow,
     nextDueRow,
     overdueCount,
     refinance,
-    isAmortizationWarning: baseline.isAmortizationWarning || timeline.isAmortizationWarning,
+    isAmortizationWarning,
+    isTermExceededWarning,
+    hasOutOfOrderPaymentWarning: actualSnapshot.hasOutOfOrderPaymentWarning,
+    yearlyInterestSummaries: actualSnapshot.yearlySummaries,
+    currentYearTaxSummary,
   };
 
   return {
@@ -685,35 +1078,61 @@ export function simulateExtraPayments(
     annualLumpSumMonth: params.annualLumpSumMonth,
   });
 
+  const milestoneMonths = Math.max(1, Math.round(state.config.refinanceMilestoneMonths || 36));
+  const currentBalanceAtMilestone =
+    milestoneMonths < current.balanceByMonth.length
+      ? current.balanceByMonth[milestoneMonths]
+      : 0;
+  const simulatedBalanceAtMilestone =
+    milestoneMonths < simulated.balanceByMonth.length
+      ? simulated.balanceByMonth[milestoneMonths]
+      : 0;
+
   const maxMonths = Math.max(
     baseline.totalMonths,
     current.totalMonths,
     simulated.totalMonths
+  );
+  const { year: startYear, month: startMonth, day: startDay } = getIsoParts(
+    state.config.startDate
   );
   const step = maxMonths > 180 ? 12 : 6;
   const indices = new Set<number>([0, maxMonths]);
   indices.add(baseline.totalMonths);
   indices.add(current.totalMonths);
   indices.add(simulated.totalMonths);
+  if (milestoneMonths <= maxMonths) {
+    indices.add(milestoneMonths);
+  }
   for (let m = step; m < maxMonths; m += step) {
     indices.add(m);
   }
 
   const chartSeries: SimulationChartPoint[] = Array.from(indices)
     .sort((a, b) => a - b)
-    .map((m) => ({
-      monthIndex: m,
-      label: m === 0 ? 'เริ่มกู้' : `ปี ${Math.round((m / 12) * 10) / 10}`,
-      normalBalance: Math.round(
-        m < baseline.balanceByMonth.length ? baseline.balanceByMonth[m] : 0
-      ),
-      currentBalance: Math.round(
-        m < current.balanceByMonth.length ? current.balanceByMonth[m] : 0
-      ),
-      simulatedBalance: Math.round(
-        m < simulated.balanceByMonth.length ? simulated.balanceByMonth[m] : 0
-      ),
-    }));
+    .map((m) => {
+      const date =
+        m === 0
+          ? state.config.startDate
+          : simulated.dateByMonth[m] ??
+            current.dateByMonth[m] ??
+            baseline.dateByMonth[m] ??
+            addMonthsClamped(startYear, startMonth, startDay, m);
+      return {
+        monthIndex: m,
+        label: m === 0 ? 'เริ่มกู้' : `งวด ${m}`,
+        date,
+        normalBalance: Math.round(
+          m < baseline.balanceByMonth.length ? baseline.balanceByMonth[m] : 0
+        ),
+        currentBalance: Math.round(
+          m < current.balanceByMonth.length ? current.balanceByMonth[m] : 0
+        ),
+        simulatedBalance: Math.round(
+          m < simulated.balanceByMonth.length ? simulated.balanceByMonth[m] : 0
+        ),
+      };
+    });
 
   return {
     currentPayoffDate: current.payoffDate,
@@ -725,7 +1144,199 @@ export function simulateExtraPayments(
     currentProjectedInterest: current.totalInterest,
     simulatedProjectedInterest: simulated.totalInterest,
     baselineTotalInterest: baseline.totalInterest,
+    milestoneMonths,
+    currentBalanceAtMilestone,
+    simulatedBalanceAtMilestone,
     isAmortizationWarning: simulated.isAmortizationWarning,
     chartSeries,
+  };
+}
+
+function buildPostMilestoneRateSchedule(
+  baseSchedule: InterestRateTier[],
+  atMonth: number,
+  newPromoRate: number,
+  newPromoMonths: number,
+  newPostRate: number
+): InterestRateTier[] {
+  const before: InterestRateTier[] = [];
+  const sorted = [...baseSchedule].sort((a, b) => a.fromMonth - b.fromMonth);
+  for (const tier of sorted) {
+    if (tier.fromMonth > atMonth) break;
+    before.push({
+      ...tier,
+      toMonth:
+        tier.toMonth === null || tier.toMonth > atMonth ? atMonth : tier.toMonth,
+    });
+  }
+
+  const nextStart = atMonth + 1;
+  const promoLen = Math.max(1, Math.round(newPromoMonths));
+  const promoEnd = nextStart + promoLen - 1;
+
+  return [
+    ...before,
+    {
+      id: `refi-promo-${nextStart}`,
+      label: `โปรใหม่ (${promoLen} งวด)`,
+      fromMonth: nextStart,
+      toMonth: promoEnd,
+      annualRate: Math.max(0, newPromoRate),
+    },
+    {
+      id: `refi-post-${promoEnd + 1}`,
+      label: 'หลังหมดโปรใหม่',
+      fromMonth: promoEnd + 1,
+      toMonth: null,
+      annualRate: Math.max(0, newPostRate),
+    },
+  ];
+}
+
+function interestAtMonth(run: TimelineRunResult, monthIndex: number): number {
+  if (monthIndex <= 0) return 0;
+  if (monthIndex < run.interestByMonth.length) {
+    return run.interestByMonth[monthIndex];
+  }
+  return run.totalInterest;
+}
+
+export function simulateRefinanceComparison(
+  state: CondoLoanState,
+  params: RefinanceComparisonParams,
+  todayIso?: string
+): RefinanceComparisonResult {
+  const today = todayIso ?? getBangkokTodayIso();
+  const atMonth = Math.max(1, Math.round(params.atMonth || state.config.refinanceMilestoneMonths || 36));
+  const horizonMonths = Math.max(12, Math.round(params.compareHorizonMonths ?? 36));
+
+  const stayRun = runCombinedTimeline(state, { todayIso: today });
+  const retentionRates = buildPostMilestoneRateSchedule(
+    state.config.rateSchedule,
+    atMonth,
+    params.retentionPromoRate,
+    params.retentionPromoMonths,
+    params.retentionPostRate
+  );
+  const refinanceRates = buildPostMilestoneRateSchedule(
+    state.config.rateSchedule,
+    atMonth,
+    params.refinancePromoRate,
+    params.refinancePromoMonths,
+    params.refinancePostRate
+  );
+
+  const retentionRun = runCombinedTimeline(state, {
+    todayIso: today,
+    rateScheduleOverride: retentionRates,
+  });
+  const refinanceRun = runCombinedTimeline(state, {
+    todayIso: today,
+    rateScheduleOverride: refinanceRates,
+  });
+
+  const balanceAtRefinance =
+    atMonth < stayRun.balanceByMonth.length ? stayRun.balanceByMonth[atMonth] : 0;
+  const { year, month, day } = getIsoParts(state.config.startDate);
+  const refinanceDate =
+    stayRun.dateByMonth[atMonth] ?? addMonthsClamped(year, month, day, atMonth);
+
+  const stayInterestBefore = interestAtMonth(stayRun, atMonth);
+  const stayHorizonEnd = atMonth + horizonMonths;
+  const stayHorizonInterest = round2(
+    Math.max(0, interestAtMonth(stayRun, stayHorizonEnd) - stayInterestBefore)
+  );
+  const stayRemainingInterest = round2(Math.max(0, stayRun.totalInterest - stayInterestBefore));
+
+  const computeMetrics = (
+    run: TimelineRunResult,
+    upfrontFeeRaw: number
+  ): RefinanceOptionMetrics => {
+    const upfrontFee = Math.max(0, round2(upfrontFeeRaw));
+    const intBefore = interestAtMonth(run, atMonth);
+    const horizonInterest = round2(
+      Math.max(0, interestAtMonth(run, stayHorizonEnd) - intBefore)
+    );
+    const fullTermInterest = round2(Math.max(0, run.totalInterest - intBefore));
+    const horizonNetCost = round2(horizonInterest + upfrontFee);
+    const horizonNetSavingVsStay = round2(stayHorizonInterest - horizonNetCost);
+    const fullTermNetSavingVsStay = round2(stayRemainingInterest - (fullTermInterest + upfrontFee));
+
+    // Break-even month: first month offset after atMonth where cumulative interest saved >= upfrontFee
+    let breakEvenMonths: number | null = null;
+    if (upfrontFee <= 0) {
+      breakEvenMonths = horizonInterest < stayHorizonInterest ? 0 : null;
+    } else {
+      const maxCheck = Math.max(stayRun.totalMonths, run.totalMonths);
+      for (let m = atMonth + 1; m <= maxCheck; m += 1) {
+        const stayCum = interestAtMonth(stayRun, m) - stayInterestBefore;
+        const optCum = interestAtMonth(run, m) - intBefore;
+        if (stayCum - optCum >= upfrontFee) {
+          breakEvenMonths = m - atMonth;
+          break;
+        }
+      }
+    }
+
+    return {
+      horizonInterest,
+      upfrontFee,
+      horizonNetCost,
+      fullTermInterest,
+      fullTermNetSavingVsStay,
+      horizonNetSavingVsStay,
+      payoffDate: run.payoffDate,
+      totalMonths: run.totalMonths,
+      breakEvenMonths,
+    };
+  };
+
+  const stay: RefinanceOptionMetrics = {
+    horizonInterest: stayHorizonInterest,
+    upfrontFee: 0,
+    horizonNetCost: stayHorizonInterest,
+    fullTermInterest: stayRemainingInterest,
+    fullTermNetSavingVsStay: 0,
+    horizonNetSavingVsStay: 0,
+    payoffDate: stayRun.payoffDate,
+    totalMonths: stayRun.totalMonths,
+    breakEvenMonths: null,
+  };
+  const retention = computeMetrics(retentionRun, params.retentionFee);
+  const refinance = computeMetrics(refinanceRun, params.refinanceFee);
+
+  let recommended: 'refinance' | 'retention' | 'stay' = 'stay';
+  const candidates: Array<{
+    id: 'refinance' | 'retention' | 'stay';
+    cost: number;
+    fullSaving: number;
+  }> = [
+    { id: 'stay', cost: stay.horizonNetCost, fullSaving: stay.fullTermNetSavingVsStay },
+    {
+      id: 'retention',
+      cost: retention.horizonNetCost,
+      fullSaving: retention.fullTermNetSavingVsStay,
+    },
+    {
+      id: 'refinance',
+      cost: refinance.horizonNetCost,
+      fullSaving: refinance.fullTermNetSavingVsStay,
+    },
+  ];
+  candidates.sort((a, b) => {
+    if (Math.abs(a.cost - b.cost) > 1) return a.cost - b.cost;
+    return b.fullSaving - a.fullSaving;
+  });
+  recommended = candidates[0].id;
+
+  return {
+    atMonth,
+    refinanceDate,
+    balanceAtRefinance,
+    horizonMonths,
+    stay,
+    retention,
+    refinance,
+    recommended,
   };
 }

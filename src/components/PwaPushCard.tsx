@@ -282,7 +282,7 @@ export function PwaPushCard({ mode }: PwaPushCardProps) {
   const needsIosHomeScreen = isIOS && !isStandalone;
 
   return (
-    <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 space-y-5">
+    <section className="surface-card rounded-2xl p-6 space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-2.5">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-100 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">

@@ -2,20 +2,29 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  BellRing,
   Download,
   Pencil,
   Plus,
   Receipt,
+  Repeat,
   Trash2,
   X,
 } from 'lucide-react';
-import { formatThaiDate, getBangkokTodayIso, isValidIsoDate } from '@/lib/condoloan/dates';
+import {
+  addMonthsToIso,
+  daysBetween,
+  formatThaiDate,
+  isValidIsoDate,
+} from '@/lib/condoloan/dates';
 import type { CondoExpense, ExpenseCategory } from '@/lib/condoloan/types';
+import { AnimatedNumber, Reveal } from '@/components/ui/MotionPrimitives';
 import { EXPENSE_CATEGORY_META, formatThb } from './formatters';
 
 interface ExpensesTabProps {
   expenses: CondoExpense[];
   totalLoanPaid: number;
+  todayIso: string;
   onAddOrUpdateExpense: (expense: Omit<CondoExpense, 'id'> & { id?: string }) => void;
   onDeleteExpense: (id: string) => void;
   onExportExpensesCsv: () => void;
@@ -28,21 +37,48 @@ const CATEGORIES: ExpenseCategory[] = [
   'other',
 ];
 
+const RECURRENCE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '', label: 'จ่ายครั้งเดียว (ไม่แจ้งเตือนซ้ำ)' },
+  { value: '6', label: 'ทุก 6 เดือน' },
+  { value: '12', label: 'รายปี (ทุก 12 เดือน)' },
+  { value: '36', label: 'ทุก 3 ปี (เช่น ประกันอัคคีภัย)' },
+];
+
 export function ExpensesTab({
   expenses,
   totalLoanPaid,
+  todayIso,
   onAddOrUpdateExpense,
   onDeleteExpense,
   onExportExpensesCsv,
 }: ExpensesTabProps) {
   const [filterCategory, setFilterCategory] = useState<'all' | ExpenseCategory>('all');
+  const [selectedYear, setSelectedYear] = useState<string>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [date, setDate] = useState(() => getBangkokTodayIso());
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const [date, setDate] = useState(todayIso);
   const [category, setCategory] = useState<ExpenseCategory>('common_fee');
   const [title, setTitle] = useState('');
   const [amountInput, setAmountInput] = useState('');
+  const [recurrenceMonths, setRecurrenceMonths] = useState<string>('');
+  const [nextDueDate, setNextDueDate] = useState<string>('');
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+
+  const availableYears = useMemo(() => {
+    const set = new Set<string>();
+    for (const exp of expenses) {
+      const y = exp.date.slice(0, 4);
+      if (y) set.add(y);
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [expenses]);
+
+  const yearScopedExpenses = useMemo(() => {
+    if (selectedYear === 'all') return expenses;
+    return expenses.filter((e) => e.date.startsWith(selectedYear));
+  }, [expenses, selectedYear]);
 
   const totals = useMemo(() => {
     const byCategory: Record<ExpenseCategory, number> = {
@@ -52,25 +88,45 @@ export function ExpensesTab({
       other: 0,
     };
     let grandTotal = 0;
-    for (const exp of expenses) {
+    for (const exp of yearScopedExpenses) {
       byCategory[exp.category] = (byCategory[exp.category] ?? 0) + exp.amount;
       grandTotal += exp.amount;
     }
     return { byCategory, grandTotal };
-  }, [expenses]);
+  }, [yearScopedExpenses]);
+
+  const allTimeExpensesTotal = useMemo(
+    () => expenses.reduce((sum, e) => sum + e.amount, 0),
+    [expenses]
+  );
+
+  const upcomingRenewals = useMemo(() => {
+    return expenses
+      .filter((e) => e.nextDueDate && isValidIsoDate(e.nextDueDate))
+      .map((exp) => ({
+        exp,
+        daysUntil: daysBetween(todayIso, exp.nextDueDate!),
+      }))
+      .filter((item) => item.daysUntil <= 60)
+      .sort((a, b) => a.daysUntil - b.daysUntil);
+  }, [expenses, todayIso]);
 
   const filteredExpenses = useMemo(() => {
-    const sorted = [...expenses].sort((a, b) => (a.date < b.date ? 1 : -1));
+    const sorted = [...yearScopedExpenses].sort((a, b) =>
+      b.date.localeCompare(a.date)
+    );
     if (filterCategory === 'all') return sorted;
     return sorted.filter((e) => e.category === filterCategory);
-  }, [expenses, filterCategory]);
+  }, [yearScopedExpenses, filterCategory]);
 
   const resetForm = () => {
     setEditingId(null);
-    setDate(getBangkokTodayIso());
+    setDate(todayIso);
     setCategory('common_fee');
     setTitle('');
     setAmountInput('');
+    setRecurrenceMonths('');
+    setNextDueDate('');
     setNote('');
     setFormError(null);
   };
@@ -81,8 +137,32 @@ export function ExpensesTab({
     setCategory(exp.category);
     setTitle(exp.title);
     setAmountInput(String(exp.amount));
+    setRecurrenceMonths(exp.recurrenceMonths ? String(exp.recurrenceMonths) : '');
+    setNextDueDate(exp.nextDueDate ?? '');
     setNote(exp.note);
     setFormError(null);
+  };
+
+  const handleRecurrenceChange = (nextVal: string) => {
+    setRecurrenceMonths(nextVal);
+    if (nextVal && isValidIsoDate(date)) {
+      const months = Number(nextVal);
+      if (Number.isFinite(months) && months > 0) {
+        setNextDueDate(addMonthsToIso(date, months));
+      }
+    } else if (!nextVal) {
+      setNextDueDate('');
+    }
+  };
+
+  const handleDateChange = (nextDate: string) => {
+    setDate(nextDate);
+    if (recurrenceMonths && isValidIsoDate(nextDate)) {
+      const months = Number(recurrenceMonths);
+      if (Number.isFinite(months) && months > 0) {
+        setNextDueDate(addMonthsToIso(nextDate, months));
+      }
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -102,6 +182,13 @@ export function ExpensesTab({
       setFormError('กรุณาระบุจำนวนเงินที่มากกว่า 0 บาท');
       return;
     }
+    const trimmedNextDue = nextDueDate.trim();
+    if (trimmedNextDue && !isValidIsoDate(trimmedNextDue)) {
+      setFormError('รูปแบบวันครบกำหนดรอบถัดไปไม่ถูกต้อง');
+      return;
+    }
+
+    const parsedRecurrence = recurrenceMonths ? Math.round(Number(recurrenceMonths)) : null;
 
     onAddOrUpdateExpense({
       id: editingId ?? undefined,
@@ -110,307 +197,522 @@ export function ExpensesTab({
       title: title.trim(),
       amount: Math.round(parsedAmount * 100) / 100,
       note: note.trim(),
+      ...(parsedRecurrence && parsedRecurrence > 0
+        ? { recurrenceMonths: parsedRecurrence }
+        : { recurrenceMonths: null }),
+      ...(trimmedNextDue ? { nextDueDate: trimmedNextDue } : { nextDueDate: null }),
     });
     resetForm();
   };
 
   return (
     <div className="space-y-6">
+      {/* Upcoming Expense Renewals Callout */}
+      {upcomingRenewals.length > 0 && (
+        <section className="animate-fade-in rounded-2xl border border-amber-200/90 bg-amber-50/75 p-4 shadow-xs dark:border-amber-800/60 dark:bg-amber-950/30">
+          <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
+            <BellRing className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+            รายการค่าใช้จ่ายคอนโดที่ใกล้ครบกำหนดต่ออายุ (ใน 60 วัน)
+          </div>
+          <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+            {upcomingRenewals.map(({ exp, daysUntil }) => (
+              <div
+                key={exp.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-amber-100/80 bg-white/90 px-3 py-2 text-xs transition hover:bg-white dark:border-amber-900/40 dark:bg-slate-900/80 dark:hover:bg-slate-900"
+              >
+                <div className="min-w-0">
+                  <div className="truncate font-semibold text-stone-900 dark:text-slate-100">
+                    {exp.title}
+                  </div>
+                  <div className="text-[11px] text-stone-500 dark:text-slate-400">
+                    กำหนด {formatThaiDate(exp.nextDueDate ?? null)} · รอบก่อน ฿{formatThb(exp.amount)}
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                    daysUntil <= 0
+                      ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300'
+                      : 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
+                  }`}
+                >
+                  {daysUntil < 0
+                    ? `เลยมา ${Math.abs(daysUntil)} วัน`
+                    : daysUntil === 0
+                      ? 'ครบกำหนดวันนี้'
+                      : `อีก ${daysUntil} วัน`}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Summary Cards */}
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <article className="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
+        <article
+          style={{ '--stagger-index': 0 } as React.CSSProperties}
+          className="surface-card-warm hover-lift stagger-item rounded-2xl p-5"
+        >
           <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
-            ค่าใช้จ่ายคอนโดอื่นๆ รวม
+            ค่าใช้จ่ายคอนโดอื่นๆ {selectedYear === 'all' ? 'รวม' : `ปี พ.ศ. ${Number(selectedYear) + 543}`}
           </span>
           <div className="mt-2.5 text-xl font-bold tabular-nums text-stone-900 dark:text-slate-100">
-            ฿{formatThb(totals.grandTotal)}
+            <AnimatedNumber
+              value={totals.grandTotal}
+              prefix="฿"
+              format={(v) => formatThb(v)}
+            />
           </div>
           <p className="mt-1 text-[11px] text-stone-500 dark:text-slate-400">
-            ทั้งหมด {expenses.length} รายการ
+            ทั้งหมด {yearScopedExpenses.length} รายการ
           </p>
         </article>
 
-        <article className="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
+        <article
+          style={{ '--stagger-index': 1 } as React.CSSProperties}
+          className="surface-card-warm hover-lift stagger-item rounded-2xl p-5"
+        >
           <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
             ค่าส่วนกลางสะสม
           </span>
           <div className="mt-2.5 text-xl font-bold tabular-nums text-[#3f7660] dark:text-emerald-400">
-            ฿{formatThb(totals.byCategory.common_fee)}
+            <AnimatedNumber
+              value={totals.byCategory.common_fee}
+              prefix="฿"
+              format={(v) => formatThb(v)}
+            />
           </div>
           <p className="mt-1 text-[11px] text-stone-500 dark:text-slate-400">
             ประกันอัคคีภัย ฿{formatThb(totals.byCategory.fire_insurance)}
           </p>
         </article>
 
-        <article className="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
+        <article
+          style={{ '--stagger-index': 2 } as React.CSSProperties}
+          className="surface-card-warm hover-lift stagger-item rounded-2xl p-5"
+        >
           <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
             ตกแต่ง / ซ่อมแซม
           </span>
           <div className="mt-2.5 text-xl font-bold tabular-nums text-amber-700 dark:text-amber-400">
-            ฿{formatThb(totals.byCategory.renovation)}
+            <AnimatedNumber
+              value={totals.byCategory.renovation}
+              prefix="฿"
+              format={(v) => formatThb(v)}
+            />
           </div>
           <p className="mt-1 text-[11px] text-stone-500 dark:text-slate-400">
             อื่นๆ ฿{formatThb(totals.byCategory.other)}
           </p>
         </article>
 
-        <article className="rounded-2xl border border-stone-200/80 bg-stone-50/80 p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900/70">
+        <article
+          style={{ '--stagger-index': 3 } as React.CSSProperties}
+          className="surface-card-warm hover-lift stagger-item rounded-2xl bg-gradient-to-br from-stone-50/90 via-white to-emerald-50/40 p-5 dark:from-slate-900 dark:via-slate-900 dark:to-emerald-950/20"
+        >
           <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
             ต้นทุนคอนโดรวมที่จ่ายไปแล้ว
           </span>
           <div className="mt-2.5 text-xl font-bold tabular-nums text-stone-900 dark:text-slate-100">
-            ฿{formatThb(totalLoanPaid + totals.grandTotal)}
+            <AnimatedNumber
+              value={totalLoanPaid + allTimeExpensesTotal}
+              prefix="฿"
+              format={(v) => formatThb(v)}
+            />
           </div>
           <p className="mt-1 text-[11px] text-stone-500 tabular-nums dark:text-slate-400">
-            ค่างวด ฿{formatThb(totalLoanPaid)} + อื่นๆ ฿{formatThb(totals.grandTotal)}
+            ค่างวด ฿{formatThb(totalLoanPaid)} + อื่นๆ ฿{formatThb(allTimeExpensesTotal)}
           </p>
         </article>
       </section>
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Add / Edit Form */}
-        <section className="rounded-2xl border border-stone-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-stone-900 dark:text-slate-100">
-              {editingId ? 'แก้ไขค่าใช้จ่ายคอนโด' : 'เพิ่มรายการค่าใช้จ่ายคอนโด'}
-            </h2>
-            {editingId && (
-              <button
-                type="button"
-                onClick={resetForm}
-                className="inline-flex items-center gap-1 text-xs text-stone-500 hover:text-stone-800 dark:text-slate-400"
-              >
-                <X className="h-3.5 w-3.5" />
-                ยกเลิก
-              </button>
-            )}
+      {/* Proportional Category Breakdown Bar */}
+      {totals.grandTotal > 0 && (
+        <section className="surface-card-warm animate-fade-in rounded-2xl p-4 sm:p-5">
+          <div className="flex items-center justify-between text-xs font-semibold text-stone-700 dark:text-slate-200">
+            <span>สัดส่วนค่าใช้จ่ายตามหมวดหมู่</span>
+            <span className="tabular-nums text-stone-500 dark:text-slate-400">
+              รวม ฿{formatThb(totals.grandTotal)}
+            </span>
           </div>
-
-          <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
-            <div>
-              <label
-                htmlFor="exp-date"
-                className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
-              >
-                วันที่ชำระ
-              </label>
-              <input
-                id="exp-date"
-                type="date"
-                required
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="exp-category"
-                className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
-              >
-                หมวดหมู่
-              </label>
-              <select
-                id="exp-category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
-                className="mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              >
-                {CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {EXPENSE_CATEGORY_META[cat].label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="exp-title"
-                className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
-              >
-                ชื่อรายการ
-              </label>
-              <input
-                id="exp-title"
-                type="text"
-                required
-                maxLength={150}
-                placeholder="เช่น ค่าส่วนกลางปี 2570, ล้างแอร์, ประกันอัคคีภัย"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="exp-amount"
-                className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
-              >
-                จำนวนเงิน (บาท)
-              </label>
-              <input
-                id="exp-amount"
-                type="number"
-                step="0.01"
-                min="1"
-                required
-                placeholder="0.00"
-                value={amountInput}
-                onChange={(e) => setAmountInput(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="exp-note"
-                className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
-              >
-                หมายเหตุ (ไม่บังคับ)
-              </label>
-              <input
-                id="exp-note"
-                type="text"
-                maxLength={300}
-                placeholder="รายละเอียดเพิ่มเติม..."
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </div>
-
-            {formError && (
-              <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
-                {formError}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              id="exp-submit-btn"
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#3f7660] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#346451] dark:bg-emerald-700 dark:hover:bg-emerald-600"
-            >
-              <Plus className="h-4 w-4" />
-              {editingId ? 'บันทึกการแก้ไข' : 'เพิ่มค่าใช้จ่าย'}
-            </button>
-          </form>
+          <div className="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full bg-stone-100 dark:bg-slate-800">
+            {CATEGORIES.map((cat) => {
+              const amount = totals.byCategory[cat];
+              if (amount <= 0) return null;
+              const pct = (amount / totals.grandTotal) * 100;
+              return (
+                <div
+                  key={cat}
+                  className="transition-all duration-500 ease-out"
+                  style={{
+                    width: `${pct}%`,
+                    backgroundColor: EXPENSE_CATEGORY_META[cat].dotColor,
+                  }}
+                  title={`${EXPENSE_CATEGORY_META[cat].label}: ฿${formatThb(amount)} (${Math.round(pct)}%)`}
+                />
+              );
+            })}
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] tabular-nums text-stone-600 dark:text-slate-300">
+            {CATEGORIES.map((cat) => {
+              const amount = totals.byCategory[cat];
+              const pct = totals.grandTotal > 0 ? Math.round((amount / totals.grandTotal) * 100) : 0;
+              return (
+                <span key={cat} className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: EXPENSE_CATEGORY_META[cat].dotColor }}
+                  />
+                  <span>{EXPENSE_CATEGORY_META[cat].shortLabel}</span>
+                  <strong className="text-stone-900 dark:text-slate-100">{pct}%</strong>
+                </span>
+              );
+            })}
+          </div>
         </section>
+      )}
 
-        {/* Expense Log List */}
-        <section className="rounded-2xl border border-stone-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:col-span-2 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2">
-              <Receipt className="h-4.5 w-4.5 text-stone-400" />
+      <Reveal delay={40}>
+        <div className="grid gap-6 lg:grid-cols-3">
+          {/* Add / Edit Form */}
+          <section className="surface-card-warm rounded-2xl p-5 sm:p-6">
+            <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-stone-900 dark:text-slate-100">
-                ประวัติค่าใช้จ่ายคอนโด ({filteredExpenses.length})
+                {editingId ? 'แก้ไขค่าใช้จ่ายคอนโด' : 'เพิ่มรายการค่าใช้จ่ายคอนโด'}
               </h2>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="btn-interactive inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-stone-500 hover:bg-stone-100 hover:text-stone-800 dark:text-slate-400 dark:hover:bg-slate-800"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  ยกเลิก
+                </button>
+              )}
             </div>
 
-            <button
-              type="button"
-              onClick={onExportExpensesCsv}
-              className="inline-flex items-center gap-1.5 self-start rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-600 transition hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <Download className="h-3.5 w-3.5" />
-              ส่งออก CSV
-            </button>
-          </div>
+            <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
+              <div>
+                <label
+                  htmlFor="exp-date"
+                  className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
+                >
+                  วันที่ชำระ
+                </label>
+                <input
+                  id="exp-date"
+                  type="date"
+                  required
+                  value={date}
+                  onChange={(e) => handleDateChange(e.target.value)}
+                  className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
 
-          <div className="mt-4 flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => setFilterCategory('all')}
-              className={`rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-                filterCategory === 'all'
-                  ? 'bg-stone-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                  : 'bg-stone-100 text-stone-600 hover:bg-stone-200/70 dark:bg-slate-800 dark:text-slate-300'
-              }`}
-            >
-              ทั้งหมด
-            </button>
-            {CATEGORIES.map((cat) => (
+              <div>
+                <label
+                  htmlFor="exp-category"
+                  className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
+                >
+                  หมวดหมู่
+                </label>
+                <select
+                  id="exp-category"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
+                  className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  {CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {EXPENSE_CATEGORY_META[cat].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="exp-title"
+                  className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
+                >
+                  ชื่อรายการ
+                </label>
+                <input
+                  id="exp-title"
+                  type="text"
+                  required
+                  maxLength={150}
+                  placeholder="เช่น ค่าส่วนกลางปี 2570, ล้างแอร์, ประกันอัคคีภัย"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="exp-amount"
+                  className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
+                >
+                  จำนวนเงิน (บาท)
+                </label>
+                <input
+                  id="exp-amount"
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  placeholder="0.00"
+                  value={amountInput}
+                  onChange={(e) => setAmountInput(e.target.value)}
+                  className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+
+              {/* Recurring / Next Renewal Reminder */}
+              <div className="rounded-xl border border-stone-200/70 bg-stone-50/60 p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-950/40">
+                <div>
+                  <label
+                    htmlFor="exp-recurrence"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700 dark:text-slate-300"
+                  >
+                    <Repeat className="h-3.5 w-3.5 text-[#3f7660] dark:text-emerald-400" />
+                    รอบการจ่ายซ้ำ / แจ้งเตือนต่ออายุ
+                  </label>
+                  <select
+                    id="exp-recurrence"
+                    value={recurrenceMonths}
+                    onChange={(e) => handleRecurrenceChange(e.target.value)}
+                    className="input-smooth mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  >
+                    {RECURRENCE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {(recurrenceMonths !== '' || nextDueDate !== '') && (
+                  <div className="animate-fade-in">
+                    <label
+                      htmlFor="exp-next-due"
+                      className="block text-[11px] font-medium text-stone-500 dark:text-slate-400"
+                    >
+                      วันครบกำหนดรอบถัดไป (แจ้งเตือนผ่าน Push ล่วงหน้า 30 / 7 / 0 วัน)
+                    </label>
+                    <input
+                      id="exp-next-due"
+                      type="date"
+                      value={nextDueDate}
+                      onChange={(e) => setNextDueDate(e.target.value)}
+                      className="input-smooth mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="exp-note"
+                  className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
+                >
+                  หมายเหตุ (ไม่บังคับ)
+                </label>
+                <input
+                  id="exp-note"
+                  type="text"
+                  maxLength={300}
+                  placeholder="รายละเอียดเพิ่มเติม..."
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+
+              {formError && (
+                <div className="animate-fade-in rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                  {formError}
+                </div>
+              )}
+
               <button
-                key={cat}
+                type="submit"
+                id="exp-submit-btn"
+                className="btn-interactive inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#3f7660] to-[#2e624d] px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-emerald-900/15 hover:brightness-105 dark:from-emerald-600 dark:to-teal-600"
+              >
+                <Plus className="h-4 w-4" />
+                {editingId ? 'บันทึกการแก้ไข' : 'เพิ่มค่าใช้จ่าย'}
+              </button>
+            </form>
+          </section>
+
+          {/* Expense Log List */}
+          <section className="surface-card-warm rounded-2xl p-5 sm:p-6 lg:col-span-2">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2">
+                <Receipt className="h-4.5 w-4.5 text-stone-400" />
+                <h2 className="text-sm font-bold text-stone-900 dark:text-slate-100">
+                  ประวัติค่าใช้จ่ายคอนโด ({filteredExpenses.length})
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="กรองตามปี พ.ศ."
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(e.target.value)}
+                  className="input-smooth rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                >
+                  <option value="all">ทุกปี</option>
+                  {availableYears.map((y) => (
+                    <option key={y} value={y}>
+                      พ.ศ. {Number(y) + 543} ({y})
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={onExportExpensesCsv}
+                  className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  ส่งออก CSV
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-1.5">
+              <button
                 type="button"
-                onClick={() => setFilterCategory(cat)}
-                className={`rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-                  filterCategory === cat
-                    ? 'bg-stone-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                onClick={() => setFilterCategory('all')}
+                className={`btn-interactive rounded-xl px-3 py-1.5 text-xs font-medium ${
+                  filterCategory === 'all'
+                    ? 'bg-stone-900 text-white shadow-xs dark:bg-slate-100 dark:text-slate-900'
                     : 'bg-stone-100 text-stone-600 hover:bg-stone-200/70 dark:bg-slate-800 dark:text-slate-300'
                 }`}
               >
-                {EXPENSE_CATEGORY_META[cat].shortLabel}
+                ทั้งหมด
               </button>
-            ))}
-          </div>
+              {CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setFilterCategory(cat)}
+                  className={`btn-interactive rounded-xl px-3 py-1.5 text-xs font-medium ${
+                    filterCategory === cat
+                      ? 'bg-stone-900 text-white shadow-xs dark:bg-slate-100 dark:text-slate-900'
+                      : 'bg-stone-100 text-stone-600 hover:bg-stone-200/70 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {EXPENSE_CATEGORY_META[cat].shortLabel}
+                </button>
+              ))}
+            </div>
 
-          <div className="mt-4 divide-y divide-stone-100 dark:divide-slate-800">
-            {filteredExpenses.length === 0 ? (
-              <div className="py-12 text-center text-sm text-stone-400 dark:text-slate-500">
-                ยังไม่มีรายการค่าใช้จ่ายในหมวดนี้
-              </div>
-            ) : (
-              filteredExpenses.map((exp) => {
-                const meta = EXPENSE_CATEGORY_META[exp.category];
-                return (
-                  <div
-                    key={exp.id}
-                    className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}
-                        >
-                          {meta.shortLabel}
-                        </span>
-                        <span className="text-xs tabular-nums text-stone-500 dark:text-slate-400">
-                          {formatThaiDate(exp.date)}
-                        </span>
+            <div
+              key={`${filterCategory}-${selectedYear}`}
+              className="animate-fade-in mt-4 divide-y divide-stone-100 dark:divide-slate-800"
+            >
+              {filteredExpenses.length === 0 ? (
+                <div className="py-12 text-center text-sm text-stone-400 dark:text-slate-500">
+                  ยังไม่มีรายการค่าใช้จ่ายตามตัวกรองที่เลือก
+                </div>
+              ) : (
+                filteredExpenses.map((exp) => {
+                  const meta = EXPENSE_CATEGORY_META[exp.category];
+                  const isConfirming = confirmDeleteId === exp.id;
+                  return (
+                    <div
+                      key={exp.id}
+                      className="flex flex-col gap-2 rounded-xl px-2 py-3.5 -mx-2 transition-colors hover:bg-stone-50/75 sm:flex-row sm:items-center sm:justify-between dark:hover:bg-slate-800/35"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}
+                          >
+                            {meta.shortLabel}
+                          </span>
+                          <span className="text-xs tabular-nums text-stone-500 dark:text-slate-400">
+                            {formatThaiDate(exp.date)}
+                          </span>
+                          {exp.nextDueDate && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                              <Repeat className="h-2.5 w-2.5" />
+                              รอบถัดไป {formatThaiDate(exp.nextDueDate)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-sm font-semibold text-stone-900 dark:text-slate-100">
+                          {exp.title}
+                        </div>
+                        {exp.note && (
+                          <p className="text-xs text-stone-500 dark:text-slate-400">
+                            {exp.note}
+                          </p>
+                        )}
                       </div>
-                      <div className="text-sm font-semibold text-stone-900 dark:text-slate-100">
-                        {exp.title}
-                      </div>
-                      {exp.note && (
-                        <p className="text-xs text-stone-500 dark:text-slate-400">
-                          {exp.note}
-                        </p>
-                      )}
-                    </div>
 
-                    <div className="flex items-center justify-between gap-3 sm:justify-end">
-                      <span className="text-sm font-bold tabular-nums text-stone-900 dark:text-slate-100">
-                        ฿{formatThb(exp.amount, 2)}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => startEdit(exp)}
-                          aria-label={`แก้ไข ${exp.title}`}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 transition hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteExpense(exp.id)}
-                          aria-label={`ลบ ${exp.title}`}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                      <div className="flex items-center justify-between gap-3 sm:justify-end">
+                        <span className="text-sm font-bold tabular-nums text-stone-900 dark:text-slate-100">
+                          ฿{formatThb(exp.amount, 2)}
+                        </span>
+                        {isConfirming ? (
+                          <div className="animate-fade-in flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteExpense(exp.id);
+                                setConfirmDeleteId(null);
+                                if (editingId === exp.id) resetForm();
+                              }}
+                              className="btn-interactive rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700"
+                            >
+                              ยืนยันลบ
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="btn-interactive rounded-lg border border-stone-200 px-2 py-1 text-[11px] text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                            >
+                              ยกเลิก
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                startEdit(exp);
+                              }}
+                              aria-label={`แก้ไข ${exp.title}`}
+                              className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(exp.id)}
+                              aria-label={`ลบ ${exp.title}`}
+                              className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </section>
-      </div>
+                  );
+                })
+              )}
+            </div>
+          </section>
+        </div>
+      </Reveal>
     </div>
   );
 }
