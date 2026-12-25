@@ -607,4 +607,187 @@ describe('CondoLoan multi-account (decoration + MRTA insurance sub-loans)', () =
     assert.equal(restored.subLoans![1].adHocPayments.length, 1);
     assert.equal(restored.subLoans![1].taxDeductible, false);
   });
+
+  it('optimizes multi-account payoff across Avalanche, Snowball, and Main-First with Debt Rollover', async () => {
+    const { calculatePortfolioProjection, simulateMultiAccountPayoff } = await import(
+      '../condoloan/engine.ts'
+    );
+    const { createSubLoanTemplate } = await import('../condoloan/mock-data.ts');
+
+    const state = createDefaultMockState();
+    const deco = createSubLoanTemplate('decoration', state.config);
+    deco.config.initialLoanAmount = 250_000;
+    deco.config.scheduledPayment = 2_200;
+    deco.config.rateSchedule = [
+      { id: 'd1', label: 'ปี 1-3', fromMonth: 1, toMonth: 36, annualRate: 6.5 },
+      { id: 'd2', label: 'ปี 4+', fromMonth: 37, toMonth: null, annualRate: 7.5 },
+    ];
+
+    const mrta = createSubLoanTemplate('insurance', state.config, [deco]);
+    mrta.config.initialLoanAmount = 60_000;
+    mrta.config.scheduledPayment = 500;
+    mrta.config.rateSchedule = [
+      { id: 'm1', label: 'ปี 1-3', fromMonth: 1, toMonth: 36, annualRate: 3.5 },
+      { id: 'm2', label: 'ปี 4+', fromMonth: 37, toMonth: null, annualRate: 5.25 },
+    ];
+    state.subLoans = [deco, mrta];
+
+    // Baseline invariant: 0 extra + no rollover matches calculatePortfolioProjection total interest
+    const portfolio = calculatePortfolioProjection(state, '2026-12-24');
+    const zeroOpt = simulateMultiAccountPayoff(
+      state,
+      {
+        extraMonthly: 0,
+        annualLumpSum: 0,
+        annualLumpSumMonth: 12,
+        rolloverFreedPayment: false,
+      },
+      '2026-12-24'
+    );
+    assert.equal(
+      zeroOpt.currentTotalInterest,
+      portfolio.summary.actualProjectedTotalInterest
+    );
+
+    // With ฿5,000/mo extra + Debt Rollover: Avalanche beats Snowball & Main-First on interest
+    const optRollover = simulateMultiAccountPayoff(
+      state,
+      {
+        extraMonthly: 5_000,
+        annualLumpSum: 30_000,
+        annualLumpSumMonth: 12,
+        rolloverFreedPayment: true,
+      },
+      '2026-12-24'
+    );
+    const optNoRollover = simulateMultiAccountPayoff(
+      state,
+      {
+        extraMonthly: 5_000,
+        annualLumpSum: 30_000,
+        annualLumpSumMonth: 12,
+        rolloverFreedPayment: false,
+      },
+      '2026-12-24'
+    );
+
+    assert.equal(optRollover.recommended, 'avalanche');
+    assert.ok(optRollover.avalanche.totalInterest < optRollover.snowball.totalInterest);
+    assert.ok(optRollover.avalanche.totalInterest < optRollover.mainFirst.totalInterest);
+    // Avalanche pays off highest-rate decoration first; Snowball pays off smallest MRTA first
+    assert.equal(optRollover.avalanche.payoffOrder[0].category, 'decoration');
+    assert.equal(optRollover.snowball.payoffOrder[0].category, 'insurance');
+    // Debt Rollover saves strictly more interest than disabling rollover
+    assert.ok(optRollover.avalanche.totalInterest < optNoRollover.avalanche.totalInterest);
+    assert.ok(optRollover.chartSeries.length > 5);
+  });
+
+  it('supports Quick Balance Reconcile via previousPrincipal in previewPaymentImpact', () => {
+    const state = createDefaultMockState();
+    const base = previewPaymentImpact(
+      state,
+      {
+        mode: 'scheduled',
+        installmentNumber: 5,
+        paidDate: '2026-12-25',
+        totalPaid: 11_000,
+      },
+      '2026-12-25'
+    );
+    assert.ok(base);
+    assert.ok(base.previousPrincipal > 1_900_000);
+
+    // User sees exact remaining principal in bank app (฿10.50 higher than formula)
+    const bankAppBalance = Math.round((base.remainingPrincipal + 10.5) * 100) / 100;
+    const impliedPrincipal = Math.round((base.previousPrincipal - bankAppBalance) * 100) / 100;
+    const impliedInterest = Math.round((11_000 - impliedPrincipal) * 100) / 100;
+
+    const reconciled = previewPaymentImpact(
+      state,
+      {
+        mode: 'scheduled',
+        installmentNumber: 5,
+        paidDate: '2026-12-25',
+        totalPaid: 11_000,
+        actualInterestPaid: impliedInterest,
+      },
+      '2026-12-25'
+    );
+    assert.ok(reconciled);
+    assert.equal(reconciled.remainingPrincipal, bankAppBalance);
+    assert.equal(reconciled.interestPaid, impliedInterest);
+  });
+
+  it('applies real Refinance/Retention cycle cleanly without altering past history and persists loanEvents', async () => {
+    const { applyLoanCycleAction } = await import('../condoloan/engine.ts');
+    const state = createDefaultMockState();
+    const beforeProj = calculateLoanProjection(state, '2026-12-24');
+    const inst4Before = beforeProj.rows.find((r) => r.installmentNumber === 4)!;
+
+    const updated = applyLoanCycleAction(
+      state,
+      {
+        actionType: 'refinance',
+        accountIds: ['main'],
+        atMonth: 36,
+        promoRate: 2.75,
+        promoMonths: 36,
+        postRate: 4.95,
+        upfrontFee: 22_000,
+        bankName: 'ธอส.',
+        newScheduledPayment: 12_000,
+        recordFeeAsExpense: true,
+        mrtaRefundChecked: true,
+        note: 'ย้ายธนาคารครบ 3 ปี',
+      },
+      '2029-07-25'
+    );
+
+    // Milestone shifts from 36 -> 72 months
+    assert.equal(updated.config.refinanceMilestoneMonths, 72);
+    // Rate schedule passes strict contiguity validation
+    const rateCheck = validateRateSchedule(updated.config.rateSchedule);
+    assert.equal(rateCheck.ok, true);
+
+    const afterProj = calculateLoanProjection(updated, '2026-12-24');
+    // Historical installment #4 must remain 100% identical
+    const inst4After = afterProj.rows.find((r) => r.installmentNumber === 4)!;
+    assert.equal(inst4After.remainingPrincipal, inst4Before.remainingPrincipal);
+    assert.equal(inst4After.interestPaid, inst4Before.interestPaid);
+
+    // Installment #37 uses new 2.75% rate and ฿12,000 stepped payment
+    const inst37 = afterProj.rows.find((r) => r.installmentNumber === 37)!;
+    assert.equal(inst37.annualRate, 2.75);
+    assert.equal(inst37.scheduledPayment, 12_000);
+
+    // Loan cycle event & fee expense recorded
+    assert.equal(updated.loanEvents?.length, 1);
+    assert.equal(updated.loanEvents![0].actionType, 'refinance');
+    assert.equal(updated.loanEvents![0].bankName, 'ธอส.');
+    assert.equal(updated.loanEvents![0].mrtaRefundChecked, true);
+    assert.equal(updated.expenses.length, state.expenses.length + 1);
+    assert.equal(updated.expenses[0].amount, 22_000);
+
+    // Round-trips loanEvents through zero-migration Supabase serializer
+    const payload = serializeLoanWorkspaceRow('user-123', updated);
+    const restored = deserializeLoanWorkspaceRow({
+      condo_name: String(payload.condo_name),
+      initial_loan_amount: Number(payload.initial_loan_amount),
+      start_date: String(payload.start_date),
+      term_months: Number(payload.term_months),
+      scheduled_payment: Number(payload.scheduled_payment),
+      due_day: Number(payload.due_day),
+      refinance_milestone_months: Number(payload.refinance_milestone_months),
+      rate_schedule: payload.rate_schedule,
+      scheduled_payments: payload.scheduled_payments,
+      ad_hoc_payments: payload.ad_hoc_payments,
+      expenses: payload.expenses,
+      updated_at: updated.updatedAt,
+    });
+    assert.ok(restored);
+    assert.equal(restored.loanEvents?.length, 1);
+    assert.equal(restored.loanEvents![0].bankName, 'ธอส.');
+    assert.equal(restored.loanEvents![0].promoRate, 2.75);
+    assert.equal(restored.loanEvents![0].mrtaRefundChecked, true);
+  });
 });

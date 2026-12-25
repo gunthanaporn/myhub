@@ -88,6 +88,28 @@ export interface LoanAccountDescriptor {
   adHocPayments: AdHocPayment[];
 }
 
+export type LoanCycleActionType = 'retention' | 'refinance';
+
+export interface LoanCycleEvent {
+  id: string;
+  actionType: LoanCycleActionType;
+  accountId: string;
+  accountName: string;
+  /** First installment number where the new promo rate takes effect (e.g. 37 = after month 36). */
+  effectiveFromMonth: number;
+  effectiveDate: string;
+  balanceAtEvent: number;
+  bankName?: string;
+  promoRate: number;
+  promoMonths: number;
+  postRate: number;
+  upfrontFee: number;
+  newScheduledPayment?: number | null;
+  mrtaRefundChecked?: boolean;
+  note: string;
+  createdAt: string;
+}
+
 export interface CondoLoanState {
   version: 1;
   config: LoanConfig;
@@ -95,6 +117,8 @@ export interface CondoLoanState {
   adHocPayments: AdHocPayment[];
   /** Optional separate loan accounts under the same condo (e.g. decoration loan, MRTA insurance loan). */
   subLoans?: SubLoanAccount[];
+  /** Historical log of real Retention / Refinance cycles applied to accounts. */
+  loanEvents?: LoanCycleEvent[];
   expenses: CondoExpense[];
   updatedAt: string;
 }
@@ -192,6 +216,7 @@ export interface LoanProjectionResult {
 export interface PaymentImpactPreview {
   days: number;
   effectiveAnnualRate: number;
+  previousPrincipal: number;
   calculatedInterest: number;
   unpaidInterestCarryIn: number;
   totalInterestDue: number;
@@ -313,4 +338,74 @@ export interface PortfolioProjectionResult {
   summary: PortfolioProjectionSummary;
   chartFullTerm: PortfolioChartPoint[];
   chartFirst36Months: PortfolioChartPoint[];
+}
+
+export type PayoffStrategyId = 'avalanche' | 'snowball' | 'main_first';
+
+export interface MultiAccountPayoffParams {
+  extraMonthly: number;
+  annualLumpSum: number;
+  annualLumpSumMonth: number;
+  /** When an account finishes early, roll its freed monthly payment into remaining accounts. */
+  rolloverFreedPayment: boolean;
+}
+
+export interface StrategyAccountPayoff {
+  accountId: string;
+  accountName: string;
+  category: LoanAccountCategory;
+  payoffDate: string;
+  payoffMonthIndex: number;
+  totalInterest: number;
+}
+
+export interface MultiAccountStrategyResult {
+  strategy: PayoffStrategyId;
+  totalInterest: number;
+  interestSavedVsCurrent: number;
+  totalMonths: number;
+  monthsSavedVsCurrent: number;
+  payoffDate: string;
+  firstAccountClearedDate: string | null;
+  firstAccountClearedName: string | null;
+  isAmortizationWarning: boolean;
+  payoffOrder: StrategyAccountPayoff[];
+}
+
+export interface MultiAccountChartPoint {
+  monthIndex: number;
+  label: string;
+  date: string;
+  currentBalance: number;
+  avalancheBalance: number;
+  snowballBalance: number;
+  mainFirstBalance: number;
+}
+
+export interface MultiAccountPayoffResult {
+  currentTotalInterest: number;
+  currentPayoffDate: string;
+  currentTotalMonths: number;
+  avalanche: MultiAccountStrategyResult;
+  snowball: MultiAccountStrategyResult;
+  mainFirst: MultiAccountStrategyResult;
+  recommended: PayoffStrategyId;
+  chartSeries: MultiAccountChartPoint[];
+}
+
+export interface ApplyLoanCycleInput {
+  actionType: LoanCycleActionType;
+  /** Target account IDs to apply the new rate cycle to (at least 1). */
+  accountIds: string[];
+  /** Apply new rate tier starting at `atMonth + 1` (e.g. 36 -> starts at installment 37). */
+  atMonth: number;
+  promoRate: number;
+  promoMonths: number;
+  postRate: number;
+  upfrontFee: number;
+  bankName?: string;
+  newScheduledPayment?: number | null;
+  recordFeeAsExpense?: boolean;
+  mrtaRefundChecked?: boolean;
+  note?: string;
 }

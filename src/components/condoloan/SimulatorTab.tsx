@@ -5,12 +5,17 @@ import {
   AlertTriangle,
   Award,
   CalendarCheck2,
+  CheckCircle2,
   Clock,
+  History,
+  Layers,
   PiggyBank,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Target,
+  Trash2,
 } from 'lucide-react';
 import {
   Area,
@@ -44,11 +49,18 @@ import {
   toAccountLoanState,
 } from '@/lib/condoloan/engine';
 import type {
+  ApplyLoanCycleInput,
   CondoLoanState,
   LoanAccountDescriptor,
+  LoanCycleEvent,
   PortfolioProjectionSummary,
   SimulationChartPoint,
+  SubLoanCategory,
 } from '@/lib/condoloan/types';
+import {
+  ApplyLoanCycleModal,
+  type ApplyLoanCycleDraft,
+} from './ApplyLoanCycleModal';
 import {
   formatPercent,
   formatThb,
@@ -56,6 +68,7 @@ import {
   getChartPalette,
   LOAN_ACCOUNT_META,
 } from './formatters';
+import { MultiAccountOptimizerView } from './MultiAccountOptimizerView';
 
 interface SimulatorTabProps {
   state: CondoLoanState;
@@ -64,9 +77,12 @@ interface SimulatorTabProps {
   onSelectAccount?: (accountId: 'all' | string) => void;
   highestRateAccount?: PortfolioProjectionSummary['highestRateAccount'];
   todayIso: string;
+  onAddSubLoan: (category: SubLoanCategory) => void;
+  onApplyLoanCycle: (input: ApplyLoanCycleInput) => void;
+  onDeleteLoanCycleEvent: (eventId: string) => void;
 }
 
-type SimMode = 'extra' | 'refinance';
+type SimMode = 'extra' | 'optimizer' | 'refinance';
 
 interface SimTooltipProps {
   active?: boolean;
@@ -118,7 +134,12 @@ export function SimulatorTab({
   onSelectAccount,
   highestRateAccount,
   todayIso,
+  onAddSubLoan,
+  onApplyLoanCycle,
+  onDeleteLoanCycleEvent,
 }: SimulatorTabProps) {
+  const [simMode, setSimMode] = useState<SimMode>('extra');
+  const [applyDraft, setApplyDraft] = useState<ApplyLoanCycleDraft | null>(null);
   const [localAccountId, setLocalAccountId] = useState<string>(() =>
     selectedAccountId !== 'all' ? selectedAccountId : accounts[0]?.id ?? 'main'
   );
@@ -152,78 +173,169 @@ export function SimulatorTab({
 
   return (
     <div className="space-y-5">
-      {accounts.length > 1 && (
-        <section className="surface-card-warm rounded-2xl p-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <div className="text-xs font-bold text-stone-900 dark:text-slate-100">
-                เลือกบัญชีเงินกู้ที่ต้องการจำลอง
-              </div>
-              {highestRateAccount && highestRateAccount.category !== 'main' && (
-                <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-300">
-                  เคล็ดลับประหยัดดอกเบี้ย: <strong>{highestRateAccount.accountName}</strong> มีดอกเบี้ยสูงสุด ({formatPercent(highestRateAccount.currentAnnualRate)}/ปี) แนะนำลองจำลองโปะบัญชีนี้ก่อน
-                </p>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {accounts.map((acc) => {
-                const meta = LOAN_ACCOUNT_META[acc.category];
-                const active = acc.id === activeAccount.id;
-                const isHighest = highestRateAccount?.accountId === acc.id && accounts.length > 1;
-                return (
-                  <button
-                    key={acc.id}
-                    type="button"
-                    onClick={() => handlePickAccount(acc.id)}
-                    className={`btn-interactive inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
-                      active
-                        ? meta.pillActiveClass
-                        : 'border border-stone-200 bg-stone-50/80 text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                    }`}
-                  >
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: active ? '#ffffff' : meta.dotColor }}
-                    />
-                    {acc.name}
-                    {isHighest && acc.category !== 'main' && (
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+      {/* 3-Mode Switcher */}
+      <div className="surface-card-warm no-scrollbar flex items-center gap-1 overflow-x-auto rounded-2xl p-1 text-xs font-semibold sm:inline-flex">
+        <button
+          type="button"
+          id="sim-mode-extra"
+          onClick={() => setSimMode('extra')}
+          className={`btn-interactive inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 ${
+            simMode === 'extra'
+              ? 'bg-gradient-to-r from-[#3f7660] to-emerald-700 text-white shadow-xs dark:from-emerald-700 dark:to-teal-600'
+              : 'text-stone-600 hover:bg-stone-100 dark:text-slate-300 dark:hover:bg-slate-800'
+          }`}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          จำลองการโปะเพิ่ม
+        </button>
+        <button
+          type="button"
+          id="sim-mode-optimizer"
+          onClick={() => setSimMode('optimizer')}
+          className={`btn-interactive inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 ${
+            simMode === 'optimizer'
+              ? 'bg-gradient-to-r from-[#3f7660] to-emerald-700 text-white shadow-xs dark:from-emerald-700 dark:to-teal-600'
+              : 'text-stone-600 hover:bg-stone-100 dark:text-slate-300 dark:hover:bg-slate-800'
+          }`}
+        >
+          <Layers className="h-3.5 w-3.5" />
+          จัดลำดับโปะหลายบัญชี
+          {accounts.length > 1 && (
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] ${
+                simMode === 'optimizer'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+              }`}
+            >
+              {accounts.length} บัญชี
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          id="sim-mode-refinance"
+          onClick={() => setSimMode('refinance')}
+          className={`btn-interactive inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 ${
+            simMode === 'refinance'
+              ? 'bg-gradient-to-r from-[#3f7660] to-emerald-700 text-white shadow-xs dark:from-emerald-700 dark:to-teal-600'
+              : 'text-stone-600 hover:bg-stone-100 dark:text-slate-300 dark:hover:bg-slate-800'
+          }`}
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          เทียบ Refinance vs Retention
+        </button>
+      </div>
+
+      {simMode === 'optimizer' ? (
+        <MultiAccountOptimizerView
+          state={state}
+          accounts={accounts}
+          todayIso={todayIso}
+          onAddSubLoan={onAddSubLoan}
+        />
+      ) : (
+        <>
+          {accounts.length > 1 && (
+            <section className="surface-card-warm rounded-2xl p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="text-xs font-bold text-stone-900 dark:text-slate-100">
+                    เลือกบัญชีเงินกู้ที่ต้องการจำลอง
+                  </div>
+                  {highestRateAccount && highestRateAccount.category !== 'main' && (
+                    <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                      เคล็ดลับประหยัดดอกเบี้ย:{' '}
+                      <strong>{highestRateAccount.accountName}</strong> มีดอกเบี้ยสูงสุด (
+                      {formatPercent(highestRateAccount.currentAnnualRate)}/ปี)
+                      ลองเทียบในแท็บ &ldquo;จัดลำดับโปะหลายบัญชี&rdquo; ได้เลย
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {accounts.map((acc) => {
+                    const meta = LOAN_ACCOUNT_META[acc.category];
+                    const active = acc.id === activeAccount.id;
+                    const isHighest =
+                      highestRateAccount?.accountId === acc.id && accounts.length > 1;
+                    return (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        onClick={() => handlePickAccount(acc.id)}
+                        className={`btn-interactive inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
                           active
-                            ? 'bg-white/20 text-white'
-                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            ? meta.pillActiveClass
+                            : 'border border-stone-200 bg-stone-50/80 text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                         }`}
                       >
-                        เรตสูงสุด
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </section>
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: active ? '#ffffff' : meta.dotColor }}
+                        />
+                        {acc.name}
+                        {isHighest && acc.category !== 'main' && (
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                              active
+                                ? 'bg-white/20 text-white'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            }`}
+                          >
+                            เรตสูงสุด
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
+
+          <SimulatorTabContent
+            key={activeAccount.id}
+            simMode={simMode}
+            activeAccount={activeAccount}
+            state={activeState}
+            loanEvents={state.loanEvents ?? []}
+            todayIso={todayIso}
+            onOpenApplyModal={setApplyDraft}
+            onDeleteLoanCycleEvent={onDeleteLoanCycleEvent}
+          />
+        </>
       )}
 
-      <SimulatorTabContent
-        key={activeAccount.id}
-        state={activeState}
-        todayIso={todayIso}
+      <ApplyLoanCycleModal
+        draft={applyDraft}
+        accounts={accounts}
+        onClose={() => setApplyDraft(null)}
+        onConfirm={onApplyLoanCycle}
       />
     </div>
   );
 }
 
 function SimulatorTabContent({
+  simMode,
+  activeAccount,
   state,
+  loanEvents,
   todayIso,
+  onOpenApplyModal,
+  onDeleteLoanCycleEvent,
 }: {
+  simMode: 'extra' | 'refinance';
+  activeAccount: LoanAccountDescriptor;
   state: CondoLoanState;
+  loanEvents: LoanCycleEvent[];
   todayIso: string;
+  onOpenApplyModal: (draft: ApplyLoanCycleDraft) => void;
+  onDeleteLoanCycleEvent: (eventId: string) => void;
 }) {
   const { theme } = useTheme();
   const reducedMotion = usePrefersReducedMotion();
-  const [simMode, setSimMode] = useState<SimMode>('extra');
+  const [confirmDeleteEventId, setConfirmDeleteEventId] = useState<string | null>(null);
 
   // Extra payment inputs (string-backed so clearing digits doesn't jump to 0)
   const [extraMonthlyText, setExtraMonthlyText] = useState('5000');
@@ -327,34 +439,6 @@ function SimulatorTabContent({
 
   return (
     <div className="space-y-6">
-      {/* Mode Switcher */}
-      <div className="surface-card-warm inline-flex rounded-2xl p-1 text-xs font-semibold">
-        <button
-          type="button"
-          onClick={() => setSimMode('extra')}
-          className={`btn-interactive inline-flex items-center gap-1.5 rounded-xl px-4 py-2 ${
-            simMode === 'extra'
-              ? 'bg-gradient-to-r from-[#3f7660] to-emerald-700 text-white shadow-xs dark:from-emerald-700 dark:to-teal-600'
-              : 'text-stone-600 hover:bg-stone-100 dark:text-slate-300 dark:hover:bg-slate-800'
-          }`}
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          จำลองการโปะเพิ่ม
-        </button>
-        <button
-          type="button"
-          onClick={() => setSimMode('refinance')}
-          className={`btn-interactive inline-flex items-center gap-1.5 rounded-xl px-4 py-2 ${
-            simMode === 'refinance'
-              ? 'bg-gradient-to-r from-[#3f7660] to-emerald-700 text-white shadow-xs dark:from-emerald-700 dark:to-teal-600'
-              : 'text-stone-600 hover:bg-stone-100 dark:text-slate-300 dark:hover:bg-slate-800'
-          }`}
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          เทียบ Refinance vs Retention
-        </button>
-      </div>
-
       {simMode === 'extra' ? (
         <div key="sim-extra" className="animate-tab-enter space-y-6">
           {/* Interactive Sliders Card */}
@@ -1146,10 +1230,156 @@ function SimulatorTabContent({
                       <span>{formatThaiDate(opt.metrics.payoffDate)}</span>
                     </div>
                   </div>
+
+                  {opt.id !== 'stay' && (
+                    <button
+                      type="button"
+                      id={`apply-${opt.id}-btn`}
+                      onClick={() =>
+                        onOpenApplyModal({
+                          actionType: opt.id,
+                          primaryAccountId: activeAccount.id,
+                          atMonth: refiComparison.atMonth,
+                          refinanceDate: refiComparison.refinanceDate,
+                          balanceAtRefinance: refiComparison.balanceAtRefinance,
+                          promoRate:
+                            opt.id === 'retention'
+                              ? Math.max(0, Math.min(30, Number(retentionRateText) || 0))
+                              : Math.max(0, Math.min(30, Number(refiRateText) || 0)),
+                          promoMonths: 36,
+                          postRate: Math.max(
+                            0,
+                            Math.min(30, Number(postRateText) || defaultPostRate)
+                          ),
+                          upfrontFee:
+                            opt.id === 'retention'
+                              ? Math.max(0, Number(retentionFeeText) || 0)
+                              : Math.max(0, Number(refiFeeText) || 0),
+                        })
+                      }
+                      className={`btn-interactive mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold ${
+                        opt.id === 'refinance'
+                          ? 'bg-sky-700 text-white shadow-2xs hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500'
+                          : 'bg-[#3f7660] text-white shadow-2xs hover:bg-[#346451] dark:bg-emerald-700 dark:hover:bg-emerald-600'
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {opt.id === 'retention'
+                        ? 'บันทึกทำ Retention จริงตามแผนนี้'
+                        : 'บันทึกทำ Refinance จริงตามแผนนี้'}
+                    </button>
+                  )}
                 </article>
               );
             })}
           </section>
+
+          {/* Loan Cycles History (Real Retention / Refinance records) */}
+          {loanEvents.length > 0 && (
+            <Reveal delay={40}>
+              <section className="surface-card-warm rounded-2xl p-5 sm:p-6">
+                <div className="flex items-center gap-2">
+                  <History className="h-4.5 w-4.5 text-[#3f7660] dark:text-emerald-400" />
+                  <div>
+                    <h3 className="text-sm font-bold text-stone-900 dark:text-slate-100">
+                      ประวัติการทำ Retention / Refinance ({loanEvents.length} รายการ)
+                    </h3>
+                    <p className="text-[11px] text-stone-500 dark:text-slate-400">
+                      บันทึกทุกรอบการปรับอัตราดอกเบี้ยและย้ายธนาคารไว้ย้อนดูได้ตลอดสัญญา
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 divide-y divide-stone-100 dark:divide-slate-800">
+                  {loanEvents.map((ev) => {
+                    const isRefi = ev.actionType === 'refinance';
+                    const isConfirming = confirmDeleteEventId === ev.id;
+                    return (
+                      <div
+                        key={ev.id}
+                        className="flex flex-col gap-2 py-3.5 first:pt-1 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                isRefi
+                                  ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+                                  : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              }`}
+                            >
+                              {isRefi ? 'Refinance' : 'Retention'}
+                            </span>
+                            <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700 dark:bg-slate-800 dark:text-slate-300">
+                              {ev.accountName}
+                            </span>
+                            {ev.bankName && (
+                              <span className="text-xs font-semibold text-stone-900 dark:text-slate-100">
+                                · {ev.bankName}
+                              </span>
+                            )}
+                            {ev.mrtaRefundChecked && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300">
+                                <ShieldCheck className="h-3 w-3" />
+                                เช็กเวนคืน MRTA แล้ว
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs tabular-nums text-stone-600 dark:text-slate-300">
+                            เริ่มงวดที่ {ev.effectiveFromMonth} ({formatThaiDate(ev.effectiveDate)}) · โปร{' '}
+                            <strong>{formatPercent(ev.promoRate)}</strong> นาน {ev.promoMonths} งวด → หลังโปร{' '}
+                            {formatPercent(ev.postRate)}
+                            {ev.newScheduledPayment && (
+                              <> · ค่างวดใหม่ ฿{formatThb(ev.newScheduledPayment)}/ด.</>
+                            )}
+                          </div>
+                          <div className="text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
+                            ยอดเงินต้น ณ วันปรับสัญญา ฿{formatThb(ev.balanceAtEvent)}
+                            {ev.upfrontFee > 0 && ` · ค่าดำเนินการ ฿${formatThb(ev.upfrontFee)}`}
+                            {ev.note && ` · ${ev.note}`}
+                          </div>
+                        </div>
+
+                        <div className="shrink-0">
+                          {isConfirming ? (
+                            <div className="animate-fade-in flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteLoanCycleEvent(ev.id);
+                                  setConfirmDeleteEventId(null);
+                                }}
+                                className="btn-interactive rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700"
+                              >
+                                ยืนยันลบบันทึก
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteEventId(null)}
+                                className="btn-interactive rounded-lg border border-stone-200 px-2 py-1 text-[11px] text-stone-600 dark:border-slate-700 dark:text-slate-300"
+                              >
+                                ยกเลิก
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteEventId(ev.id)}
+                              aria-label="ลบบันทึกประวัติรอบสัญญา"
+                              title="ลบบันทึกประวัติ (ไม่ย้อนตารางดอกเบี้ย)"
+                              className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            </Reveal>
+          )}
         </div>
       )}
     </div>

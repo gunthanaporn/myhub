@@ -10,16 +10,24 @@ import {
 import type {
   AccountProjectionEntry,
   AdHocPayment,
+  ApplyLoanCycleInput,
   ChartPoint,
+  CondoExpense,
   CondoLoanState,
   DayCountBasis,
   InterestRateTier,
   LoanAccountCategory,
   LoanAccountDescriptor,
   LoanConfig,
+  LoanCycleEvent,
   LoanProjectionResult,
   LoanProjectionSummary,
+  MultiAccountChartPoint,
+  MultiAccountPayoffParams,
+  MultiAccountPayoffResult,
+  MultiAccountStrategyResult,
   PaymentImpactPreview,
+  PayoffStrategyId,
   PortfolioChartPoint,
   PortfolioProjectionResult,
   PortfolioProjectionSummary,
@@ -32,6 +40,7 @@ import type {
   SimulationChartPoint,
   SimulationParams,
   SimulationResult,
+  StrategyAccountPayoff,
   YearlyInterestSummary,
 } from './types.ts';
 
@@ -834,6 +843,7 @@ export function previewPaymentImpact(
         state.config.startDate,
         state.config.rateSchedule
       ),
+      previousPrincipal: 0,
       calculatedInterest: 0,
       unpaidInterestCarryIn: 0,
       totalInterestDue: 0,
@@ -877,6 +887,7 @@ export function previewPaymentImpact(
   return {
     days: row.daysElapsed,
     effectiveAnnualRate: row.annualRate,
+    previousPrincipal: prevBalance,
     calculatedInterest: calc.interest,
     unpaidInterestCarryIn,
     totalInterestDue,
@@ -1166,38 +1177,61 @@ function buildPostMilestoneRateSchedule(
   atMonth: number,
   newPromoRate: number,
   newPromoMonths: number,
-  newPostRate: number
+  newPostRate: number,
+  options?: {
+    promoLabel?: string;
+    postLabel?: string;
+    newScheduledPayment?: number | null;
+    idPrefix?: string;
+  }
 ): InterestRateTier[] {
+  const safeAtMonth = Math.max(1, Math.round(atMonth));
   const before: InterestRateTier[] = [];
   const sorted = [...baseSchedule].sort((a, b) => a.fromMonth - b.fromMonth);
   for (const tier of sorted) {
-    if (tier.fromMonth > atMonth) break;
+    if (tier.fromMonth > safeAtMonth) break;
     before.push({
       ...tier,
       toMonth:
-        tier.toMonth === null || tier.toMonth > atMonth ? atMonth : tier.toMonth,
+        tier.toMonth === null || tier.toMonth > safeAtMonth ? safeAtMonth : tier.toMonth,
     });
   }
+  if (before.length > 0) {
+    before[before.length - 1] = {
+      ...before[before.length - 1],
+      toMonth: safeAtMonth,
+    };
+  }
 
-  const nextStart = atMonth + 1;
+  const nextStart = safeAtMonth + 1;
   const promoLen = Math.max(1, Math.round(newPromoMonths));
   const promoEnd = nextStart + promoLen - 1;
+  const prefix = options?.idPrefix ?? 'refi';
+  const schedOverride =
+    options?.newScheduledPayment !== undefined &&
+    options?.newScheduledPayment !== null &&
+    Number.isFinite(options.newScheduledPayment) &&
+    options.newScheduledPayment > 0
+      ? { scheduledPayment: round2(options.newScheduledPayment) }
+      : {};
 
   return [
     ...before,
     {
-      id: `refi-promo-${nextStart}`,
-      label: `โปรใหม่ (${promoLen} งวด)`,
+      id: `${prefix}-promo-${nextStart}`,
+      label: options?.promoLabel ?? `โปรใหม่ (${promoLen} งวด)`,
       fromMonth: nextStart,
       toMonth: promoEnd,
-      annualRate: Math.max(0, newPromoRate),
+      annualRate: Math.max(0, round2(newPromoRate)),
+      ...schedOverride,
     },
     {
-      id: `refi-post-${promoEnd + 1}`,
-      label: 'หลังหมดโปรใหม่',
+      id: `${prefix}-post-${promoEnd + 1}`,
+      label: options?.postLabel ?? 'หลังหมดโปรใหม่',
       fromMonth: promoEnd + 1,
       toMonth: null,
-      annualRate: Math.max(0, newPostRate),
+      annualRate: Math.max(0, round2(newPostRate)),
+      ...schedOverride,
     },
   ];
 }
@@ -1804,5 +1838,627 @@ export function calculatePortfolioProjection(
     summary,
     chartFullTerm,
     chartFirst36Months,
+  };
+}
+
+interface MultiAccountSimRun {
+  totalInterest: number;
+  totalMonths: number;
+  payoffDate: string;
+  isAmortizationWarning: boolean;
+  balanceByMonth: number[];
+  dateByMonth: string[];
+  payoffOrder: StrategyAccountPayoff[];
+}
+
+function addMonthsToYm(
+  year: number,
+  month1Based: number,
+  delta: number
+): { year: number; month: number; ym: string } {
+  const total = year * 12 + (month1Based - 1) + delta;
+  const y = Math.floor(total / 12);
+  const mo = (total % 12) + 1;
+  return {
+    year: y,
+    month: mo,
+    ym: `${y}-${String(mo).padStart(2, '0')}`,
+  };
+}
+
+function runMultiAccountStrategy(
+  descriptors: LoanAccountDescriptor[],
+  strategy: PayoffStrategyId | 'none',
+  params: MultiAccountPayoffParams
+): MultiAccountSimRun {
+  const extraMonthly = Math.max(0, Number(params.extraMonthly) || 0);
+  const annualLumpSum = Math.max(0, Number(params.annualLumpSum) || 0);
+  const annualLumpSumMonth = Math.min(
+    12,
+    Math.max(1, Math.round(params.annualLumpSumMonth || 12))
+  );
+  const rolloverEnabled = strategy !== 'none' && Boolean(params.rolloverFreedPayment);
+
+  const cursors = descriptors.map((account) => {
+    const basis: DayCountBasis = account.config.dayCountBasis === 'actual' ? 'actual' : '365';
+    const sortedAdHocs = [...account.adHocPayments]
+      .filter((a) => a && a.amount > 0)
+      .sort((a, b) => {
+        if (a.paidDate !== b.paidDate) return a.paidDate < b.paidDate ? -1 : 1;
+        return a.id.localeCompare(b.id);
+      });
+    const firstDue = getInstallmentDueDate(
+      account.config.startDate,
+      account.config.dueDay,
+      1,
+      account.config.firstDueDate
+    );
+    return {
+      account,
+      basis,
+      principal: Math.max(0, Number(account.config.initialLoanAmount) || 0),
+      unpaidInterest: 0,
+      lastDate: account.config.startDate,
+      cumulativeInterest: 0,
+      installmentNumber: 1,
+      adhocs: sortedAdHocs,
+      adhocIdx: 0,
+      firstDue,
+      paidOff: false,
+      paidOffStep: -1,
+      payoffDate: account.config.startDate,
+      payoffMonthIndex: 0,
+      hadUnpaidInstallment: false,
+      virtualInstallment: 1,
+    };
+  });
+
+  const earliestStartDate = cursors.reduce(
+    (min, c) => (c.account.config.startDate < min ? c.account.config.startDate : min),
+    cursors[0]?.account.config.startDate ?? getBangkokTodayIso()
+  );
+  const earliestFirstDue = cursors.reduce(
+    (min, c) => (c.firstDue < min ? c.firstDue : min),
+    cursors[0]?.firstDue ?? earliestStartDate
+  );
+  const firstDueParts = getIsoParts(earliestFirstDue);
+  const originDay = getIsoParts(earliestStartDate).day;
+
+  const totalInitial = round2(cursors.reduce((sum, c) => sum + c.principal, 0));
+  const balanceByMonth: number[] = [totalInitial];
+  const dateByMonth: string[] = [earliestStartDate];
+
+  const applyPaymentToCursor = (
+    c: (typeof cursors)[number],
+    effectiveDate: string,
+    amount: number,
+    actualInterestOverride: number | null | undefined,
+    stepIndex: number
+  ): { maxDue: number; totalPaid: number } => {
+    const periodDate = effectiveDate < c.lastDate ? c.lastDate : effectiveDate;
+    const { interest } = calculatePeriodInterest(
+      c.principal,
+      c.lastDate,
+      periodDate,
+      c.account.config.startDate,
+      c.account.config.rateSchedule,
+      c.basis
+    );
+    const hasOverride =
+      actualInterestOverride !== undefined &&
+      actualInterestOverride !== null &&
+      Number.isFinite(actualInterestOverride) &&
+      actualInterestOverride >= 0;
+    const interestDue = hasOverride
+      ? round2(actualInterestOverride!)
+      : round2(c.unpaidInterest + interest);
+    const maxDue = round2(c.principal + interestDue);
+    const totalPaid = round2(Math.min(Math.max(0, amount), maxDue));
+    const interestPaid = round2(Math.min(totalPaid, interestDue));
+    c.unpaidInterest = round2(Math.max(0, interestDue - interestPaid));
+    const principalPaid = round2(Math.max(0, totalPaid - interestPaid));
+    c.principal = round2(Math.max(0, c.principal - principalPaid));
+    c.cumulativeInterest = round2(c.cumulativeInterest + interestPaid);
+    c.lastDate = periodDate;
+
+    if (c.principal <= EPSILON_PRINCIPAL && !c.paidOff) {
+      c.paidOff = true;
+      c.paidOffStep = stepIndex;
+      c.payoffDate = periodDate;
+      c.payoffMonthIndex = stepIndex;
+    }
+    return { maxDue, totalPaid };
+  };
+
+  let lastStepDate = earliestStartDate;
+
+  for (let m = 1; m <= MAX_SIMULATION_MONTHS; m += 1) {
+    const { year, month, ym } = addMonthsToYm(firstDueParts.year, firstDueParts.month, m - 1);
+    let hasUnpaidInMonth = false;
+    let freedThisMonth = 0;
+    let rolloverPool = 0;
+    let latestEventDateInMonth = '';
+
+    // 1. Run all scheduled & ad-hoc payments whose effective month <= ym
+    for (const c of cursors) {
+      if (c.paidOff && c.hadUnpaidInstallment && c.paidOffStep < m) {
+        if (rolloverEnabled) {
+          rolloverPool = round2(
+            rolloverPool +
+              getScheduledPaymentForInstallment(c.account.config, c.virtualInstallment)
+          );
+        }
+        c.virtualInstallment += 1;
+        continue;
+      }
+
+      while (
+        c.principal > EPSILON_PRINCIPAL &&
+        c.installmentNumber <= MAX_SIMULATION_MONTHS
+      ) {
+        const dueDate = getInstallmentDueDate(
+          c.account.config.startDate,
+          c.account.config.dueDay,
+          c.installmentNumber,
+          c.account.config.firstDueDate
+        );
+        const override = c.account.scheduledPayments[c.installmentNumber];
+        const isPaid = Boolean(override?.isPaid);
+        const schedEffDate = isPaid ? override.paidDate : dueDate;
+
+        if (schedEffDate.slice(0, 7) > ym) {
+          // Still flush any ad-hoc payments that belong in this month before stopping
+          while (
+            c.principal > EPSILON_PRINCIPAL &&
+            c.adhocIdx < c.adhocs.length &&
+            c.adhocs[c.adhocIdx].paidDate.slice(0, 7) <= ym
+          ) {
+            const adhoc = c.adhocs[c.adhocIdx];
+            c.adhocIdx += 1;
+            applyPaymentToCursor(c, adhoc.paidDate, adhoc.amount, adhoc.actualInterestPaid, m);
+            if (adhoc.paidDate > latestEventDateInMonth) {
+              latestEventDateInMonth = adhoc.paidDate;
+            }
+          }
+          break;
+        }
+
+        // Ad-hoc payments strictly earlier than this scheduled installment
+        while (
+          c.principal > EPSILON_PRINCIPAL &&
+          c.adhocIdx < c.adhocs.length &&
+          c.adhocs[c.adhocIdx].paidDate < schedEffDate
+        ) {
+          const adhoc = c.adhocs[c.adhocIdx];
+          c.adhocIdx += 1;
+          applyPaymentToCursor(c, adhoc.paidDate, adhoc.amount, adhoc.actualInterestPaid, m);
+          if (adhoc.paidDate > latestEventDateInMonth) {
+            latestEventDateInMonth = adhoc.paidDate;
+          }
+        }
+
+        if (c.principal <= EPSILON_PRINCIPAL) {
+          break;
+        }
+
+        const scheduledBase = getScheduledPaymentForInstallment(
+          c.account.config,
+          c.installmentNumber
+        );
+
+        if (isPaid) {
+          applyPaymentToCursor(
+            c,
+            schedEffDate,
+            Number(override.totalPaid) || 0,
+            override.actualInterestPaid,
+            m
+          );
+        } else {
+          hasUnpaidInMonth = true;
+          c.hadUnpaidInstallment = true;
+          const res = applyPaymentToCursor(c, schedEffDate, scheduledBase, null, m);
+          if (res.maxDue < scheduledBase) {
+            freedThisMonth = round2(freedThisMonth + (scheduledBase - res.maxDue));
+          }
+        }
+
+        if (schedEffDate > latestEventDateInMonth) {
+          latestEventDateInMonth = schedEffDate;
+        }
+
+        // Same-day ad-hoc payments immediately after scheduled installment
+        while (
+          c.principal > EPSILON_PRINCIPAL &&
+          c.adhocIdx < c.adhocs.length &&
+          c.adhocs[c.adhocIdx].paidDate <= schedEffDate
+        ) {
+          const adhoc = c.adhocs[c.adhocIdx];
+          c.adhocIdx += 1;
+          applyPaymentToCursor(c, adhoc.paidDate, adhoc.amount, adhoc.actualInterestPaid, m);
+          if (adhoc.paidDate > latestEventDateInMonth) {
+            latestEventDateInMonth = adhoc.paidDate;
+          }
+        }
+
+        c.installmentNumber += 1;
+        c.virtualInstallment = c.installmentNumber;
+      }
+    }
+
+    // 2. Allocate monthly extra budget + annual lump sum + freed rollover according to strategy
+    if (strategy !== 'none' && hasUnpaidInMonth) {
+      const lumpSum = annualLumpSum > 0 && month === annualLumpSumMonth ? annualLumpSum : 0;
+      let extraPool = round2(
+        extraMonthly + lumpSum + (rolloverEnabled ? rolloverPool + freedThisMonth : 0)
+      );
+
+      while (extraPool > 0.01) {
+        const candidates = cursors.filter(
+          (c) =>
+            c.principal > EPSILON_PRINCIPAL &&
+            c.account.config.startDate.slice(0, 7) <= ym &&
+            c.hadUnpaidInstallment
+        );
+        if (candidates.length === 0) break;
+
+        candidates.sort((a, b) => {
+          const rateA = getAnnualRateAtDate(
+            a.lastDate,
+            a.account.config.startDate,
+            a.account.config.rateSchedule
+          );
+          const rateB = getAnnualRateAtDate(
+            b.lastDate,
+            b.account.config.startDate,
+            b.account.config.rateSchedule
+          );
+
+          if (strategy === 'avalanche') {
+            if (Math.abs(rateB - rateA) > 0.0001) return rateB - rateA;
+            if (Math.abs(a.principal - b.principal) > 0.01) return a.principal - b.principal;
+            return a.account.category === 'main' ? 1 : -1;
+          }
+          if (strategy === 'snowball') {
+            if (Math.abs(a.principal - b.principal) > 0.01) return a.principal - b.principal;
+            return rateB - rateA;
+          }
+          // strategy === 'main_first'
+          const aMain = a.account.id === MAIN_LOAN_ACCOUNT_ID ? 0 : 1;
+          const bMain = b.account.id === MAIN_LOAN_ACCOUNT_ID ? 0 : 1;
+          if (aMain !== bMain) return aMain - bMain;
+          if (Math.abs(rateB - rateA) > 0.0001) return rateB - rateA;
+          return a.principal - b.principal;
+        });
+
+        const target = candidates[0];
+        const maxPay = round2(target.principal + target.unpaidInterest);
+        const applied = round2(Math.min(extraPool, maxPay));
+        const intPay = round2(Math.min(applied, target.unpaidInterest));
+        target.unpaidInterest = round2(Math.max(0, target.unpaidInterest - intPay));
+        const prinPay = round2(Math.max(0, applied - intPay));
+        target.principal = round2(Math.max(0, target.principal - prinPay));
+        target.cumulativeInterest = round2(target.cumulativeInterest + intPay);
+        extraPool = round2(extraPool - applied);
+
+        if (target.principal <= EPSILON_PRINCIPAL && !target.paidOff) {
+          target.paidOff = true;
+          target.paidOffStep = m;
+          target.payoffDate = target.lastDate;
+          target.payoffMonthIndex = m;
+        }
+      }
+    }
+
+    const totalRemaining = round2(cursors.reduce((sum, c) => sum + c.principal, 0));
+    const stepDate =
+      latestEventDateInMonth || addMonthsClamped(year, month, originDay, 0);
+    lastStepDate = stepDate;
+    balanceByMonth.push(totalRemaining);
+    dateByMonth.push(stepDate);
+
+    const allDone = cursors.every(
+      (c) => c.principal <= EPSILON_PRINCIPAL && c.account.config.startDate.slice(0, 7) <= ym
+    );
+    if (allDone) break;
+  }
+
+  const totalInterest = round2(
+    cursors.reduce((sum, c) => sum + c.cumulativeInterest, 0)
+  );
+  const isAmortizationWarning = cursors.some((c) => c.principal > EPSILON_PRINCIPAL);
+  const payoffDate = cursors.reduce(
+    (max, c) => (c.payoffDate > max ? c.payoffDate : max),
+    lastStepDate
+  );
+
+  const payoffOrder: StrategyAccountPayoff[] = cursors
+    .map((c) => ({
+      accountId: c.account.id,
+      accountName: c.account.name,
+      category: c.account.category,
+      payoffDate: c.paidOff ? c.payoffDate : lastStepDate,
+      payoffMonthIndex: c.paidOff ? c.payoffMonthIndex : balanceByMonth.length - 1,
+      totalInterest: c.cumulativeInterest,
+    }))
+    .sort((a, b) => {
+      if (a.payoffMonthIndex !== b.payoffMonthIndex) {
+        return a.payoffMonthIndex - b.payoffMonthIndex;
+      }
+      return a.payoffDate < b.payoffDate ? -1 : a.payoffDate > b.payoffDate ? 1 : 0;
+    });
+
+  return {
+    totalInterest,
+    totalMonths: Math.max(0, balanceByMonth.length - 1),
+    payoffDate,
+    isAmortizationWarning,
+    balanceByMonth,
+    dateByMonth,
+    payoffOrder,
+  };
+}
+
+export function simulateMultiAccountPayoff(
+  state: CondoLoanState,
+  params: MultiAccountPayoffParams,
+  todayIso?: string
+): MultiAccountPayoffResult {
+  // Keep todayIso available for future extensions / consistent signature
+  void todayIso;
+  const descriptors = getAllLoanAccounts(state);
+  const currentRun = runMultiAccountStrategy(descriptors, 'none', {
+    extraMonthly: 0,
+    annualLumpSum: 0,
+    annualLumpSumMonth: params.annualLumpSumMonth,
+    rolloverFreedPayment: false,
+  });
+  const avalancheRun = runMultiAccountStrategy(descriptors, 'avalanche', params);
+  const snowballRun = runMultiAccountStrategy(descriptors, 'snowball', params);
+  const mainFirstRun = runMultiAccountStrategy(descriptors, 'main_first', params);
+
+  const buildResult = (
+    strategy: PayoffStrategyId,
+    run: MultiAccountSimRun
+  ): MultiAccountStrategyResult => {
+    const firstCleared = run.payoffOrder[0] ?? null;
+    return {
+      strategy,
+      totalInterest: run.totalInterest,
+      interestSavedVsCurrent: Math.max(
+        0,
+        round2(currentRun.totalInterest - run.totalInterest)
+      ),
+      totalMonths: run.totalMonths,
+      monthsSavedVsCurrent: Math.max(0, currentRun.totalMonths - run.totalMonths),
+      payoffDate: run.payoffDate,
+      firstAccountClearedDate: firstCleared?.payoffDate ?? null,
+      firstAccountClearedName: firstCleared?.accountName ?? null,
+      isAmortizationWarning: run.isAmortizationWarning,
+      payoffOrder: run.payoffOrder,
+    };
+  };
+
+  const avalanche = buildResult('avalanche', avalancheRun);
+  const snowball = buildResult('snowball', snowballRun);
+  const mainFirst = buildResult('main_first', mainFirstRun);
+
+  const ranked = [avalanche, snowball, mainFirst].sort((a, b) => {
+    if (Math.abs(a.totalInterest - b.totalInterest) > 1) {
+      return a.totalInterest - b.totalInterest;
+    }
+    if (a.totalMonths !== b.totalMonths) return a.totalMonths - b.totalMonths;
+    const order: Record<PayoffStrategyId, number> = {
+      avalanche: 0,
+      snowball: 1,
+      main_first: 2,
+    };
+    return order[a.strategy] - order[b.strategy];
+  });
+  const recommended = ranked[0].strategy;
+
+  // Build unified sampled chart series comparing Current vs Avalanche vs Snowball vs Main-First
+  const maxMonths = Math.max(
+    currentRun.totalMonths,
+    avalancheRun.totalMonths,
+    snowballRun.totalMonths,
+    mainFirstRun.totalMonths
+  );
+  const earliestStartDate = descriptors.reduce(
+    (min, acc) => (acc.config.startDate < min ? acc.config.startDate : min),
+    state.config.startDate
+  );
+  const { year: startYear, month: startMonth, day: startDay } = getIsoParts(earliestStartDate);
+  const step = maxMonths > 180 ? 12 : 6;
+  const indices = new Set<number>([
+    0,
+    maxMonths,
+    currentRun.totalMonths,
+    avalancheRun.totalMonths,
+    snowballRun.totalMonths,
+    mainFirstRun.totalMonths,
+  ]);
+  for (const acc of avalancheRun.payoffOrder) {
+    if (acc.payoffMonthIndex <= maxMonths) indices.add(acc.payoffMonthIndex);
+  }
+  for (const acc of snowballRun.payoffOrder) {
+    if (acc.payoffMonthIndex <= maxMonths) indices.add(acc.payoffMonthIndex);
+  }
+  for (let m = step; m < maxMonths; m += step) {
+    indices.add(m);
+  }
+
+  const chartSeries: MultiAccountChartPoint[] = Array.from(indices)
+    .sort((a, b) => a - b)
+    .map((m) => {
+      const date =
+        m === 0
+          ? earliestStartDate
+          : currentRun.dateByMonth[m] ??
+            avalancheRun.dateByMonth[m] ??
+            addMonthsClamped(startYear, startMonth, startDay, m);
+      return {
+        monthIndex: m,
+        label: m === 0 ? 'เริ่มกู้' : `งวด ${m}`,
+        date,
+        currentBalance: Math.round(
+          m < currentRun.balanceByMonth.length ? currentRun.balanceByMonth[m] : 0
+        ),
+        avalancheBalance: Math.round(
+          m < avalancheRun.balanceByMonth.length ? avalancheRun.balanceByMonth[m] : 0
+        ),
+        snowballBalance: Math.round(
+          m < snowballRun.balanceByMonth.length ? snowballRun.balanceByMonth[m] : 0
+        ),
+        mainFirstBalance: Math.round(
+          m < mainFirstRun.balanceByMonth.length ? mainFirstRun.balanceByMonth[m] : 0
+        ),
+      };
+    });
+
+  return {
+    currentTotalInterest: currentRun.totalInterest,
+    currentPayoffDate: currentRun.payoffDate,
+    currentTotalMonths: currentRun.totalMonths,
+    avalanche,
+    snowball,
+    mainFirst,
+    recommended,
+    chartSeries,
+  };
+}
+
+export function applyLoanCycleAction(
+  state: CondoLoanState,
+  input: ApplyLoanCycleInput,
+  todayIso?: string
+): CondoLoanState {
+  const today = todayIso ?? getBangkokTodayIso();
+  const atMonth = Math.max(1, Math.min(600, Math.round(input.atMonth)));
+  const promoMonths = Math.max(1, Math.min(600, Math.round(input.promoMonths)));
+  const promoRate = Math.max(0, Math.min(30, round2(input.promoRate)));
+  const postRate = Math.max(0, Math.min(30, round2(input.postRate)));
+  const upfrontFee = Math.max(0, round2(input.upfrontFee));
+  const bankName = input.bankName?.trim().slice(0, 80) || '';
+  const note = input.note?.trim().slice(0, 300) || '';
+  const newScheduledPayment =
+    input.newScheduledPayment !== undefined &&
+    input.newScheduledPayment !== null &&
+    Number.isFinite(input.newScheduledPayment) &&
+    input.newScheduledPayment > 0
+      ? round2(input.newScheduledPayment)
+      : null;
+
+  const targetIds = Array.from(new Set(input.accountIds)).filter((id) =>
+    id === MAIN_LOAN_ACCOUNT_ID
+      ? true
+      : (state.subLoans ?? []).some((s) => s.id === id)
+  );
+  if (targetIds.length === 0) return state;
+
+  const actionLabel = input.actionType === 'refinance' ? 'Refinance' : 'Retention';
+  const bankTag = bankName ? ` (${bankName})` : '';
+  const promoLabel = `${actionLabel}${bankTag} โปร ${promoMonths} งวด`;
+  const postLabel = `หลังหมดโปร ${actionLabel}`;
+  const idPrefix = `${input.actionType}-${Date.now()}`;
+  const createdAt = new Date().toISOString();
+
+  let nextMainConfig = state.config;
+  let nextSubLoans = state.subLoans ? state.subLoans.map((s) => ({ ...s })) : undefined;
+  const newEvents: LoanCycleEvent[] = [];
+  let primaryEffectiveDate = today;
+
+  targetIds.forEach((accountId, idx) => {
+    const accountState = toAccountLoanState(state, accountId);
+    if (!accountState) return;
+
+    const run = runCombinedTimeline(accountState, { todayIso: today });
+    const balanceAtEvent =
+      atMonth < run.balanceByMonth.length ? run.balanceByMonth[atMonth] : 0;
+    const { year, month, day } = getIsoParts(accountState.config.startDate);
+    const effectiveDate =
+      run.dateByMonth[atMonth] ?? addMonthsClamped(year, month, day, atMonth);
+    if (idx === 0) primaryEffectiveDate = effectiveDate;
+
+    const nextSchedule = buildPostMilestoneRateSchedule(
+      accountState.config.rateSchedule,
+      atMonth,
+      promoRate,
+      promoMonths,
+      postRate,
+      {
+        promoLabel,
+        postLabel,
+        newScheduledPayment,
+        idPrefix: `${idPrefix}-${idx}`,
+      }
+    );
+
+    const nextMilestone = Math.min(600, atMonth + promoMonths);
+    const updatedConfig: LoanConfig = {
+      ...accountState.config,
+      refinanceMilestoneMonths: nextMilestone,
+      rateSchedule: nextSchedule,
+    };
+
+    let accountName = 'สินเชื่อคอนโดหลัก';
+    if (accountId === MAIN_LOAN_ACCOUNT_ID) {
+      nextMainConfig = updatedConfig;
+    } else if (nextSubLoans) {
+      nextSubLoans = nextSubLoans.map((s) => {
+        if (s.id !== accountId) return s;
+        accountName = s.name;
+        return {
+          ...s,
+          config: updatedConfig,
+        };
+      });
+    }
+
+    newEvents.push({
+      id: `cycle-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      actionType: input.actionType,
+      accountId,
+      accountName,
+      effectiveFromMonth: atMonth + 1,
+      effectiveDate,
+      balanceAtEvent: round2(balanceAtEvent),
+      ...(bankName ? { bankName } : {}),
+      promoRate,
+      promoMonths,
+      postRate,
+      upfrontFee: idx === 0 ? upfrontFee : 0,
+      ...(newScheduledPayment ? { newScheduledPayment } : {}),
+      ...(input.actionType === 'refinance' && input.mrtaRefundChecked !== undefined
+        ? { mrtaRefundChecked: Boolean(input.mrtaRefundChecked) }
+        : {}),
+      note,
+      createdAt,
+    });
+  });
+
+  let nextExpenses = state.expenses;
+  if (input.recordFeeAsExpense && upfrontFee > 0) {
+    const expenseEntry: CondoExpense = {
+      id: `exp-cycle-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      date: primaryEffectiveDate,
+      category: 'other',
+      title: `${
+        input.actionType === 'refinance' ? 'ค่าใช้จ่าย Refinance' : 'ค่าธรรมเนียม Retention'
+      }${bankTag}`,
+      amount: upfrontFee,
+      note:
+        note ||
+        `บันทึกอัตโนมัติจากการทำ ${actionLabel} งวดที่ ${atMonth + 1} (โปร ${promoRate}% นาน ${promoMonths} งวด)`,
+    };
+    nextExpenses = [expenseEntry, ...state.expenses];
+  }
+
+  return {
+    ...state,
+    config: nextMainConfig,
+    ...(nextSubLoans ? { subLoans: nextSubLoans } : {}),
+    loanEvents: [...newEvents, ...(state.loanEvents ?? [])],
+    expenses: nextExpenses,
   };
 }

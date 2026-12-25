@@ -7,6 +7,8 @@ import type {
   ExpenseCategory,
   InterestRateTier,
   LoanConfig,
+  LoanCycleActionType,
+  LoanCycleEvent,
   PortfolioScheduleRow,
   ScheduledPaymentOverride,
   ScheduleRow,
@@ -407,6 +409,98 @@ function normalizeSubLoansRaw(raw: unknown, condoName: string): SubLoanAccount[]
   return subLoans;
 }
 
+const VALID_CYCLE_ACTIONS = new Set<LoanCycleActionType>(['retention', 'refinance']);
+
+function normalizeLoanEventsRaw(raw: unknown): LoanCycleEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const events: LoanCycleEvent[] = [];
+  for (let i = 0; i < raw.length && events.length < 50; i += 1) {
+    const item = raw[i] as Record<string, unknown>;
+    if (!item || typeof item !== 'object') continue;
+    const rawAction = String(item.actionType ?? '') as LoanCycleActionType;
+    if (!VALID_CYCLE_ACTIONS.has(rawAction)) continue;
+
+    const accountId =
+      typeof item.accountId === 'string' && item.accountId.trim()
+        ? item.accountId.trim().slice(0, 64)
+        : 'main';
+    const accountName =
+      typeof item.accountName === 'string' && item.accountName.trim()
+        ? item.accountName.trim().slice(0, 100)
+        : 'สินเชื่อคอนโดหลัก';
+    const effectiveFromMonth = Math.round(Number(item.effectiveFromMonth));
+    const effectiveDate =
+      typeof item.effectiveDate === 'string' ? item.effectiveDate.trim() : '';
+    const balanceAtEvent = Number(item.balanceAtEvent);
+    const promoRate = Number(item.promoRate);
+    const promoMonths = Math.round(Number(item.promoMonths));
+    const postRate = Number(item.postRate);
+    const upfrontFee = Number(item.upfrontFee ?? 0);
+
+    if (
+      !isFiniteNumber(effectiveFromMonth) ||
+      effectiveFromMonth < 1 ||
+      effectiveFromMonth > 720 ||
+      !isValidIsoDate(effectiveDate) ||
+      !isFiniteNumber(balanceAtEvent) ||
+      balanceAtEvent < 0 ||
+      !isFiniteNumber(promoRate) ||
+      promoRate < 0 ||
+      promoRate > 30 ||
+      !isFiniteNumber(promoMonths) ||
+      promoMonths < 1 ||
+      promoMonths > 600 ||
+      !isFiniteNumber(postRate) ||
+      postRate < 0 ||
+      postRate > 30 ||
+      !isFiniteNumber(upfrontFee) ||
+      upfrontFee < 0
+    ) {
+      continue;
+    }
+
+    const rawNewPayment =
+      item.newScheduledPayment === null ||
+      item.newScheduledPayment === undefined ||
+      item.newScheduledPayment === ''
+        ? null
+        : Number(item.newScheduledPayment);
+
+    const entry: LoanCycleEvent = {
+      id:
+        typeof item.id === 'string' && item.id.trim()
+          ? item.id.trim().slice(0, 64)
+          : `cycle-${i + 1}`,
+      actionType: rawAction,
+      accountId,
+      accountName,
+      effectiveFromMonth,
+      effectiveDate,
+      balanceAtEvent: Math.round(balanceAtEvent * 100) / 100,
+      ...(typeof item.bankName === 'string' && item.bankName.trim()
+        ? { bankName: item.bankName.trim().slice(0, 80) }
+        : {}),
+      promoRate: Math.round(promoRate * 100) / 100,
+      promoMonths,
+      postRate: Math.round(postRate * 100) / 100,
+      upfrontFee: Math.round(upfrontFee * 100) / 100,
+      ...(rawNewPayment !== null && isFiniteNumber(rawNewPayment) && rawNewPayment > 0
+        ? { newScheduledPayment: Math.round(rawNewPayment * 100) / 100 }
+        : {}),
+      ...(item.mrtaRefundChecked !== undefined
+        ? { mrtaRefundChecked: Boolean(item.mrtaRefundChecked) }
+        : {}),
+      note: typeof item.note === 'string' ? item.note.slice(0, 300) : '',
+      createdAt:
+        typeof item.createdAt === 'string' && item.createdAt.trim()
+          ? item.createdAt
+          : new Date().toISOString(),
+    };
+    events.push(entry);
+  }
+  return events;
+}
+
 export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -419,6 +513,7 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
   const scheduledPayments = normalizeScheduledPaymentsRaw(obj.scheduledPayments);
   const adHocPayments = normalizeAdHocPaymentsRaw(obj.adHocPayments);
   const subLoans = normalizeSubLoansRaw(obj.subLoans, config.condoName);
+  const loanEvents = normalizeLoanEventsRaw(obj.loanEvents);
 
   // Expenses
   const expenses: CondoExpense[] = [];
@@ -473,6 +568,7 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
     scheduledPayments,
     adHocPayments,
     ...(subLoans.length > 0 ? { subLoans } : {}),
+    ...(loanEvents.length > 0 ? { loanEvents } : {}),
     expenses,
     updatedAt:
       typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
@@ -498,7 +594,7 @@ export interface LoanWorkspaceDbRow {
 
 /**
  * Deserializes a `condoloan.loan_workspaces` row into a normalized `CondoLoanState`.
- * Reads optional extended metadata (`firstDueDate`, `dayCountBasis`, `subLoans`) stored
+ * Reads optional extended metadata (`firstDueDate`, `dayCountBasis`, `subLoans`, `loanEvents`) stored
  * backwards-compatibly inside `scheduled_payments.__configMeta` so no SQL migration is required.
  */
 export function deserializeLoanWorkspaceRow(
@@ -531,6 +627,7 @@ export function deserializeLoanWorkspaceRow(
     scheduledPayments: data.scheduled_payments,
     adHocPayments: data.ad_hoc_payments,
     subLoans: meta && Array.isArray(meta.subLoans) ? meta.subLoans : undefined,
+    loanEvents: meta && Array.isArray(meta.loanEvents) ? meta.loanEvents : undefined,
     expenses: data.expenses,
     updatedAt: String(data.updated_at ?? new Date().toISOString()),
   });
@@ -538,7 +635,7 @@ export function deserializeLoanWorkspaceRow(
 
 /**
  * Serializes `CondoLoanState` into an upsert payload for `condoloan.loan_workspaces`.
- * Packs optional `firstDueDate`, `dayCountBasis`, and `subLoans` into `scheduled_payments.__configMeta`
+ * Packs optional `firstDueDate`, `dayCountBasis`, `subLoans`, and `loanEvents` into `scheduled_payments.__configMeta`
  * for zero-migration backwards compatibility with existing Supabase schemas.
  */
 export function serializeLoanWorkspaceRow(
@@ -549,15 +646,18 @@ export function serializeLoanWorkspaceRow(
     ...state.scheduledPayments,
   };
   const hasSubLoans = Array.isArray(state.subLoans) && state.subLoans.length > 0;
+  const hasLoanEvents = Array.isArray(state.loanEvents) && state.loanEvents.length > 0;
   if (
     state.config.firstDueDate ||
     state.config.dayCountBasis === 'actual' ||
-    hasSubLoans
+    hasSubLoans ||
+    hasLoanEvents
   ) {
     scheduledPaymentsPayload[CONFIG_META_KEY] = {
       ...(state.config.firstDueDate ? { firstDueDate: state.config.firstDueDate } : {}),
       ...(state.config.dayCountBasis ? { dayCountBasis: state.config.dayCountBasis } : {}),
       ...(hasSubLoans ? { subLoans: state.subLoans } : {}),
+      ...(hasLoanEvents ? { loanEvents: state.loanEvents } : {}),
     };
   }
 

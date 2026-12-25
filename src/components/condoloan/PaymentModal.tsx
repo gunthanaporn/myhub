@@ -143,6 +143,8 @@ function PaymentModalContent({
     return String(target.existing?.amount ?? 20_000);
   });
 
+  const [reconcileMode, setReconcileMode] = useState<'interest' | 'balance'>('interest');
+
   const [actualInterestInput, setActualInterestInput] = useState(() => {
     if (target.mode === 'scheduled') {
       const val = existingScheduledOverride?.actualInterestPaid;
@@ -151,6 +153,8 @@ function PaymentModalContent({
     const val = target.existing?.actualInterestPaid;
     return val !== undefined && val !== null ? String(val) : '';
   });
+
+  const [bankBalanceInput, setBankBalanceInput] = useState('');
 
   const [note, setNote] = useState(() => {
     if (target.mode === 'scheduled') return target.row.note ?? '';
@@ -169,18 +173,129 @@ function PaymentModalContent({
   }, [onClose]);
 
   const parsedAmount = Number(amountInput);
-  const hasInterestOverrideInput = actualInterestInput.trim() !== '';
-  const parsedActualInterest = hasInterestOverrideInput
-    ? Number(actualInterestInput)
-    : null;
-  const validActualInterest =
-    parsedActualInterest !== null &&
-    Number.isFinite(parsedActualInterest) &&
-    parsedActualInterest >= 0
-      ? round2(parsedActualInterest)
-      : null;
+
+  // Compute baseline preview (without interest override) to obtain exact previousPrincipal before this event
+  const basePreview = useMemo(() => {
+    if (!isValidIsoDate(paidDate) || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return null;
+    }
+    if (target.mode === 'scheduled' && target.row.installmentNumber !== null) {
+      return previewPaymentImpact(
+        accountState,
+        {
+          mode: 'scheduled',
+          installmentNumber: target.row.installmentNumber,
+          paidDate,
+          totalPaid: parsedAmount,
+          actualInterestPaid: null,
+        },
+        todayIso
+      );
+    }
+    if (target.mode === 'adhoc') {
+      return previewPaymentImpact(
+        accountState,
+        {
+          mode: 'adhoc',
+          existingId: target.existing?.id,
+          paidDate,
+          amount: parsedAmount,
+          actualInterestPaid: null,
+        },
+        todayIso
+      );
+    }
+    return null;
+  }, [target, accountState, todayIso, paidDate, parsedAmount]);
+
+  const reconciliation = useMemo(() => {
+    if (reconcileMode === 'interest') {
+      const trimmed = actualInterestInput.trim();
+      if (!trimmed) {
+        return {
+          hasOverride: false,
+          validActualInterest: null as number | null,
+          impliedPrincipal: null as number | null,
+          error: null as string | null,
+        };
+      }
+      const num = Number(trimmed);
+      if (!Number.isFinite(num) || num < 0) {
+        return {
+          hasOverride: true,
+          validActualInterest: null,
+          impliedPrincipal: null,
+          error: 'ยอดดอกเบี้ยตามใบเสร็จต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป',
+        };
+      }
+      return {
+        hasOverride: true,
+        validActualInterest: round2(num),
+        impliedPrincipal: null,
+        error: null,
+      };
+    }
+
+    // Quick Balance Reconcile mode: compute implied bank interest from latest remaining principal in bank app
+    const trimmedBal = bankBalanceInput.trim();
+    if (!trimmedBal) {
+      return {
+        hasOverride: false,
+        validActualInterest: null as number | null,
+        impliedPrincipal: null as number | null,
+        error: null as string | null,
+      };
+    }
+    const targetBal = Number(trimmedBal);
+    if (!Number.isFinite(targetBal) || targetBal < 0) {
+      return {
+        hasOverride: true,
+        validActualInterest: null,
+        impliedPrincipal: null,
+        error: 'ยอดเงินต้นคงเหลือตามแอปธนาคารต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป',
+      };
+    }
+    if (!basePreview || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return {
+        hasOverride: true,
+        validActualInterest: null,
+        impliedPrincipal: null,
+        error: null,
+      };
+    }
+
+    const prevBal = basePreview.previousPrincipal;
+    if (targetBal > prevBal + 0.005) {
+      return {
+        hasOverride: true,
+        validActualInterest: null,
+        impliedPrincipal: null,
+        error: `ยอดคงเหลือตามแอปต้องไม่สูงกว่าเงินต้นก่อนจ่าย (฿${formatThb(prevBal, 2)})`,
+      };
+    }
+    const impliedPrincipal = round2(Math.max(0, prevBal - targetBal));
+    const impliedInterest = round2(parsedAmount - impliedPrincipal);
+    if (impliedInterest < -0.005) {
+      return {
+        hasOverride: true,
+        validActualInterest: null,
+        impliedPrincipal,
+        error: `เงินต้นลดลง (฿${formatThb(impliedPrincipal, 2)}) มากกว่ายอดที่จ่ายครั้งนี้ (฿${formatThb(parsedAmount, 2)}) กรุณาตรวจสอบตัวเลข`,
+      };
+    }
+
+    return {
+      hasOverride: true,
+      validActualInterest: Math.max(0, impliedInterest),
+      impliedPrincipal,
+      error: null,
+    };
+  }, [reconcileMode, actualInterestInput, bankBalanceInput, basePreview, parsedAmount]);
+
+  const validActualInterest = reconciliation.validActualInterest;
 
   const preview = useMemo(() => {
+    if (validActualInterest === null) return basePreview;
     if (!isValidIsoDate(paidDate) || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       return null;
     }
@@ -211,7 +326,7 @@ function PaymentModalContent({
       );
     }
     return null;
-  }, [target, accountState, todayIso, paidDate, parsedAmount, validActualInterest]);
+  }, [basePreview, validActualInterest, target, accountState, todayIso, paidDate, parsedAmount]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -231,13 +346,8 @@ function PaymentModalContent({
       setErrorMsg('กรุณาระบุจำนวนเงินที่มากกว่า 0 บาท');
       return;
     }
-    if (
-      hasInterestOverrideInput &&
-      (parsedActualInterest === null ||
-        !Number.isFinite(parsedActualInterest) ||
-        parsedActualInterest < 0)
-    ) {
-      setErrorMsg('ยอดดอกเบี้ยตามใบเสร็จต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป');
+    if (reconciliation.error) {
+      setErrorMsg(reconciliation.error);
       return;
     }
 
@@ -341,6 +451,7 @@ function PaymentModalContent({
                       type="button"
                       onClick={() => {
                         setSelectedAccountId(acc.id);
+                        setBankBalanceInput('');
                         setErrorMsg(null);
                       }}
                       className={`btn-interactive inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
@@ -428,43 +539,125 @@ function PaymentModalContent({
             ))}
           </div>
 
-          {/* Bank Receipt Actual Interest Override (Reconciliation) */}
+          {/* Bank Reconciliation: By Receipt Interest OR Quick Balance Reconcile */}
           <div className="rounded-xl border border-stone-200/80 bg-stone-50/50 p-3 dark:border-slate-800 dark:bg-slate-950/40">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="modal-actual-interest"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700 dark:text-slate-300"
-              >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700 dark:text-slate-300">
                 <ReceiptText className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                ดอกเบี้ยจริงตามใบเสร็จธนาคาร (ไม่บังคับ)
-              </label>
-              {hasInterestOverrideInput && (
+                ปรับยอดให้ตรงธนาคาร (ไม่บังคับ)
+              </span>
+              {reconciliation.hasOverride && (
                 <button
                   type="button"
-                  onClick={() => setActualInterestInput('')}
+                  onClick={() => {
+                    setActualInterestInput('');
+                    setBankBalanceInput('');
+                  }}
                   className="text-[11px] font-medium text-stone-500 underline transition hover:text-stone-800 dark:text-slate-400"
                 >
                   ใช้สูตรอัตโนมัติ
                 </button>
               )}
             </div>
-            <input
-              id="modal-actual-interest"
-              type="number"
-              step="0.01"
-              min="0"
-              placeholder={
-                preview
-                  ? `เว้นว่างเพื่อคำนวณอัตโนมัติ (฿${formatThb(preview.calculatedInterest, 2)})`
-                  : 'เว้นว่างเพื่อคำนวณอัตโนมัติตามจำนวนวัน'
-              }
-              value={actualInterestInput}
-              onChange={(e) => setActualInterestInput(e.target.value)}
-              className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-            />
-            <p className="mt-1 text-[11px] text-stone-400 dark:text-slate-500">
-              ใช้เมื่อยอดตัดดอกเบี้ยในใบเสร็จธนาคารต่างจากสูตรเล็กน้อย (เช่น วันหยุดธนาคาร / MRR ปรับ) เพื่อให้ยอดเงินต้นตรงกับธนาคาร 100%
-            </p>
+
+            {/* 2-Mode Toggle */}
+            <div className="mt-2 inline-flex w-full rounded-lg bg-stone-200/60 p-0.5 text-[11px] font-semibold dark:bg-slate-800">
+              <button
+                type="button"
+                id="reconcile-mode-interest"
+                onClick={() => {
+                  if (reconcileMode === 'balance' && validActualInterest !== null) {
+                    setActualInterestInput(String(validActualInterest));
+                  }
+                  setReconcileMode('interest');
+                }}
+                className={`btn-interactive flex-1 rounded-md px-2.5 py-1.5 ${
+                  reconcileMode === 'interest'
+                    ? 'bg-white text-stone-900 shadow-2xs dark:bg-slate-700 dark:text-slate-100'
+                    : 'text-stone-500 hover:text-stone-800 dark:text-slate-400'
+                }`}
+              >
+                กรอกดอกเบี้ยตามใบเสร็จ
+              </button>
+              <button
+                type="button"
+                id="reconcile-mode-balance"
+                onClick={() => {
+                  if (
+                    reconcileMode === 'interest' &&
+                    actualInterestInput.trim() !== '' &&
+                    preview
+                  ) {
+                    setBankBalanceInput(String(preview.remainingPrincipal));
+                  }
+                  setReconcileMode('balance');
+                }}
+                className={`btn-interactive flex-1 rounded-md px-2.5 py-1.5 ${
+                  reconcileMode === 'balance'
+                    ? 'bg-white text-stone-900 shadow-2xs dark:bg-slate-700 dark:text-slate-100'
+                    : 'text-stone-500 hover:text-stone-800 dark:text-slate-400'
+                }`}
+              >
+                กรอกเงินต้นคงเหลือตามแอปธนาคาร
+              </button>
+            </div>
+
+            {reconcileMode === 'interest' ? (
+              <div className="mt-2">
+                <input
+                  id="modal-actual-interest"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder={
+                    basePreview
+                      ? `เว้นว่างเพื่อคำนวณอัตโนมัติ (฿${formatThb(basePreview.calculatedInterest, 2)})`
+                      : 'เว้นว่างเพื่อคำนวณอัตโนมัติตามจำนวนวัน'
+                  }
+                  value={actualInterestInput}
+                  onChange={(e) => setActualInterestInput(e.target.value)}
+                  className="input-smooth w-full rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                />
+                <p className="mt-1 text-[11px] text-stone-400 dark:text-slate-500">
+                  ระบุยอดตัดดอกเบี้ยจากใบเสร็จธนาคาร เพื่อให้ยอดเงินต้นตรงกับธนาคาร 100%
+                </p>
+              </div>
+            ) : (
+              <div className="mt-2 space-y-1.5">
+                <input
+                  id="modal-bank-balance"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder={
+                    basePreview
+                      ? `กรอกยอดเงินต้นคงเหลือในแอปธนาคาร (สูตรคาดว่า ฿${formatThb(basePreview.remainingPrincipal, 2)})`
+                      : 'กรอกยอดเงินต้นคงเหลือล่าสุดในแอปธนาคาร'
+                  }
+                  value={bankBalanceInput}
+                  onChange={(e) => setBankBalanceInput(e.target.value)}
+                  className="input-smooth w-full rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                />
+                {basePreview && (
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
+                    <span>เงินต้นก่อนจ่ายงวดนี้: ฿{formatThb(basePreview.previousPrincipal, 2)}</span>
+                    {validActualInterest !== null && !reconciliation.error && (
+                      <span className="font-semibold text-amber-700 dark:text-amber-300">
+                        คำนวณย้อนกลับ → ดอกเบี้ยจริง ฿{formatThb(validActualInterest, 2)}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {reconciliation.error && (
+                  <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                    {reconciliation.error}
+                  </p>
+                )}
+                <p className="text-[11px] text-stone-400 dark:text-slate-500">
+                  กรอกแค่ยอดคงเหลือล่าสุดที่เห็นในแอปธนาคาร ระบบจะคำนวณย้อนกลับหาดอกเบี้ยและปรับยอดให้ตรงเป๊ะทันที
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Live Calculation Preview (Both Scheduled & Ad-hoc) */}

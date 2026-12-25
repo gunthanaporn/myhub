@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { formatMonthsToThaiDuration, getBangkokTodayIso } from '@/lib/condoloan/dates';
 import {
+  applyLoanCycleAction,
   calculatePortfolioProjection,
   MAIN_LOAN_ACCOUNT_ID,
 } from '@/lib/condoloan/engine';
@@ -42,6 +43,7 @@ import {
   validateAndNormalizeState,
 } from '@/lib/condoloan/storage';
 import type {
+  ApplyLoanCycleInput,
   CondoExpense,
   CondoLoanState,
   LoanConfig,
@@ -746,6 +748,32 @@ export function CondoLoanClient({
     [persistState]
   );
 
+  const handleApplyLoanCycle = useCallback(
+    (input: ApplyLoanCycleInput) => {
+      const actionLabel = input.actionType === 'refinance' ? 'Refinance' : 'Retention';
+      setSetupDirty(false);
+      void persistState(
+        (prev) => applyLoanCycleAction(prev, input, todayIso),
+        `บันทึกการทำ ${actionLabel} และอัปเดตตารางดอกเบี้ยรอบใหม่เรียบร้อยแล้ว`
+      );
+      setSetupKey((k) => k + 1);
+    },
+    [persistState, todayIso]
+  );
+
+  const handleDeleteLoanCycleEvent = useCallback(
+    (eventId: string) => {
+      void persistState((prev) => {
+        const remaining = (prev.loanEvents ?? []).filter((ev) => ev.id !== eventId);
+        return {
+          ...prev,
+          ...(remaining.length > 0 ? { loanEvents: remaining } : { loanEvents: undefined }),
+        };
+      }, 'ลบบันทึกประวัติรอบสัญญาแล้ว');
+    },
+    [persistState]
+  );
+
   const handleStartFreshWorkspace = useCallback(() => {
     setSetupDirty(false);
     const freshEmpty: CondoLoanState = {
@@ -1189,6 +1217,9 @@ export function CondoLoanClient({
             onSelectAccount={handleSelectAccount}
             highestRateAccount={portfolio.summary.highestRateAccount}
             todayIso={todayIso}
+            onAddSubLoan={handleAddSubLoan}
+            onApplyLoanCycle={handleApplyLoanCycle}
+            onDeleteLoanCycleEvent={handleDeleteLoanCycleEvent}
           />
         )}
 
