@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS condoloan.loan_workspaces (
   scheduled_payments JSONB NOT NULL DEFAULT '{}'::jsonb,
   ad_hoc_payments JSONB NOT NULL DEFAULT '[]'::jsonb,
   expenses JSONB NOT NULL DEFAULT '[]'::jsonb,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Paperclip,
   Pencil,
   Plus,
   ReceiptText,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { formatThaiDate } from '@/lib/condoloan/dates';
 import type {
+  CondoDocument,
   HousingBenefitEvaluationResult,
   LoanProjectionSummary,
   PortfolioScheduleRow,
@@ -30,6 +32,7 @@ interface PaymentTrackerTabProps {
   rows: PortfolioScheduleRow[];
   summary: LoanProjectionSummary;
   benefitEvaluation: HousingBenefitEvaluationResult;
+  documents?: CondoDocument[];
   showAccountColumn: boolean;
   onEditScheduled: (accountId: string, row: PortfolioScheduleRow) => void;
   onEditAdHoc: (accountId: string, adHocId: string) => void;
@@ -37,12 +40,14 @@ interface PaymentTrackerTabProps {
   onToggleMonthlyBenefit: (yearMonth: string, nextClaimed: boolean) => void;
   onOpenBenefitModal: () => void;
   onExportCsv: () => void;
+  onPreviewDocument?: (doc: CondoDocument) => void;
 }
 
 export function PaymentTrackerTab({
   rows,
   summary,
   benefitEvaluation,
+  documents = [],
   showAccountColumn,
   onEditScheduled,
   onEditAdHoc,
@@ -50,6 +55,7 @@ export function PaymentTrackerTab({
   onToggleMonthlyBenefit,
   onOpenBenefitModal,
   onExportCsv,
+  onPreviewDocument,
 }: PaymentTrackerTabProps) {
   const [filter, setFilter] = useState<ScheduleFilter>('recent');
   const [selectedYear, setSelectedYear] = useState<string>('all');
@@ -57,6 +63,35 @@ export function PaymentTrackerTab({
 
   const showBenefitColumns = !benefitEvaluation.summary.isSubLoanOnlyView;
   const { summary: benefitSummary, rowBenefitMap } = benefitEvaluation;
+
+  const rowDocsMap = useMemo(() => {
+    const map = new Map<string, CondoDocument[]>();
+    for (const doc of documents) {
+      if (!doc.linkedAccountId) continue;
+      if (doc.linkedInstallmentNumber !== undefined) {
+        const key = `${doc.linkedAccountId}:inst:${doc.linkedInstallmentNumber}`;
+        const list = map.get(key) ?? [];
+        list.push(doc);
+        map.set(key, list);
+      } else if (doc.linkedAdHocId) {
+        const key = `${doc.linkedAccountId}:adhoc:${doc.linkedAdHocId}`;
+        const list = map.get(key) ?? [];
+        list.push(doc);
+        map.set(key, list);
+      }
+    }
+    return map;
+  }, [documents]);
+
+  const getDocsForRow = (row: PortfolioScheduleRow): CondoDocument[] => {
+    if (row.kind === 'scheduled' && row.installmentNumber !== null) {
+      return rowDocsMap.get(`${row.accountId}:inst:${row.installmentNumber}`) ?? [];
+    }
+    if (row.kind === 'adhoc' && row.adHocId) {
+      return rowDocsMap.get(`${row.accountId}:adhoc:${row.adHocId}`) ?? [];
+    }
+    return [];
+  };
 
   const availableYears = useMemo(() => {
     const set = new Set<string>();
@@ -258,6 +293,7 @@ export function PaymentTrackerTab({
             const isAdHoc = row.kind === 'adhoc';
             const accMeta = LOAN_ACCOUNT_META[row.accountCategory];
             const rowBenefit = rowBenefitMap[row.id];
+            const rowDocs = getDocsForRow(row);
             const canToggleBenefit =
               Boolean(rowBenefit?.isBenefitSlot) &&
               benefitSummary.enabled &&
@@ -317,6 +353,17 @@ export function PaymentTrackerTab({
                           <ReceiptText className="h-2.5 w-2.5" />
                           ตามใบเสร็จ
                         </span>
+                      )}
+                      {rowDocs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewDocument?.(rowDocs[0])}
+                          title={rowDocs.map((d) => d.title).join(', ')}
+                          className="inline-flex items-center gap-0.5 rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200/80 transition hover:bg-sky-100 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-800/60"
+                        >
+                          <Paperclip className="h-2.5 w-2.5" />
+                          ใบเสร็จ{rowDocs.length > 1 ? ` (${rowDocs.length})` : ''}
+                        </button>
                       )}
                     </div>
                     <p className="mt-1 text-[11px] text-stone-500 dark:text-slate-400">
@@ -517,6 +564,7 @@ export function PaymentTrackerTab({
                   const isAdHoc = row.kind === 'adhoc';
                   const accMeta = LOAN_ACCOUNT_META[row.accountCategory];
                   const rowBenefit = rowBenefitMap[row.id];
+                  const rowDocs = getDocsForRow(row);
                   const canToggleBenefit =
                     Boolean(rowBenefit?.isBenefitSlot) &&
                     benefitSummary.enabled &&
@@ -678,10 +726,23 @@ export function PaymentTrackerTab({
                         ฿{formatThb(row.remainingPrincipal, 2)}
                       </td>
                       <td
-                        className="max-w-[180px] truncate px-3 py-3 text-stone-500 dark:text-slate-400"
+                        className="max-w-[200px] px-3 py-3 text-stone-500 dark:text-slate-400"
                         title={row.note}
                       >
-                        {row.note || '-'}
+                        <div className="flex items-center gap-1.5">
+                          {rowDocs.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onPreviewDocument?.(rowDocs[0])}
+                              title={rowDocs.map((d) => d.title).join(', ')}
+                              className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200/80 transition hover:bg-sky-100 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-800/60"
+                            >
+                              <Paperclip className="h-2.5 w-2.5" />
+                              {rowDocs.length > 1 ? rowDocs.length : 'ใบเสร็จ'}
+                            </button>
+                          )}
+                          <span className="truncate">{row.note || (rowDocs.length > 0 ? '' : '-')}</span>
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         {isAdHoc && row.adHocId ? (

@@ -2,6 +2,8 @@ import { normalizeHousingBenefitConfig } from './benefit.ts';
 import { formatThaiDate, isValidIsoDate } from './dates.ts';
 import type {
   AdHocPayment,
+  CondoDocument,
+  CondoDocumentCategory,
   CondoExpense,
   CondoLoanState,
   DayCountBasis,
@@ -19,6 +21,7 @@ import type {
 } from './types.ts';
 
 export const CONDOLOAN_STORAGE_KEY = 'myhub-condoloan-state-v1';
+export const CONDOLOAN_DOCS_BUCKET = 'condoloan-docs';
 
 export const MIN_LOAN_AMOUNT = 10_000;
 export const MIN_SUB_LOAN_AMOUNT = 1_000;
@@ -27,8 +30,17 @@ export const MIN_SCHEDULED_PAYMENT = 500;
 export const MIN_SUB_LOAN_PAYMENT = 100;
 export const MAX_SCHEDULED_PAYMENT = 50_000_000;
 export const MAX_SUB_LOANS = 6;
+export const MAX_DOCUMENTS = 300;
+export const MAX_DOCUMENT_BYTES = 15 * 1024 * 1024;
+export const MAX_LOCAL_DATA_URL_LENGTH = 2_200_000;
 
 const CONFIG_META_KEY = '__configMeta';
+
+export const LOAN_WORKSPACE_LEGACY_SELECT_COLUMNS =
+  'condo_name, initial_loan_amount, start_date, term_months, scheduled_payment, due_day, refinance_milestone_months, rate_schedule, scheduled_payments, ad_hoc_payments, expenses, updated_at';
+
+export const LOAN_WORKSPACE_SELECT_COLUMNS =
+  `${LOAN_WORKSPACE_LEGACY_SELECT_COLUMNS}, metadata, revision`;
 
 const VALID_SUB_LOAN_CATEGORIES = new Set<SubLoanCategory>(['decoration', 'insurance']);
 
@@ -37,6 +49,26 @@ const VALID_EXPENSE_CATEGORIES = new Set<ExpenseCategory>([
   'fire_insurance',
   'renovation',
   'other',
+]);
+
+const VALID_DOCUMENT_CATEGORIES = new Set<CondoDocumentCategory>([
+  'receipt',
+  'baac_claim',
+  'loan_contract',
+  'title_deed',
+  'insurance',
+  'tax_cert',
+  'expense_receipt',
+  'other',
+]);
+
+export const ALLOWED_DOCUMENT_MIME_TYPES = new Set<string>([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+  'application/pdf',
 ]);
 
 const EXPENSE_CATEGORY_LABEL: Record<ExpenseCategory, string> = {
@@ -503,6 +535,117 @@ function normalizeLoanEventsRaw(raw: unknown): LoanCycleEvent[] {
   return events;
 }
 
+function sanitizeStoragePath(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 500);
+  if (!trimmed || trimmed.includes('..') || trimmed.startsWith('/') || /[\x00-\x1f]/.test(trimmed)) {
+    return '';
+  }
+  return trimmed;
+}
+
+function normalizeDocumentsRaw(raw: unknown): CondoDocument[] {
+  if (!Array.isArray(raw)) return [];
+  const docs: CondoDocument[] = [];
+  const seenIds = new Set<string>();
+
+  for (let i = 0; i < raw.length && docs.length < MAX_DOCUMENTS; i += 1) {
+    const item = raw[i] as Record<string, unknown>;
+    if (!item || typeof item !== 'object') continue;
+
+    const id =
+      typeof item.id === 'string' && item.id.trim()
+        ? item.id.trim().slice(0, 64)
+        : `doc-${i + 1}`;
+    if (seenIds.has(id)) continue;
+
+    const title = typeof item.title === 'string' ? item.title.trim().slice(0, 160) : '';
+    const fileName =
+      typeof item.fileName === 'string' && item.fileName.trim()
+        ? item.fileName.trim().slice(0, 180)
+        : title || 'document';
+    const rawCat = String(item.category ?? 'other') as CondoDocumentCategory;
+    const category: CondoDocumentCategory = VALID_DOCUMENT_CATEGORIES.has(rawCat)
+      ? rawCat
+      : 'other';
+
+    const rawMime = typeof item.mimeType === 'string' ? item.mimeType.trim().toLowerCase() : '';
+    const mimeType = ALLOWED_DOCUMENT_MIME_TYPES.has(rawMime)
+      ? rawMime
+      : 'application/octet-stream';
+
+    const fileSizeRaw = Number(item.fileSize ?? 0);
+    const fileSize =
+      isFiniteNumber(fileSizeRaw) && fileSizeRaw >= 0
+        ? Math.min(MAX_DOCUMENT_BYTES * 2, Math.round(fileSizeRaw))
+        : 0;
+
+    const storagePath = sanitizeStoragePath(item.storagePath);
+    const rawLocalDataUrl =
+      typeof item.localDataUrl === 'string' &&
+      item.localDataUrl.length <= MAX_LOCAL_DATA_URL_LENGTH &&
+      /^data:(image\/(?:jpeg|png|webp|heic|heif)|application\/pdf);base64,/i.test(
+        item.localDataUrl
+      )
+        ? item.localDataUrl
+        : undefined;
+
+    if (!title || (!storagePath && !rawLocalDataUrl)) continue;
+
+    const rawDocDate = typeof item.documentDate === 'string' ? item.documentDate.trim() : '';
+    const documentDate = isValidIsoDate(rawDocDate)
+      ? rawDocDate
+      : new Date().toISOString().slice(0, 10);
+
+    const linkedAccountId =
+      typeof item.linkedAccountId === 'string' && item.linkedAccountId.trim()
+        ? item.linkedAccountId.trim().slice(0, 64)
+        : undefined;
+    const rawLinkedInst =
+      item.linkedInstallmentNumber !== undefined &&
+      item.linkedInstallmentNumber !== null &&
+      item.linkedInstallmentNumber !== ''
+        ? Math.round(Number(item.linkedInstallmentNumber))
+        : null;
+    const linkedInstallmentNumber =
+      rawLinkedInst !== null && isFiniteNumber(rawLinkedInst) && rawLinkedInst >= 1 && rawLinkedInst <= 720
+        ? rawLinkedInst
+        : undefined;
+    const linkedAdHocId =
+      typeof item.linkedAdHocId === 'string' && item.linkedAdHocId.trim()
+        ? item.linkedAdHocId.trim().slice(0, 64)
+        : undefined;
+    const linkedExpenseId =
+      typeof item.linkedExpenseId === 'string' && item.linkedExpenseId.trim()
+        ? item.linkedExpenseId.trim().slice(0, 64)
+        : undefined;
+
+    seenIds.add(id);
+    docs.push({
+      id,
+      title,
+      category,
+      fileName,
+      mimeType,
+      fileSize,
+      storagePath,
+      ...(rawLocalDataUrl ? { localDataUrl: rawLocalDataUrl } : {}),
+      documentDate,
+      ...(linkedAccountId ? { linkedAccountId } : {}),
+      ...(linkedInstallmentNumber !== undefined ? { linkedInstallmentNumber } : {}),
+      ...(linkedAdHocId ? { linkedAdHocId } : {}),
+      ...(linkedExpenseId ? { linkedExpenseId } : {}),
+      note: typeof item.note === 'string' ? item.note.trim().slice(0, 300) : '',
+      uploadedAt:
+        typeof item.uploadedAt === 'string' && item.uploadedAt.trim()
+          ? item.uploadedAt
+          : new Date().toISOString(),
+    });
+  }
+
+  return docs;
+}
+
 export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -517,6 +660,7 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
   const subLoans = normalizeSubLoansRaw(obj.subLoans, config.condoName);
   const loanEvents = normalizeLoanEventsRaw(obj.loanEvents);
   const housingBenefit = normalizeHousingBenefitConfig(obj.housingBenefit);
+  const documents = normalizeDocumentsRaw(obj.documents);
 
   // Expenses
   const expenses: CondoExpense[] = [];
@@ -573,6 +717,7 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
     ...(subLoans.length > 0 ? { subLoans } : {}),
     ...(loanEvents.length > 0 ? { loanEvents } : {}),
     ...(housingBenefit ? { housingBenefit } : {}),
+    ...(documents.length > 0 ? { documents } : {}),
     expenses,
     updatedAt:
       typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
@@ -593,13 +738,28 @@ export interface LoanWorkspaceDbRow {
   scheduled_payments: unknown;
   ad_hoc_payments: unknown;
   expenses: unknown;
+  metadata?: unknown;
+  revision?: number | string | null;
   updated_at?: string | null;
+}
+
+export function isMissingColumnError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return /column .* does not exist|could not find the .* column|schema cache/i.test(message);
+}
+
+export function extractWorkspaceRevision(
+  data: Pick<LoanWorkspaceDbRow, 'revision'> | null | undefined
+): number | null {
+  if (!data || data.revision === undefined || data.revision === null) return null;
+  const parsed = Math.round(Number(data.revision));
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : null;
 }
 
 /**
  * Deserializes a `condoloan.loan_workspaces` row into a normalized `CondoLoanState`.
- * Reads optional extended metadata (`firstDueDate`, `dayCountBasis`, `subLoans`, `loanEvents`, `housingBenefit`) stored
- * backwards-compatibly inside `scheduled_payments.__configMeta` so no SQL migration is required.
+ * Reads extended metadata (`firstDueDate`, `dayCountBasis`, `subLoans`, `loanEvents`, `housingBenefit`, `documents`)
+ * from the dedicated `metadata` JSONB column first, with seamless fallback to legacy `scheduled_payments.__configMeta`.
  */
 export function deserializeLoanWorkspaceRow(
   data: LoanWorkspaceDbRow
@@ -608,9 +768,21 @@ export function deserializeLoanWorkspaceRow(
     data.scheduled_payments && typeof data.scheduled_payments === 'object'
       ? (data.scheduled_payments as Record<string, unknown>)
       : {};
-  const meta =
+  const legacyMeta =
     rawSched[CONFIG_META_KEY] && typeof rawSched[CONFIG_META_KEY] === 'object'
       ? (rawSched[CONFIG_META_KEY] as Record<string, unknown>)
+      : null;
+  const dedicatedMeta =
+    data.metadata && typeof data.metadata === 'object' && !Array.isArray(data.metadata)
+      ? (data.metadata as Record<string, unknown>)
+      : null;
+
+  const meta: Record<string, unknown> | null =
+    legacyMeta || dedicatedMeta
+      ? {
+          ...(legacyMeta ?? {}),
+          ...(dedicatedMeta ?? {}),
+        }
       : null;
 
   return validateAndNormalizeState({
@@ -636,43 +808,61 @@ export function deserializeLoanWorkspaceRow(
       meta && meta.housingBenefit && typeof meta.housingBenefit === 'object'
         ? meta.housingBenefit
         : undefined,
+    documents: meta && Array.isArray(meta.documents) ? meta.documents : undefined,
     expenses: data.expenses,
     updatedAt: String(data.updated_at ?? new Date().toISOString()),
   });
 }
 
+export interface SerializeLoanWorkspaceOptions {
+  /**
+   * `'metadata'` (default) stores extended fields cleanly in the dedicated `metadata` JSONB column
+   * and keeps `scheduled_payments` free of `__configMeta`.
+   * `'legacy'` packs extended fields into `scheduled_payments.__configMeta` for unmigrated schemas.
+   */
+  mode?: 'metadata' | 'legacy';
+  /** Optional revision number to include in the payload when using optimistic concurrency control. */
+  revision?: number;
+}
+
 /**
- * Serializes `CondoLoanState` into an upsert payload for `condoloan.loan_workspaces`.
- * Packs optional `firstDueDate`, `dayCountBasis`, `subLoans`, `loanEvents`, and `housingBenefit` into `scheduled_payments.__configMeta`
- * for zero-migration backwards compatibility with existing Supabase schemas.
+ * Serializes `CondoLoanState` into an upsert/update payload for `condoloan.loan_workspaces`.
  */
 export function serializeLoanWorkspaceRow(
   userId: string,
-  state: CondoLoanState
+  state: CondoLoanState,
+  options?: SerializeLoanWorkspaceOptions
 ): Record<string, unknown> {
+  const mode = options?.mode ?? 'metadata';
   const scheduledPaymentsPayload: Record<string, unknown> = {
     ...state.scheduledPayments,
   };
+  delete scheduledPaymentsPayload[CONFIG_META_KEY];
+
   const hasSubLoans = Array.isArray(state.subLoans) && state.subLoans.length > 0;
   const hasLoanEvents = Array.isArray(state.loanEvents) && state.loanEvents.length > 0;
   const hasHousingBenefit = Boolean(state.housingBenefit);
-  if (
-    state.config.firstDueDate ||
-    state.config.dayCountBasis === 'actual' ||
-    hasSubLoans ||
-    hasLoanEvents ||
-    hasHousingBenefit
-  ) {
-    scheduledPaymentsPayload[CONFIG_META_KEY] = {
-      ...(state.config.firstDueDate ? { firstDueDate: state.config.firstDueDate } : {}),
-      ...(state.config.dayCountBasis ? { dayCountBasis: state.config.dayCountBasis } : {}),
-      ...(hasSubLoans ? { subLoans: state.subLoans } : {}),
-      ...(hasLoanEvents ? { loanEvents: state.loanEvents } : {}),
-      ...(hasHousingBenefit ? { housingBenefit: state.housingBenefit } : {}),
-    };
-  }
+  const cloudDocs = Array.isArray(state.documents)
+    ? state.documents
+        .filter((doc) => Boolean(doc.storagePath))
+        .map((doc) => {
+          const rest = { ...doc };
+          delete rest.localDataUrl;
+          return rest;
+        })
+    : [];
+  const hasDocuments = cloudDocs.length > 0;
 
-  return {
+  const metadataObject: Record<string, unknown> = {
+    ...(state.config.firstDueDate ? { firstDueDate: state.config.firstDueDate } : {}),
+    ...(state.config.dayCountBasis ? { dayCountBasis: state.config.dayCountBasis } : {}),
+    ...(hasSubLoans ? { subLoans: state.subLoans } : {}),
+    ...(hasLoanEvents ? { loanEvents: state.loanEvents } : {}),
+    ...(hasHousingBenefit ? { housingBenefit: state.housingBenefit } : {}),
+    ...(hasDocuments ? { documents: cloudDocs } : {}),
+  };
+
+  const basePayload: Record<string, unknown> = {
     user_id: userId,
     condo_name: state.config.condoName,
     initial_loan_amount: state.config.initialLoanAmount,
@@ -686,6 +876,23 @@ export function serializeLoanWorkspaceRow(
     ad_hoc_payments: state.adHocPayments,
     expenses: state.expenses,
   };
+
+  if (mode === 'legacy') {
+    if (Object.keys(metadataObject).length > 0) {
+      scheduledPaymentsPayload[CONFIG_META_KEY] = metadataObject;
+    }
+    return basePayload;
+  }
+
+  basePayload.metadata = metadataObject;
+  if (
+    options?.revision !== undefined &&
+    Number.isFinite(options.revision) &&
+    options.revision >= 1
+  ) {
+    basePayload.revision = Math.round(options.revision);
+  }
+  return basePayload;
 }
 
 export function escapeCsvCell(value: string | number | null | undefined): string {

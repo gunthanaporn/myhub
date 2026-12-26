@@ -351,3 +351,45 @@ body {
     transform: none !important;
   }
 }
+
+/* ============================================================================
+   Print / Save-as-PDF Styles (Executive A4 Report Output)
+   ============================================================================ */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .dark body,
+  .dark .print-report-sheet {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .print-report-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .print-report-sheet * {
+    color-scheme: light !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+

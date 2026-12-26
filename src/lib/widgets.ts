@@ -1,3 +1,4 @@
+import { evaluateHousingBenefit } from './condoloan/benefit.ts';
 import { calculatePortfolioProjection } from './condoloan/engine.ts';
 import type { CondoLoanState } from './condoloan/types.ts';
 
@@ -108,6 +109,11 @@ export interface CondoLoanSummary {
   overdueCount: number;
   dailyInterestNow: number;
   accountsCount?: number;
+  housingBenefitEnabled?: boolean;
+  housingBenefitMonthlyRate?: number;
+  housingBenefitCumulative?: number;
+  monthlyInstallmentTotal?: number;
+  monthlyOutOfPocket?: number;
 }
 
 export interface HubWidgetBundle {
@@ -279,7 +285,21 @@ export function summarizeCondoLoanState(
   state: CondoLoanState,
   todayStr: string
 ): CondoLoanSummary {
-  const { summary } = calculatePortfolioProjection(state, todayStr);
+  const portfolio = calculatePortfolioProjection(state, todayStr);
+  const { summary } = portfolio;
+  const refMonthlyInstallment =
+    summary.totalScheduledMonthlyPayment > 0
+      ? summary.totalScheduledMonthlyPayment
+      : state.config.scheduledPayment;
+  const benefitEval = evaluateHousingBenefit({
+    state,
+    rows: portfolio.rows,
+    summary,
+    selectedAccountId: portfolio.accounts.length > 1 ? 'all' : 'main',
+    referenceMonthlyInstallment: refMonthlyInstallment,
+    todayIso: todayStr,
+  });
+
   return {
     status: 'ready',
     condoName: state.config.condoName,
@@ -296,5 +316,10 @@ export function summarizeCondoLoanState(
     overdueCount: summary.overdueCount,
     dailyInterestNow: summary.dailyInterestNow,
     accountsCount: summary.totalAccountsCount,
+    housingBenefitEnabled: benefitEval.summary.enabled,
+    housingBenefitMonthlyRate: benefitEval.summary.currentMonthlyRate,
+    housingBenefitCumulative: benefitEval.summary.cumulativeBenefit,
+    monthlyInstallmentTotal: benefitEval.summary.referenceMonthlyInstallment,
+    monthlyOutOfPocket: benefitEval.summary.referenceMonthlyOutOfPocket,
   };
 }

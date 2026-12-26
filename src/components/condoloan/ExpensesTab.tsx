@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import {
   BellRing,
   Download,
+  Paperclip,
   Pencil,
   Plus,
   Receipt,
@@ -17,17 +18,22 @@ import {
   formatThaiDate,
   isValidIsoDate,
 } from '@/lib/condoloan/dates';
-import type { CondoExpense, ExpenseCategory } from '@/lib/condoloan/types';
+import type { CondoDocument, CondoExpense, ExpenseCategory } from '@/lib/condoloan/types';
 import { AnimatedNumber, Reveal } from '@/components/ui/MotionPrimitives';
 import { EXPENSE_CATEGORY_META, formatThb } from './formatters';
 
 interface ExpensesTabProps {
   expenses: CondoExpense[];
   totalLoanPaid: number;
+  housingBenefitEnabled?: boolean;
+  cumulativeBenefit?: number;
+  documents?: CondoDocument[];
   todayIso: string;
   onAddOrUpdateExpense: (expense: Omit<CondoExpense, 'id'> & { id?: string }) => void;
   onDeleteExpense: (id: string) => void;
   onExportExpensesCsv: () => void;
+  onAttachExpenseDocument?: (expense: CondoExpense, file: File) => Promise<void>;
+  onPreviewDocument?: (doc: CondoDocument) => void;
 }
 
 const CATEGORIES: ExpenseCategory[] = [
@@ -47,15 +53,21 @@ const RECURRENCE_OPTIONS: Array<{ value: string; label: string }> = [
 export function ExpensesTab({
   expenses,
   totalLoanPaid,
+  housingBenefitEnabled = false,
+  cumulativeBenefit = 0,
+  documents = [],
   todayIso,
   onAddOrUpdateExpense,
   onDeleteExpense,
   onExportExpensesCsv,
+  onAttachExpenseDocument,
+  onPreviewDocument,
 }: ExpensesTabProps) {
   const [filterCategory, setFilterCategory] = useState<'all' | ExpenseCategory>('all');
   const [selectedYear, setSelectedYear] = useState<string>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [uploadingExpId, setUploadingExpId] = useState<string | null>(null);
 
   const [date, setDate] = useState(todayIso);
   const [category, setCategory] = useState<ExpenseCategory>('common_fee');
@@ -323,6 +335,20 @@ export function ExpensesTab({
           <p className="mt-1 text-[11px] text-stone-500 tabular-nums dark:text-slate-400">
             ค่างวด ฿{formatThb(totalLoanPaid)} + อื่นๆ ฿{formatThb(allTimeExpensesTotal)}
           </p>
+          {housingBenefitEnabled && cumulativeBenefit > 0 && (
+            <div className="mt-2 rounded-xl border border-teal-200/75 bg-teal-50/65 px-2.5 py-1.5 text-[11px] tabular-nums dark:border-teal-800/60 dark:bg-teal-950/35">
+              <div className="flex items-center justify-between gap-2 text-teal-800 dark:text-teal-300">
+                <span>หักสวัสดิการ ธ.ก.ส.</span>
+                <span className="font-semibold">-฿{formatThb(cumulativeBenefit)}</span>
+              </div>
+              <div className="mt-0.5 flex items-center justify-between gap-2 font-bold text-stone-900 dark:text-slate-100">
+                <span>จ่ายเองสุทธิรวม</span>
+                <span>
+                  ฿{formatThb(Math.max(0, totalLoanPaid - cumulativeBenefit) + allTimeExpensesTotal)}
+                </span>
+              </div>
+            </div>
+          )}
         </article>
       </section>
 
@@ -624,6 +650,8 @@ export function ExpensesTab({
                 filteredExpenses.map((exp) => {
                   const meta = EXPENSE_CATEGORY_META[exp.category];
                   const isConfirming = confirmDeleteId === exp.id;
+                  const attachedDocs = documents.filter((d) => d.linkedExpenseId === exp.id);
+                  const isUploading = uploadingExpId === exp.id;
                   return (
                     <div
                       key={exp.id}
@@ -645,6 +673,17 @@ export function ExpensesTab({
                               รอบถัดไป {formatThaiDate(exp.nextDueDate)}
                             </span>
                           )}
+                          {attachedDocs.map((doc) => (
+                            <button
+                              key={doc.id}
+                              type="button"
+                              onClick={() => onPreviewDocument?.(doc)}
+                              className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-800 transition hover:bg-sky-100 dark:bg-sky-950/50 dark:text-sky-300"
+                            >
+                              <Paperclip className="h-2.5 w-2.5" />
+                              ใบเสร็จแนบ
+                            </button>
+                          ))}
                         </div>
                         <div className="text-sm font-semibold text-stone-900 dark:text-slate-100">
                           {exp.title}
@@ -683,6 +722,32 @@ export function ExpensesTab({
                           </div>
                         ) : (
                           <div className="flex items-center gap-1">
+                            {onAttachExpenseDocument && (
+                              <label
+                                title="แนบใบเสร็จ / กรมธรรม์"
+                                className={`btn-interactive inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-stone-400 hover:bg-sky-50 hover:text-sky-700 dark:hover:bg-sky-950/50 dark:hover:text-sky-300 ${
+                                  isUploading ? 'animate-pulse opacity-60 pointer-events-none' : ''
+                                }`}
+                              >
+                                <Paperclip className="h-3.5 w-3.5" />
+                                <input
+                                  type="file"
+                                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
+                                  className="hidden"
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (!file) return;
+                                    setUploadingExpId(exp.id);
+                                    try {
+                                      await onAttachExpenseDocument(exp, file);
+                                    } finally {
+                                      setUploadingExpId(null);
+                                    }
+                                  }}
+                                />
+                              </label>
+                            )}
                             <button
                               type="button"
                               onClick={() => {

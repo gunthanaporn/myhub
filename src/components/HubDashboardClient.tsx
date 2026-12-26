@@ -836,6 +836,25 @@ export function HubDashboardClient({
                         : `อีก ${widgets.condoLoan.refinanceDaysRemaining} วัน`}
                   </span>
                 </div>
+                {widgets.condoLoan.housingBenefitEnabled &&
+                  (widgets.condoLoan.housingBenefitMonthlyRate ?? 0) > 0 && (
+                    <div className="mt-2 rounded-xl border border-teal-200/75 bg-teal-50/70 px-2.5 py-2 text-[11px] tabular-nums dark:border-teal-800/50 dark:bg-teal-950/35">
+                      <div className="flex items-center justify-between gap-2 text-teal-800 dark:text-teal-300">
+                        <span className="font-medium">
+                          ธ.ก.ส. ช่วย ฿{formatThb(widgets.condoLoan.housingBenefitMonthlyRate ?? 0)}/ด.
+                        </span>
+                        <span className="font-bold text-slate-900 dark:text-slate-100">
+                          จ่ายเอง ฿{formatThb(widgets.condoLoan.monthlyOutOfPocket ?? 0)}/ด.
+                        </span>
+                      </div>
+                      {(widgets.condoLoan.housingBenefitCumulative ?? 0) > 0 && (
+                        <div className="mt-0.5 text-[10px] text-teal-700/85 dark:text-teal-300/80">
+                          รับสวัสดิการสะสมแล้ว ฿
+                          {formatThb(widgets.condoLoan.housingBenefitCumulative ?? 0)}
+                        </div>
+                      )}
+                    </div>
+                  )}
               </div>
             ) : (
               <p className="mt-4 rounded-xl bg-slate-50/90 p-3 text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">

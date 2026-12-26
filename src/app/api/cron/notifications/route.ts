@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getBangkokTodayIso } from '@/lib/condoloan/dates';
-import { deserializeLoanWorkspaceRow } from '@/lib/condoloan/storage';
+import { fetchLoanWorkspaceRow } from '@/lib/server/condoloan-workspace';
 import {
   clampDueDaysBefore,
   evaluateCondoLoanReminders,
@@ -126,19 +126,8 @@ async function handleNotificationsCron(request: NextRequest): Promise<NextRespon
   let pruned = 0;
 
   for (const [userId, userSubs] of subsByUser.entries()) {
-    const { data: workspace, error: loanErr } = await loanAdmin
-      .from('loan_workspaces')
-      .select(
-        'condo_name, initial_loan_amount, start_date, term_months, scheduled_payment, due_day, refinance_milestone_months, rate_schedule, scheduled_payments, ad_hoc_payments, expenses, updated_at'
-      )
-      .eq('user_id', userId)
-      .maybeSingle();
-
-    if (loanErr || !workspace) {
-      continue;
-    }
-
-    const normalized = deserializeLoanWorkspaceRow(workspace);
+    const loaded = await fetchLoanWorkspaceRow(loanAdmin, userId);
+    const normalized = loaded.state;
 
     if (!normalized) continue;
 

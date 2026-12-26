@@ -487,7 +487,7 @@ export function PwaPushCard({ mode }: PwaPushCardProps) {
                 }
                 className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
               />
-              แจ้งเตือนก่อนครบกำหนดจ่ายงวดผ่อนคอนโด (และวันครบกำหนด)
+              แจ้งเตือนก่อนครบกำหนดจ่ายงวดผ่อนคอนโด, ต่ออายุค่าส่วนกลาง/ประกัน และสวัสดิการ ธ.ก.ส.
             </label>
 
             <div className="flex items-center gap-2 text-xs">
@@ -526,7 +526,7 @@ export function PwaPushCard({ mode }: PwaPushCardProps) {
               }
               className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
             />
-            แจ้งเตือนครบกำหนด 3 ปี Refinance / Retention (ล่วงหน้า 90, 60, 30, 7 วัน และวันครบกำหนด)
+            แจ้งเตือนครบกำหนด Refinance / Retention (90, 60, 30, 7, 0 วัน) และก่อนดอกเบี้ยปรับขั้น (30, 7 วัน)
           </label>
         </div>
 

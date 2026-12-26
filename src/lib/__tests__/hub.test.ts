@@ -161,4 +161,34 @@ describe('widget summarizers', () => {
     assert.equal(summary.upcomingRenewals[1].name, 'Netflix');
     assert.equal(summary.upcomingRenewals[1].daysUntil, 3);
   });
+
+  it('summarizes CondoLoan widget including BAAC housing benefit monthly & cumulative out-of-pocket', async () => {
+    const { summarizeCondoLoanState } = await import('../widgets.ts');
+    const { createDefaultMockState } = await import('../condoloan/mock-data.ts');
+
+    const state = createDefaultMockState();
+    const summary = summarizeCondoLoanState(state, '2026-12-25');
+
+    assert.equal(summary.status, 'ready');
+    assert.equal(summary.housingBenefitEnabled, true);
+    assert.equal(summary.housingBenefitMonthlyRate, 3_300);
+    assert.equal(summary.housingBenefitCumulative, 13_200);
+    assert.equal(summary.monthlyInstallmentTotal, 11_000);
+    assert.equal(summary.monthlyOutOfPocket, 7_700);
+
+    // When BAAC benefit is disabled, out-of-pocket equals full monthly installment
+    const disabledState = {
+      ...state,
+      housingBenefit: {
+        enabled: false,
+        rateHistory: state.housingBenefit!.rateHistory,
+        monthlyClaimOverrides: {},
+      },
+    };
+    const disabledSummary = summarizeCondoLoanState(disabledState, '2026-12-25');
+    assert.equal(disabledSummary.housingBenefitEnabled, false);
+    assert.equal(disabledSummary.housingBenefitMonthlyRate, 0);
+    assert.equal(disabledSummary.housingBenefitCumulative, 0);
+    assert.equal(disabledSummary.monthlyOutOfPocket, 11_000);
+  });
 });

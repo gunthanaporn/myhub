@@ -1,7 +1,24 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Building2, Calculator, ReceiptText, Trash2, Undo2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Building2,
+  Calculator,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardPaste,
+  Eye,
+  Loader2,
+  Paperclip,
+  ReceiptText,
+  Sparkles,
+  Trash2,
+  Undo2,
+  Upload,
+  X,
+} from 'lucide-react';
 import {
   getEffectiveBenefitRateForMonth,
   getEffectiveHousingBenefitConfig,
@@ -15,13 +32,24 @@ import {
   round2,
   toAccountLoanState,
 } from '@/lib/condoloan/engine';
+import { parseBankReceiptText } from '@/lib/condoloan/receipt-parser';
+import { ALLOWED_DOCUMENT_MIME_TYPES, MAX_DOCUMENT_BYTES } from '@/lib/condoloan/storage';
 import type {
   AdHocPayment,
+  CondoDocument,
+  CondoDocumentCategory,
   CondoLoanState,
   LoanAccountDescriptor,
   ScheduleRow,
 } from '@/lib/condoloan/types';
-import { formatBaht, formatPercent, formatThb, LOAN_ACCOUNT_META } from './formatters';
+import {
+  DOCUMENT_CATEGORY_META,
+  formatBaht,
+  formatFileSize,
+  formatPercent,
+  formatThb,
+  LOAN_ACCOUNT_META,
+} from './formatters';
 
 export type PaymentModalTarget =
   | {
@@ -36,10 +64,22 @@ export type PaymentModalTarget =
       defaultDate?: string;
     };
 
+export interface PaymentDocumentUploadInput {
+  file: File;
+  title: string;
+  category: CondoDocumentCategory;
+  documentDate: string;
+  linkedAccountId: string;
+  linkedInstallmentNumber?: number;
+  linkedAdHocId?: string;
+  note: string;
+}
+
 interface PaymentModalProps {
   target: PaymentModalTarget | null;
   state: CondoLoanState;
   accounts: LoanAccountDescriptor[];
+  documents?: CondoDocument[];
   todayIso: string;
   onClose: () => void;
   onSaveScheduled: (
@@ -68,18 +108,27 @@ interface PaymentModalProps {
     }
   ) => void;
   onDeleteAdHoc: (accountId: string, id: string) => void;
+  onUploadPaymentDocument?: (
+    input: PaymentDocumentUploadInput
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteDocument?: (doc: CondoDocument) => Promise<void>;
+  onPreviewDocument?: (doc: CondoDocument) => void;
 }
 
 export function PaymentModal({
   target,
   state,
   accounts,
+  documents = [],
   todayIso,
   onClose,
   onSaveScheduled,
   onUnmarkScheduled,
   onSaveAdHoc,
   onDeleteAdHoc,
+  onUploadPaymentDocument,
+  onDeleteDocument,
+  onPreviewDocument,
 }: PaymentModalProps) {
   if (!target) return null;
 
@@ -93,12 +142,16 @@ export function PaymentModal({
       target={target}
       state={state}
       accounts={accounts}
+      documents={documents}
       todayIso={todayIso}
       onClose={onClose}
       onSaveScheduled={onSaveScheduled}
       onUnmarkScheduled={onUnmarkScheduled}
       onSaveAdHoc={onSaveAdHoc}
       onDeleteAdHoc={onDeleteAdHoc}
+      onUploadPaymentDocument={onUploadPaymentDocument}
+      onDeleteDocument={onDeleteDocument}
+      onPreviewDocument={onPreviewDocument}
     />
   );
 }
@@ -107,16 +160,28 @@ function PaymentModalContent({
   target,
   state,
   accounts,
+  documents = [],
   todayIso,
   onClose,
   onSaveScheduled,
   onUnmarkScheduled,
   onSaveAdHoc,
   onDeleteAdHoc,
+  onUploadPaymentDocument,
+  onDeleteDocument,
+  onPreviewDocument,
 }: Omit<PaymentModalProps, 'target'> & { target: PaymentModalTarget }) {
   const [selectedAccountId, setSelectedAccountId] = useState(target.accountId);
   const canSwitchAccount =
     target.mode === 'adhoc' && !target.existing && accounts.length > 1;
+
+  // Pre-generate a stable ID for newly created ad-hoc payments so receipts attached before saving link cleanly
+  const [draftAdHocId] = useState<string | undefined>(() =>
+    target.mode === 'adhoc'
+      ? target.existing?.id ??
+        `adhoc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      : undefined
+  );
 
   const activeAccount = useMemo(
     () => accounts.find((a) => a.id === selectedAccountId) ?? accounts[0],
@@ -171,6 +236,36 @@ function PaymentModalContent({
     return target.existing?.note ?? '';
   });
 
+  // Quick Fill from pasted Thai bank e-Receipt / SMS / slip text
+  const [quickFillOpen, setQuickFillOpen] = useState(false);
+  const [quickFillText, setQuickFillText] = useState('');
+  const [quickFillApplied, setQuickFillApplied] = useState(false);
+
+  const parsedReceipt = useMemo(
+    () => (quickFillText.trim() ? parseBankReceiptText(quickFillText) : null),
+    [quickFillText]
+  );
+
+  // Linked receipt attachments
+  const [attachCategory, setAttachCategory] = useState<CondoDocumentCategory>('receipt');
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const attachFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const attachedDocs = useMemo(() => {
+    if (!documents.length) return [];
+    return documents.filter((d) => {
+      if (d.linkedAccountId !== activeAccount.id) return false;
+      if (target.mode === 'scheduled' && target.row.installmentNumber !== null) {
+        return d.linkedInstallmentNumber === target.row.installmentNumber;
+      }
+      if (target.mode === 'adhoc' && draftAdHocId) {
+        return d.linkedAdHocId === draftAdHocId;
+      }
+      return false;
+    });
+  }, [documents, activeAccount.id, target, draftAdHocId]);
+
   const benefitConfig = useMemo(() => getEffectiveHousingBenefitConfig(state), [state]);
   const isMainScheduled =
     target.mode === 'scheduled' && activeAccount.id === MAIN_LOAN_ACCOUNT_ID;
@@ -202,6 +297,90 @@ function PaymentModalContent({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
+
+  const applyParsedReceipt = () => {
+    if (!parsedReceipt || parsedReceipt.matchedFieldsCount === 0) return;
+
+    if (parsedReceipt.paidDate && parsedReceipt.paidDate >= config.startDate) {
+      setPaidDate(parsedReceipt.paidDate);
+    }
+    if (parsedReceipt.totalPaid !== undefined && parsedReceipt.totalPaid > 0) {
+      setAmountInput(String(parsedReceipt.totalPaid));
+    }
+    if (parsedReceipt.interestPaid !== undefined) {
+      setReconcileMode('interest');
+      setActualInterestInput(String(parsedReceipt.interestPaid));
+      setBankBalanceInput('');
+    } else if (parsedReceipt.remainingPrincipal !== undefined) {
+      setReconcileMode('balance');
+      setBankBalanceInput(String(parsedReceipt.remainingPrincipal));
+      setActualInterestInput('');
+    }
+
+    if (!note.trim()) {
+      const noteParts: string[] = [];
+      if (parsedReceipt.annualRate !== undefined) {
+        noteParts.push(`ดอกเบี้ยใบเสร็จ ${parsedReceipt.annualRate.toFixed(2)}%`);
+      }
+      if (parsedReceipt.accountNumber) {
+        noteParts.push(`บช. ${parsedReceipt.accountNumber}`);
+      }
+      if (noteParts.length > 0) {
+        setNote(noteParts.join(' · '));
+      }
+    }
+
+    setQuickFillApplied(true);
+    setErrorMsg(null);
+  };
+
+  const handleAttachReceiptFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUploadPaymentDocument) return;
+
+    setAttachError(null);
+    const mime = (file.type || '').toLowerCase();
+    if (!ALLOWED_DOCUMENT_MIME_TYPES.has(mime)) {
+      setAttachError('รองรับเฉพาะไฟล์รูปภาพ (JPG, PNG, WebP, HEIC) และไฟล์ PDF เท่านั้น');
+      return;
+    }
+    if (file.size <= 0 || file.size > MAX_DOCUMENT_BYTES) {
+      setAttachError('ขนาดไฟล์ต้องไม่เกิน 15 MB');
+      return;
+    }
+
+    const docDate = isValidIsoDate(paidDate) ? paidDate : todayIso;
+    const isBaac = attachCategory === 'baac_claim';
+    const defaultTitle =
+      target.mode === 'scheduled' && target.row.installmentNumber !== null
+        ? isBaac
+          ? `หลักฐานเบิก ธ.ก.ส. งวดที่ ${target.row.installmentNumber}`
+          : `ใบเสร็จงวดที่ ${target.row.installmentNumber} (${activeAccount.name})`
+        : `สลิปโปะกลางเดือน ${formatThaiDate(docDate)}`;
+
+    setUploadingDoc(true);
+    try {
+      const res = await onUploadPaymentDocument({
+        file,
+        title: defaultTitle,
+        category: attachCategory,
+        documentDate: docDate,
+        linkedAccountId: activeAccount.id,
+        linkedInstallmentNumber:
+          target.mode === 'scheduled' && target.row.installmentNumber !== null
+            ? target.row.installmentNumber
+            : undefined,
+        linkedAdHocId: target.mode === 'adhoc' ? draftAdHocId : undefined,
+        note: note.trim(),
+      });
+      if (!res.ok) {
+        setAttachError(res.error ?? 'อัปโหลดไฟล์ไม่สำเร็จ');
+      }
+    } finally {
+      setUploadingDoc(false);
+    }
+  };
 
   const parsedAmount = Number(amountInput);
 
@@ -407,7 +586,7 @@ function PaymentModalContent({
 
     if (target.mode === 'adhoc') {
       onSaveAdHoc(activeAccount.id, {
-        id: target.existing?.id,
+        id: draftAdHocId,
         paidDate,
         amount: round2(parsedAmount),
         actualInterestPaid: validActualInterest,
@@ -515,6 +694,131 @@ function PaymentModalContent({
               </div>
             </div>
           )}
+
+          {/* Collapsible Bank Receipt Quick Fill */}
+          <div className="rounded-xl border border-sky-200/80 bg-sky-50/45 dark:border-sky-900/60 dark:bg-sky-950/20">
+            <button
+              type="button"
+              id="modal-quick-fill-toggle"
+              onClick={() => setQuickFillOpen((prev) => !prev)}
+              className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-semibold text-sky-900 transition hover:bg-sky-50/80 dark:text-sky-200 dark:hover:bg-sky-950/40"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <ClipboardPaste className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                วางข้อความใบเสร็จธนาคาร / สลิปช่วยกรอก (Quick Fill)
+              </span>
+              {quickFillOpen ? (
+                <ChevronUp className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+              )}
+            </button>
+
+            {quickFillOpen && (
+              <div className="space-y-2.5 border-t border-sky-200/60 px-3 py-3 text-xs dark:border-sky-900/50">
+                <textarea
+                  id="modal-quick-fill-textarea"
+                  rows={4}
+                  value={quickFillText}
+                  onChange={(e) => {
+                    setQuickFillText(e.target.value);
+                    setQuickFillApplied(false);
+                  }}
+                  placeholder="คัดลอกข้อความจากใบเสร็จ PDF / แอปธนาคาร / SMS มาวางที่นี่ เช่น จำนวนต้นเงิน 3,306.70 ดอกเบี้ย 2,693.30 รวมจำนวนเงินที่ชำระ 6,000.00..."
+                  className="input-smooth w-full rounded-xl border border-sky-200/90 bg-white px-3 py-2 text-xs text-stone-800 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+
+                {parsedReceipt && parsedReceipt.matchedFieldsCount > 0 ? (
+                  <div className="space-y-2 rounded-xl border border-sky-200/70 bg-white/90 p-2.5 dark:border-slate-800 dark:bg-slate-900/90">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-800 dark:text-sky-300">
+                        <Sparkles className="h-3 w-3" />
+                        ตรวจพบ {parsedReceipt.matchedFieldsCount} รายการจากใบเสร็จ
+                      </span>
+                      {parsedReceipt.mathVerified && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/60">
+                          <CheckCircle2 className="h-2.5 w-2.5" />
+                          ยอดตรงเป๊ะ (ต้น+ดอก = รวม)
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
+                      {parsedReceipt.totalPaid !== undefined && (
+                        <span className="rounded-lg bg-stone-100 px-2 py-0.5 font-semibold text-stone-900 dark:bg-slate-800 dark:text-slate-100">
+                          รวมชำระ: ฿{formatThb(parsedReceipt.totalPaid, 2)}
+                        </span>
+                      )}
+                      {parsedReceipt.interestPaid !== undefined && (
+                        <span className="rounded-lg bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                          ดอกเบี้ย: ฿{formatThb(parsedReceipt.interestPaid, 2)}
+                        </span>
+                      )}
+                      {parsedReceipt.principalPaid !== undefined && (
+                        <span className="rounded-lg bg-emerald-50 px-2 py-0.5 font-semibold text-[#3f7660] dark:bg-emerald-950/60 dark:text-emerald-300">
+                          เงินต้น: ฿{formatThb(parsedReceipt.principalPaid, 2)}
+                        </span>
+                      )}
+                      {parsedReceipt.remainingPrincipal !== undefined && (
+                        <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-700 dark:bg-slate-800 dark:text-slate-300">
+                          คงเหลือหลังจ่าย: ฿{formatThb(parsedReceipt.remainingPrincipal, 2)}
+                        </span>
+                      )}
+                      {parsedReceipt.paidDate && (
+                        <span className="rounded-lg bg-sky-50 px-2 py-0.5 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
+                          วันที่ชำระ: {formatThaiDate(parsedReceipt.paidDate)}
+                        </span>
+                      )}
+                      {parsedReceipt.annualRate !== undefined && (
+                        <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-600 dark:bg-slate-800 dark:text-slate-300">
+                          อัตราดอกเบี้ย: {parsedReceipt.annualRate.toFixed(3)}%
+                        </span>
+                      )}
+                      {parsedReceipt.nextDueDate && (
+                        <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-500 dark:bg-slate-800 dark:text-slate-400">
+                          งวดถัดไป: {formatThaiDate(parsedReceipt.nextDueDate)}
+                          {parsedReceipt.nextDueAmount !== undefined
+                            ? ` (฿${formatThb(parsedReceipt.nextDueAmount, 2)})`
+                            : ''}
+                        </span>
+                      )}
+                    </div>
+
+                    {parsedReceipt.warnings.length > 0 && (
+                      <div className="rounded-lg bg-amber-50/80 px-2 py-1 text-[10px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                        {parsedReceipt.warnings.join(' · ')}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        id="modal-apply-quick-fill-btn"
+                        onClick={applyParsedReceipt}
+                        className="btn-interactive inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-700 dark:bg-sky-600 dark:hover:bg-sky-500"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        นำข้อมูลมากรอกฟอร์ม
+                      </button>
+                      {quickFillApplied && (
+                        <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          กรอกลงฟอร์มแล้ว — ตรวจสอบก่อนกดบันทึก
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : quickFillText.trim() ? (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                    ยังไม่พบตัวเลขยอดชำระหรือดอกเบี้ยในข้อความนี้ ลองคัดลอกส่วนตารางรายละเอียดการชำระเงินกู้จากใบเสร็จ PDF หรือสลิปอีกครั้ง
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-sky-800/75 dark:text-sky-300/75">
+                    รองรับใบเสร็จ e-Receipt ธนาคาร (ทั้งแบบตาราง 2 คอลัมน์, ตัวเลขไทย และวันที่ พ.ศ.) และข้อความสลิป/SMS ทั่วไป
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label
@@ -846,6 +1150,125 @@ function PaymentModalContent({
               className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
+
+          {/* Receipt & Claim Document Attachment Section */}
+          {onUploadPaymentDocument && (
+            <div className="rounded-xl border border-stone-200/80 bg-stone-50/55 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/40">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-stone-700 dark:text-slate-200">
+                  <Paperclip className="h-3.5 w-3.5 text-[#3f7660] dark:text-emerald-400" />
+                  แนบใบเสร็จ / เอกสารงวดนี้ ({attachedDocs.length})
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {isMainScheduled && benefitConfig.enabled && (
+                    <select
+                      aria-label="ประเภทไฟล์ที่จะแนบ"
+                      value={attachCategory}
+                      onChange={(e) =>
+                        setAttachCategory(e.target.value as CondoDocumentCategory)
+                      }
+                      className="rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      <option value="receipt">ใบเสร็จธนาคาร</option>
+                      <option value="baac_claim">หลักฐานเบิก ธ.ก.ส.</option>
+                    </select>
+                  )}
+                  <input
+                    ref={attachFileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
+                    onChange={handleAttachReceiptFile}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    id="modal-attach-receipt-btn"
+                    disabled={uploadingDoc}
+                    onClick={() => attachFileInputRef.current?.click()}
+                    className="btn-interactive inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3f7660] hover:bg-emerald-50 disabled:opacity-50 dark:border-emerald-800/70 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                  >
+                    {uploadingDoc ? (
+                      <>
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        กำลังอัปโหลด...
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="h-3 w-3" />
+                        แนบไฟล์ (รูป / PDF)
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {attachError && (
+                <p className="mt-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                  {attachError}
+                </p>
+              )}
+
+              {attachedDocs.length > 0 ? (
+                <ul className="mt-2.5 space-y-1.5">
+                  {attachedDocs.map((doc) => {
+                    const catMeta = DOCUMENT_CATEGORY_META[doc.category];
+                    return (
+                      <li
+                        key={doc.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-stone-200/80 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`inline-flex shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${catMeta.badgeClass}`}
+                            >
+                              {catMeta.shortLabel}
+                            </span>
+                            <span className="truncate text-[11px] font-semibold text-stone-800 dark:text-slate-200">
+                              {doc.title}
+                            </span>
+                          </div>
+                          <p className="truncate text-[10px] text-stone-400 dark:text-slate-500">
+                            {doc.fileName} · {formatFileSize(doc.fileSize)}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {onPreviewDocument && (
+                            <button
+                              type="button"
+                              onClick={() => onPreviewDocument(doc)}
+                              className="inline-flex items-center gap-1 rounded-md border border-stone-200 px-2 py-1 text-[10px] font-semibold text-stone-700 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                            >
+                              <Eye className="h-3 w-3" />
+                              ดูไฟล์
+                            </button>
+                          )}
+                          {onDeleteDocument && (
+                            <button
+                              type="button"
+                              aria-label={`ลบไฟล์ ${doc.title}`}
+                              onClick={() => {
+                                if (window.confirm(`ต้องการลบไฟล์ "${doc.title}" ใช่ไหม?`)) {
+                                  void onDeleteDocument(doc);
+                                }
+                              }}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="mt-1.5 text-[11px] text-stone-400 dark:text-slate-500">
+                  เก็บใบเสร็จ PDF หรือสลิปรูปภาพไว้ผูกกับงวดนี้ได้ทันที (ไม่เกิน 15 MB · แสดงในคลังเอกสารอัตโนมัติ)
+                </p>
+              )}
+            </div>
+          )}
 
           {errorMsg && (
             <div className="animate-fade-in rounded-xl bg-rose-50 px-3.5 py-2 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">

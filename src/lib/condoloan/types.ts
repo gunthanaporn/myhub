@@ -132,6 +132,38 @@ export interface HousingBenefitConfig {
   monthlyClaimOverrides: Record<string, boolean>;
 }
 
+export type CondoDocumentCategory =
+  | 'receipt'
+  | 'baac_claim'
+  | 'loan_contract'
+  | 'title_deed'
+  | 'insurance'
+  | 'tax_cert'
+  | 'expense_receipt'
+  | 'other';
+
+export interface CondoDocument {
+  id: string;
+  title: string;
+  category: CondoDocumentCategory;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  /** Object path inside private Supabase Storage bucket `condoloan-docs` (`<userId>/...`), or empty in local preview mode. */
+  storagePath: string;
+  /** Optional inline Data URL used only in local/preview mode (no Supabase) for small attachments. */
+  localDataUrl?: string;
+  /** Document or receipt date (ISO YYYY-MM-DD). */
+  documentDate: string;
+  /** Optional link to loan account / installment / ad-hoc payment / condo expense. */
+  linkedAccountId?: string;
+  linkedInstallmentNumber?: number;
+  linkedAdHocId?: string;
+  linkedExpenseId?: string;
+  note: string;
+  uploadedAt: string;
+}
+
 export interface CondoLoanState {
   version: 1;
   config: LoanConfig;
@@ -143,6 +175,8 @@ export interface CondoLoanState {
   loanEvents?: LoanCycleEvent[];
   /** Optional BAAC housing / mortgage allowance (สวัสดิการค่าเช่าซื้อบ้าน/ที่อยู่อาศัย ธ.ก.ส.). Reduces Out-of-Pocket only. */
   housingBenefit?: HousingBenefitConfig;
+  /** Condo documents & attached bank payment receipts (stored in private `condoloan-docs` bucket). */
+  documents?: CondoDocument[];
   expenses: CondoExpense[];
   updatedAt: string;
 }
@@ -564,3 +598,127 @@ export interface HousingBenefitEvaluationResult {
   /** Cumulative benefit & out-of-pocket trajectory across the loan term. */
   cumulativeChart: CumulativeBenefitChartPoint[];
 }
+
+export interface YearlyAmortizationPoint {
+  year: number;
+  beYear: number;
+  label: string;
+  principalPaid: number;
+  interestPaid: number;
+  extraPaid: number;
+  totalPaid: number;
+  principalSharePercent: number;
+  interestSharePercent: number;
+  endingPrincipal: number;
+  hasPaidRows: boolean;
+  isActualOnly: boolean;
+  isPrincipalAhead: boolean;
+}
+
+export interface CrossoverInstallmentInfo {
+  installmentNumber: number | null;
+  effectiveDate: string;
+  principalPaid: number;
+  interestPaid: number;
+}
+
+export interface AmortizationBreakdownResult {
+  yearlyPoints: YearlyAmortizationPoint[];
+  crossoverYear: YearlyAmortizationPoint | null;
+  crossoverInstallment: CrossoverInstallmentInfo | null;
+  alreadyPrincipalAheadFromStart: boolean;
+  totalLifetimePrincipal: number;
+  totalLifetimeInterest: number;
+  lifetimePrincipalPercent: number;
+  lifetimeInterestPercent: number;
+}
+
+export interface ParsedBankReceipt {
+  matchedFieldsCount: number;
+  paidDate?: string;
+  totalPaid?: number;
+  principalPaid?: number;
+  interestPaid?: number;
+  lateInterestPaid?: number;
+  feePaid?: number;
+  remainingPrincipal?: number;
+  annualRate?: number;
+  accountNumber?: string;
+  branchName?: string;
+  loanType?: string;
+  nextDueDate?: string;
+  nextDueAmount?: number;
+  nextDueInterest?: number;
+  nextDuePrincipal?: number;
+  mrrRate?: number;
+  mlrRate?: number;
+  mathVerified: boolean;
+  warnings: string[];
+}
+
+export interface AnnualReportMonthlyRow {
+  month: number;
+  yearMonth: string;
+  monthLabel: string;
+  paidCount: number;
+  projectedCount: number;
+  scheduledPaid: number;
+  extraPaid: number;
+  totalPaid: number;
+  principalPaid: number;
+  interestPaid: number;
+  benefitAmount: number;
+  netOutOfPocket: number;
+  endingPrincipal: number | null;
+}
+
+export interface AnnualReportAccountRow {
+  accountId: string;
+  accountName: string;
+  category: LoanAccountCategory;
+  taxDeductible: boolean;
+  paymentsCount: number;
+  totalPaid: number;
+  principalPaid: number;
+  interestPaid: number;
+  extraPaid: number;
+  endingPrincipal: number;
+}
+
+export interface AnnualLoanReportData {
+  year: number;
+  beYear: number;
+  includeProjected: boolean;
+  availableYears: number[];
+  condoName: string;
+  generatedDateIso: string;
+  openingPrincipal: number;
+  closingPrincipal: number;
+  netPrincipalReduced: number;
+  totalLoanPaid: number;
+  totalPrincipalPaid: number;
+  totalInterestPaid: number;
+  totalExtraPaid: number;
+  paymentsCount: number;
+  paidPaymentsCount: number;
+  projectedPaymentsCount: number;
+  taxDeductibleInterest: number;
+  nonTaxDeductibleInterest: number;
+  remainingTaxAllowance: number;
+  taxCapThb: number;
+  housingBenefitEnabled: boolean;
+  totalHousingBenefit: number;
+  benefitClaimedMonths: number;
+  benefitSkippedMonths: number;
+  netLoanOutOfPocket: number;
+  totalExpenses: number;
+  expensesByCategory: Record<ExpenseCategory, number>;
+  expensesList: CondoExpense[];
+  grossTotalOwnershipCost: number;
+  netTotalOwnershipCost: number;
+  monthlyRows: AnnualReportMonthlyRow[];
+  accountRows: AnnualReportAccountRow[];
+  loanEventsInYear: LoanCycleEvent[];
+  documentsInYearCount: number;
+}
+

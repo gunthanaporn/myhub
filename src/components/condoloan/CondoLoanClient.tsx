@@ -9,6 +9,8 @@ import {
   Calculator,
   CloudCheck,
   CloudOff,
+  FileBarChart2,
+  FolderArchive,
   HardDrive,
   Info,
   Landmark,
@@ -42,14 +44,16 @@ import {
   CONDOLOAN_STORAGE_KEY,
   exportExpensesToCsv,
   exportScheduleToCsv,
+  MAX_DOCUMENTS,
   MAX_SUB_LOANS,
   serializeBackupJson,
-  serializeLoanWorkspaceRow,
   triggerTextDownload,
   validateAndNormalizeState,
 } from '@/lib/condoloan/storage';
 import type {
   ApplyLoanCycleInput,
+  CondoDocument,
+  CondoDocumentCategory,
   CondoExpense,
   CondoLoanState,
   HousingBenefitConfig,
@@ -59,18 +63,32 @@ import type {
   SubLoanAccount,
   SubLoanCategory,
 } from '@/lib/condoloan/types';
-import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { AnnualReportTab } from './AnnualReportTab';
 import { DashboardTab } from './DashboardTab';
+import { DocumentPreviewModal } from './DocumentPreviewModal';
+import { DocumentsTab } from './DocumentsTab';
 import { ExpensesTab } from './ExpensesTab';
 import { formatThbCompact, LOAN_ACCOUNT_META } from './formatters';
 import { HousingBenefitModal } from './HousingBenefitModal';
 import { LoanSetupTab } from './LoanSetupTab';
-import { PaymentModal, type PaymentModalTarget } from './PaymentModal';
+import {
+  PaymentModal,
+  type PaymentDocumentUploadInput,
+  type PaymentModalTarget,
+} from './PaymentModal';
 import { PaymentTrackerTab } from './PaymentTrackerTab';
 import { SimulatorTab } from './SimulatorTab';
+import { SyncConflictModal, type SyncConflictInfo } from './SyncConflictModal';
 import { FloatingToast } from '@/components/ui/MotionPrimitives';
 
-export type CondoLoanTab = 'dashboard' | 'schedule' | 'simulator' | 'expenses' | 'setup';
+export type CondoLoanTab =
+  | 'dashboard'
+  | 'schedule'
+  | 'simulator'
+  | 'expenses'
+  | 'documents'
+  | 'report'
+  | 'setup';
 
 interface CondoLoanClientProps {
   mode: 'preview' | 'authenticated';
@@ -79,6 +97,7 @@ interface CondoLoanClientProps {
   supabaseReady: boolean;
   cloudLoadError: string | null;
   initialState: CondoLoanState | null;
+  initialRevision?: number | null;
   initialTodayIso: string;
   initialTab?: CondoLoanTab;
   initialAccountId?: string | null;
@@ -87,6 +106,24 @@ interface CondoLoanClientProps {
 interface ToastState {
   tone: 'ok' | 'error';
   message: string;
+}
+
+const PREVIEW_MAX_INLINE_BYTES = Math.round(1.5 * 1024 * 1024);
+const REMOTE_CHECK_MIN_INTERVAL_MS = 15_000;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('ไม่สามารถอ่านไฟล์ได้'));
+      }
+    };
+    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์ได้'));
+    reader.readAsDataURL(file);
+  });
 }
 
 function updateAccountInState(
@@ -133,14 +170,16 @@ function updateAccountInState(
 export function CondoLoanClient({
   mode,
   userId,
-  condoloanSchema,
+  condoloanSchema: _condoloanSchema,
   supabaseReady,
   cloudLoadError,
   initialState,
+  initialRevision = null,
   initialTodayIso,
   initialTab = 'dashboard',
   initialAccountId = null,
 }: CondoLoanClientProps) {
+  void _condoloanSchema;
   const storageKey = userId ? `${CONDOLOAN_STORAGE_KEY}:${userId}` : CONDOLOAN_STORAGE_KEY;
 
   const [state, setState] = useState<CondoLoanState>(
@@ -168,15 +207,50 @@ export function CondoLoanClient({
     return 'local';
   });
   const [syncErrorDetail, setSyncErrorDetail] = useState<string | null>(cloudLoadError);
+  const [cloudRevision, setCloudRevision] = useState<number | null>(initialRevision);
+  const [syncConflict, setSyncConflict] = useState<SyncConflictInfo | null>(null);
+  const [resolvingConflict, setResolvingConflict] = useState(false);
+
+  const [docPreview, setDocPreview] = useState<{
+    doc: CondoDocument | null;
+    url: string | null;
+    loading: boolean;
+    error: string | null;
+  }>({
+    doc: null,
+    url: null,
+    loading: false,
+    error: null,
+  });
 
   const stateRef = useRef<CondoLoanState>(state);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
 
+  const cloudRevisionRef = useRef<number | null>(initialRevision);
+  const isDemoDataRef = useRef(isDemoData);
+  useEffect(() => {
+    isDemoDataRef.current = isDemoData;
+  }, [isDemoData]);
+  const setupDirtyRef = useRef(setupDirty);
+  useEffect(() => {
+    setupDirtyRef.current = setupDirty;
+  }, [setupDirty]);
+  const syncStateRef = useRef(syncState);
+  useEffect(() => {
+    syncStateRef.current = syncState;
+  }, [syncState]);
+  const syncConflictRef = useRef<SyncConflictInfo | null>(syncConflict);
+  useEffect(() => {
+    syncConflictRef.current = syncConflict;
+  }, [syncConflict]);
+
   const toastTimerRef = useRef<number | null>(null);
   const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
   const latestSyncSeqRef = useRef(0);
+  const isSavingRef = useRef(false);
+  const lastRemoteCheckRef = useRef<number>(Date.now());
 
   const showToast = useCallback((message: string, tone: 'ok' | 'error' = 'ok') => {
     setToast({ message, tone });
@@ -186,25 +260,6 @@ export function CondoLoanClient({
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
     }, tone === 'error' ? 5000 : 3500);
-  }, []);
-
-  // Keep Bangkok date fresh when PWA tab stays open across midnight
-  useEffect(() => {
-    const refreshToday = () => {
-      const next = getBangkokTodayIso();
-      setTodayIso((prev) => (prev === next ? prev : next));
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') refreshToday();
-    };
-    window.addEventListener('focus', refreshToday);
-    document.addEventListener('visibilitychange', onVisibility);
-    const intervalId = window.setInterval(refreshToday, 15 * 60 * 1000);
-    return () => {
-      window.removeEventListener('focus', refreshToday);
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.clearInterval(intervalId);
-    };
   }, []);
 
   // Hydrate from LocalStorage when no cloud workspace was loaded
@@ -243,58 +298,205 @@ export function CondoLoanClient({
     };
   }, []);
 
+  const applyRemoteSnapshot = useCallback(
+    (
+      remoteState: CondoLoanState,
+      remoteRevision: number | null,
+      toastMessage?: string
+    ) => {
+      stateRef.current = remoteState;
+      setState(remoteState);
+      cloudRevisionRef.current = remoteRevision;
+      setCloudRevision(remoteRevision);
+      setIsDemoData(false);
+      setSetupDirty(false);
+      setSetupKey((k) => k + 1);
+      setSyncConflict(null);
+      setSyncState('synced');
+      setSyncErrorDetail(null);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(remoteState));
+      } catch {
+        // Ignore quota errors
+      }
+      if (toastMessage) {
+        showToast(toastMessage, 'ok');
+      }
+    },
+    [storageKey, showToast]
+  );
+
+  const checkRemoteWorkspace = useCallback(
+    async (force = false) => {
+      if (mode !== 'authenticated' || !userId || !supabaseReady) return;
+      if (isSavingRef.current || syncConflictRef.current !== null) return;
+      const now = Date.now();
+      if (!force && now - lastRemoteCheckRef.current < REMOTE_CHECK_MIN_INTERVAL_MS) return;
+      lastRemoteCheckRef.current = now;
+
+      try {
+        const res = await fetch('/api/condoloan/workspace', {
+          method: 'GET',
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          state?: unknown;
+          revision?: number | null;
+          updatedAt?: string | null;
+        };
+        const remoteRev = typeof data.revision === 'number' ? data.revision : null;
+        const remoteState = data.state ? validateAndNormalizeState(data.state) : null;
+        if (!remoteState) return;
+
+        const localRev = cloudRevisionRef.current;
+        const isRemoteNewer =
+          (remoteRev !== null && localRev !== null && remoteRev > localRev) ||
+          (localRev === null && isDemoDataRef.current);
+
+        if (!isRemoteNewer) return;
+
+        // If user has unsaved form edits or a pending failed sync, open conflict modal instead of overwriting
+        if (setupDirtyRef.current || syncStateRef.current === 'error') {
+          setSyncConflict({
+            localState: stateRef.current,
+            remoteState,
+            localRevision: localRev,
+            remoteRevision: remoteRev,
+            remoteUpdatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : null,
+          });
+          return;
+        }
+
+        applyRemoteSnapshot(
+          remoteState,
+          remoteRev,
+          'อัปเดตข้อมูลล่าสุดจากอุปกรณ์อื่นเรียบร้อยแล้ว'
+        );
+      } catch {
+        // Silent ignore on background focus check
+      }
+    },
+    [mode, userId, supabaseReady, applyRemoteSnapshot]
+  );
+
+  // Keep Bangkok date fresh & check for newer cloud revisions when tab regains focus
+  useEffect(() => {
+    const refreshTodayAndSync = () => {
+      const next = getBangkokTodayIso();
+      setTodayIso((prev) => (prev === next ? prev : next));
+      void checkRemoteWorkspace(false);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshTodayAndSync();
+    };
+    window.addEventListener('focus', refreshTodayAndSync);
+    document.addEventListener('visibilitychange', onVisibility);
+    const intervalId = window.setInterval(() => {
+      const next = getBangkokTodayIso();
+      setTodayIso((prev) => (prev === next ? prev : next));
+    }, 15 * 60 * 1000);
+    return () => {
+      window.removeEventListener('focus', refreshTodayAndSync);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(intervalId);
+    };
+  }, [checkRemoteWorkspace]);
+
   const syncToCloud = useCallback(
-    (stamped: CondoLoanState, seq: number): Promise<boolean> => {
+    (
+      stamped: CondoLoanState,
+      seq: number,
+      options?: { forceOverwrite?: boolean }
+    ): Promise<'ok' | 'conflict' | 'error'> => {
       if (mode !== 'authenticated' || !userId) {
         setSyncState('local');
         setSyncErrorDetail(null);
-        return Promise.resolve(true);
-      }
-
-      const client = getSupabaseBrowserClient(condoloanSchema);
-      if (!client) {
-        setSyncState('local');
-        setSyncErrorDetail(null);
-        return Promise.resolve(true);
+        return Promise.resolve('ok');
       }
 
       setSyncState('saving');
       setSyncErrorDetail(null);
 
-      let succeeded = false;
+      let outcome: 'ok' | 'conflict' | 'error' = 'error';
       const run = async () => {
+        isSavingRef.current = true;
         try {
-          const payload = serializeLoanWorkspaceRow(userId, stamped);
-          const { error } = await client
-            .from('loan_workspaces')
-            .upsert(payload, { onConflict: 'user_id' });
-          if (seq === latestSyncSeqRef.current) {
-            if (error) {
+          const res = await fetch('/api/condoloan/workspace', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              state: stamped,
+              expectedRevision: cloudRevisionRef.current,
+              forceOverwrite: Boolean(options?.forceOverwrite),
+            }),
+          });
+
+          const data = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            revision?: number | null;
+            conflict?: boolean;
+            error?: string;
+            remoteState?: unknown;
+            remoteRevision?: number | null;
+            remoteUpdatedAt?: string | null;
+          };
+
+          if (res.status === 409 && data.conflict) {
+            outcome = 'conflict';
+            if (seq === latestSyncSeqRef.current) {
+              const parsedRemote = data.remoteState
+                ? validateAndNormalizeState(data.remoteState)
+                : null;
               setSyncState('error');
-              setSyncErrorDetail(error.message);
-            } else {
-              setSyncState('synced');
-              setSyncErrorDetail(null);
-              succeeded = true;
+              setSyncErrorDetail('พบการแก้ไขข้อมูลจากอุปกรณ์อื่นที่ใหม่กว่าบนคลาวด์');
+              setSyncConflict({
+                localState: stamped,
+                remoteState: parsedRemote,
+                localRevision: cloudRevisionRef.current,
+                remoteRevision:
+                  typeof data.remoteRevision === 'number' ? data.remoteRevision : null,
+                remoteUpdatedAt:
+                  typeof data.remoteUpdatedAt === 'string' ? data.remoteUpdatedAt : null,
+              });
+            }
+          } else if (!res.ok) {
+            outcome = 'error';
+            if (seq === latestSyncSeqRef.current) {
+              setSyncState('error');
+              setSyncErrorDetail(data.error ?? `HTTP ${res.status}`);
             }
           } else {
-            succeeded = !error;
+            outcome = 'ok';
+            if (typeof data.revision === 'number') {
+              cloudRevisionRef.current = data.revision;
+              setCloudRevision(data.revision);
+            }
+            lastRemoteCheckRef.current = Date.now();
+            if (seq === latestSyncSeqRef.current) {
+              setSyncState('synced');
+              setSyncErrorDetail(null);
+              setSyncConflict(null);
+            }
           }
         } catch (err) {
+          outcome = 'error';
           if (seq === latestSyncSeqRef.current) {
             setSyncState('error');
             setSyncErrorDetail(
               err instanceof Error ? err.message : 'เชื่อมต่อ Supabase ไม่สำเร็จ'
             );
           }
+        } finally {
+          isSavingRef.current = false;
         }
       };
 
-      // Chain onto queue so older slow upserts can never overwrite newer edits
+      // Chain onto queue so older slow saves can never overwrite newer edits
       syncQueueRef.current = syncQueueRef.current.then(run, run);
-      return syncQueueRef.current.then(() => succeeded);
+      return syncQueueRef.current.then(() => outcome);
     },
-    [mode, userId, condoloanSchema]
+    [mode, userId]
   );
 
   const persistState = useCallback(
@@ -326,9 +528,14 @@ export function CondoLoanClient({
       latestSyncSeqRef.current = seq;
 
       if (mode === 'authenticated' && userId && (supabaseReady || syncState === 'error')) {
-        const ok = await syncToCloud(stamped, seq);
-        if (ok) {
+        const outcome = await syncToCloud(stamped, seq);
+        if (outcome === 'ok') {
           if (successToast) showToast(successToast, 'ok');
+        } else if (outcome === 'conflict') {
+          showToast(
+            'พบข้อมูลที่ใหม่กว่าจากอุปกรณ์อื่น กรุณาเลือกเวอร์ชันที่ต้องการเก็บไว้',
+            'error'
+          );
         } else {
           showToast(
             'บันทึกไว้ในเบราว์เซอร์แล้ว แต่ซิงก์ขึ้นคลาวด์ไม่สำเร็จ กรุณากด "ลองซิงก์ใหม่"',
@@ -346,14 +553,68 @@ export function CondoLoanClient({
   const handleRetrySync = useCallback(async () => {
     const seq = latestSyncSeqRef.current + 1;
     latestSyncSeqRef.current = seq;
-    const ok = await syncToCloud(stateRef.current, seq);
-    if (ok) {
+    const outcome = await syncToCloud(stateRef.current, seq);
+    if (outcome === 'ok') {
       setIsDemoData(false);
       showToast('ซิงก์ข้อมูลขึ้น Supabase สำเร็จแล้ว', 'ok');
+    } else if (outcome === 'conflict') {
+      showToast('พบข้อมูลที่ใหม่กว่าจากอุปกรณ์อื่น กรุณาเลือกเวอร์ชันที่ต้องการเก็บไว้', 'error');
     } else {
       showToast('ยังซิงก์ขึ้น Supabase ไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตหรือ Schema', 'error');
     }
   }, [syncToCloud, showToast]);
+
+  const handleUseRemoteConflict = useCallback(async () => {
+    if (!syncConflict) return;
+    setResolvingConflict(true);
+    try {
+      if (syncConflict.remoteState) {
+        applyRemoteSnapshot(
+          syncConflict.remoteState,
+          syncConflict.remoteRevision,
+          'โหลดข้อมูลล่าสุดจากคลาวด์เรียบร้อยแล้ว'
+        );
+        return;
+      }
+      const res = await fetch('/api/condoloan/workspace', { cache: 'no-store' });
+      const data = (await res.json().catch(() => ({}))) as {
+        state?: unknown;
+        revision?: number | null;
+      };
+      const parsed = data.state ? validateAndNormalizeState(data.state) : null;
+      if (parsed) {
+        applyRemoteSnapshot(
+          parsed,
+          typeof data.revision === 'number' ? data.revision : null,
+          'โหลดข้อมูลล่าสุดจากคลาวด์เรียบร้อยแล้ว'
+        );
+      } else {
+        showToast('ไม่สามารถดึงข้อมูลล่าสุดจากคลาวด์ได้ กรุณาลองใหม่', 'error');
+      }
+    } finally {
+      setResolvingConflict(false);
+    }
+  }, [syncConflict, applyRemoteSnapshot, showToast]);
+
+  const handleForceLocalConflict = useCallback(async () => {
+    if (!syncConflict) return;
+    setResolvingConflict(true);
+    try {
+      const seq = latestSyncSeqRef.current + 1;
+      latestSyncSeqRef.current = seq;
+      const outcome = await syncToCloud(syncConflict.localState, seq, {
+        forceOverwrite: true,
+      });
+      if (outcome === 'ok') {
+        setIsDemoData(false);
+        showToast('เขียนทับข้อมูลบนคลาวด์ด้วยเวอร์ชันในเครื่องนี้เรียบร้อยแล้ว', 'ok');
+      } else {
+        showToast('เขียนทับข้อมูลขึ้นคลาวด์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง', 'error');
+      }
+    } finally {
+      setResolvingConflict(false);
+    }
+  }, [syncConflict, syncToCloud, showToast]);
 
   const updateUrlParams = useCallback((nextTab: CondoLoanTab, nextAccount: 'all' | string) => {
     try {
@@ -445,6 +706,28 @@ export function CondoLoanClient({
       todayIso,
     ]
   );
+
+  // Portfolio-wide BAAC evaluation so Expenses and Annual Report stay accurate even when viewing a sub-loan
+  const portfolioBenefitEvaluation = useMemo(() => {
+    if (!hasSubLoans || effectiveSelectedAccountId === 'all') {
+      return benefitEvaluation;
+    }
+    return evaluateHousingBenefit({
+      state,
+      rows: portfolio.rows,
+      summary: portfolio.summary,
+      selectedAccountId: 'all',
+      referenceMonthlyInstallment: portfolio.summary.totalScheduledMonthlyPayment,
+      todayIso,
+    });
+  }, [
+    hasSubLoans,
+    effectiveSelectedAccountId,
+    benefitEvaluation,
+    state,
+    portfolio,
+    todayIso,
+  ]);
 
   const navigateTab = useCallback(
     (nextTab: CondoLoanTab) => {
@@ -690,26 +973,27 @@ export function CondoLoanClient({
       void persistState(
         (prev) =>
           updateAccountInState(prev, accountId, (acc) => {
-            let nextAdHocs = [...acc.adHocPayments];
+            const nextAdHocs = [...acc.adHocPayments];
             const receiptField =
               payload.actualInterestPaid !== undefined && payload.actualInterestPaid !== null
                 ? { actualInterestPaid: payload.actualInterestPaid }
                 : {};
-            if (payload.id) {
-              nextAdHocs = nextAdHocs.map((a) =>
-                a.id === payload.id
-                  ? {
-                      id: a.id,
-                      paidDate: payload.paidDate,
-                      amount: payload.amount,
-                      ...receiptField,
-                      note: payload.note,
-                    }
-                  : a
-              );
+            const existingIdx = payload.id
+              ? nextAdHocs.findIndex((a) => a.id === payload.id)
+              : -1;
+            if (existingIdx >= 0 && payload.id) {
+              nextAdHocs[existingIdx] = {
+                id: payload.id,
+                paidDate: payload.paidDate,
+                amount: payload.amount,
+                ...receiptField,
+                note: payload.note,
+              };
             } else {
               nextAdHocs.push({
-                id: `adhoc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                id:
+                  payload.id ??
+                  `adhoc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                 paidDate: payload.paidDate,
                 amount: payload.amount,
                 ...receiptField,
@@ -995,6 +1279,224 @@ export function CondoLoanClient({
     setSetupKey((k) => k + 1);
   }, [persistState]);
 
+  const handleUploadDocument = useCallback(
+    async (input: {
+      file: File;
+      title: string;
+      category: CondoDocumentCategory;
+      documentDate: string;
+      linkedAccountId?: string;
+      linkedInstallmentNumber?: number;
+      linkedAdHocId?: string;
+      linkedExpenseId?: string;
+      note: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const currentDocs = stateRef.current.documents ?? [];
+      if (currentDocs.length >= MAX_DOCUMENTS) {
+        return {
+          ok: false,
+          error: `คลังเอกสารเก็บได้สูงสุด ${MAX_DOCUMENTS} รายการ กรุณาลบไฟล์เก่าที่ไม่จำเป็นก่อน`,
+        };
+      }
+
+      let storagePath = '';
+      let localDataUrl: string | undefined;
+      let fileName = input.file.name || 'document';
+      let mimeType = (input.file.type || 'application/octet-stream').toLowerCase();
+      let fileSize = input.file.size;
+
+      if (mode === 'authenticated' && userId) {
+        try {
+          const fd = new FormData();
+          fd.append('file', input.file);
+          const res = await fetch('/api/condoloan/documents', {
+            method: 'POST',
+            body: fd,
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            error?: string;
+            storagePath?: string;
+            fileName?: string;
+            mimeType?: string;
+            fileSize?: number;
+          };
+          if (!res.ok || !data.storagePath) {
+            return {
+              ok: false,
+              error: data.error ?? `อัปโหลดไฟล์ไม่สำเร็จ (HTTP ${res.status})`,
+            };
+          }
+          storagePath = data.storagePath;
+          fileName = data.fileName ?? fileName;
+          mimeType = data.mimeType ?? mimeType;
+          fileSize = data.fileSize ?? fileSize;
+        } catch (err) {
+          return {
+            ok: false,
+            error:
+              err instanceof Error ? err.message : 'ไม่สามารถเชื่อมต่อเพื่ออัปโหลดไฟล์ได้',
+          };
+        }
+      } else {
+        if (input.file.size > PREVIEW_MAX_INLINE_BYTES) {
+          return {
+            ok: false,
+            error:
+              'โหมดพรีวิวรองรับไฟล์ไม่เกิน 1.5 MB (เข้าสู่ระบบเพื่ออัปโหลดได้สูงสุด 15 MB บน Supabase Storage)',
+          };
+        }
+        try {
+          localDataUrl = await readFileAsDataUrl(input.file);
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : 'ไม่สามารถอ่านไฟล์ได้',
+          };
+        }
+      }
+
+      const newDoc: CondoDocument = {
+        id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        title: input.title.trim() || fileName,
+        category: input.category,
+        fileName,
+        mimeType,
+        fileSize,
+        storagePath,
+        ...(localDataUrl ? { localDataUrl } : {}),
+        documentDate: input.documentDate,
+        ...(input.linkedAccountId ? { linkedAccountId: input.linkedAccountId } : {}),
+        ...(input.linkedInstallmentNumber !== undefined
+          ? { linkedInstallmentNumber: input.linkedInstallmentNumber }
+          : {}),
+        ...(input.linkedAdHocId ? { linkedAdHocId: input.linkedAdHocId } : {}),
+        ...(input.linkedExpenseId ? { linkedExpenseId: input.linkedExpenseId } : {}),
+        note: input.note.trim(),
+        uploadedAt: new Date().toISOString(),
+      };
+
+      await persistState(
+        (prev) => ({
+          ...prev,
+          documents: [newDoc, ...(prev.documents ?? [])],
+        }),
+        `บันทึกเอกสาร "${newDoc.title}" เข้าคลังเอกสารแล้ว`
+      );
+
+      return { ok: true };
+    },
+    [mode, userId, persistState]
+  );
+
+  const handleUploadPaymentDocument = useCallback(
+    (input: PaymentDocumentUploadInput) => handleUploadDocument(input),
+    [handleUploadDocument]
+  );
+
+  const handleAttachExpenseDocument = useCallback(
+    async (expense: CondoExpense, file: File) => {
+      const res = await handleUploadDocument({
+        file,
+        title: `ใบเสร็จค่าใช้จ่าย: ${expense.title}`,
+        category: 'expense_receipt',
+        documentDate: expense.date,
+        linkedExpenseId: expense.id,
+        note: expense.note,
+      });
+      if (!res.ok) {
+        showToast(res.error ?? 'อัปโหลดใบเสร็จไม่สำเร็จ', 'error');
+      }
+    },
+    [handleUploadDocument, showToast]
+  );
+
+  const handleDeleteDocument = useCallback(
+    async (doc: CondoDocument) => {
+      if (mode === 'authenticated' && userId && doc.storagePath) {
+        try {
+          await fetch('/api/condoloan/documents', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ storagePath: doc.storagePath }),
+          });
+        } catch {
+          // Proceed removing metadata so UI does not get stuck if object was already deleted
+        }
+      }
+      await persistState((prev) => {
+        const remaining = (prev.documents ?? []).filter((d) => d.id !== doc.id);
+        return {
+          ...prev,
+          ...(remaining.length > 0 ? { documents: remaining } : { documents: undefined }),
+        };
+      }, `ลบเอกสาร "${doc.title}" เรียบร้อยแล้ว`);
+    },
+    [mode, userId, persistState]
+  );
+
+  const handlePreviewDocument = useCallback((doc: CondoDocument) => {
+    if (doc.localDataUrl) {
+      setDocPreview({ doc, url: doc.localDataUrl, loading: false, error: null });
+      return;
+    }
+    if (!doc.storagePath) {
+      setDocPreview({
+        doc,
+        url: null,
+        loading: false,
+        error: 'ไม่พบไฟล์ต้นฉบับสำหรับเอกสารรายการนี้',
+      });
+      return;
+    }
+
+    setDocPreview({ doc, url: null, loading: true, error: null });
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/condoloan/documents?path=${encodeURIComponent(doc.storagePath)}`,
+          { cache: 'no-store' }
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          signedUrl?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.signedUrl) {
+          setDocPreview((curr) =>
+            curr.doc?.id === doc.id
+              ? {
+                  doc,
+                  url: null,
+                  loading: false,
+                  error: data.error ?? 'ไม่สามารถสร้างลิงก์เปิดไฟล์ได้',
+                }
+              : curr
+          );
+          return;
+        }
+        setDocPreview((curr) =>
+          curr.doc?.id === doc.id
+            ? { doc, url: data.signedUrl!, loading: false, error: null }
+            : curr
+        );
+      } catch (err) {
+        setDocPreview((curr) =>
+          curr.doc?.id === doc.id
+            ? {
+                doc,
+                url: null,
+                loading: false,
+                error:
+                  err instanceof Error ? err.message : 'เชื่อมต่อเพื่อเปิดไฟล์ไม่สำเร็จ',
+              }
+            : curr
+        );
+      }
+    })();
+  }, []);
+
+  const documents = state.documents ?? [];
+
   const tabs: Array<{
     id: CondoLoanTab;
     label: string;
@@ -1004,13 +1506,15 @@ export function CondoLoanClient({
     { id: 'schedule', label: 'ตารางผ่อนชำระ', icon: Table2 },
     { id: 'simulator', label: 'จำลองโปะ / รีไฟแนนซ์', icon: Calculator },
     { id: 'expenses', label: 'ค่าใช้จ่ายคอนโด', icon: Receipt },
+    { id: 'documents', label: 'คลังเอกสาร', icon: FolderArchive },
+    { id: 'report', label: 'รายงานรายปี', icon: FileBarChart2 },
     { id: 'setup', label: 'ตั้งค่าสินเชื่อ', icon: Settings2 },
   ];
 
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <header className="print:hidden flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <Link
             href="/"
@@ -1050,11 +1554,23 @@ export function CondoLoanClient({
               <RefreshCw className="h-3 w-3" />
             </button>
           ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200/80 bg-white/90 px-3 py-1.5 text-[11px] font-medium text-stone-600 shadow-2xs dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-300">
+            <span
+              title={
+                syncState === 'synced' && cloudRevision !== null
+                  ? `ซิงก์ขึ้น Supabase แล้ว (Rev #${cloudRevision} · มีระบบป้องกันเขียนทับข้ามอุปกรณ์)`
+                  : undefined
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200/80 bg-white/90 px-3 py-1.5 text-[11px] font-medium text-stone-600 shadow-2xs dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-300"
+            >
               {syncState === 'synced' ? (
                 <>
                   <CloudCheck className="h-3.5 w-3.5 text-[#3f7660] dark:text-emerald-400" />
                   ซิงก์คลาวด์แล้ว
+                  {cloudRevision !== null && (
+                    <span className="text-[10px] tabular-nums text-stone-400 dark:text-slate-500">
+                      #{cloudRevision}
+                    </span>
+                  )}
                 </>
               ) : syncState === 'saving' ? (
                 <>
@@ -1094,7 +1610,7 @@ export function CondoLoanClient({
 
       {/* Demo Data Banner */}
       {isDemoData && (
-        <div className="animate-fade-in flex flex-col gap-3 rounded-2xl border border-sky-200/90 bg-sky-50/85 p-4 text-xs text-sky-950 shadow-2xs sm:flex-row sm:items-center sm:justify-between dark:border-sky-800/60 dark:bg-sky-950/35 dark:text-sky-100">
+        <div className="print:hidden animate-fade-in flex flex-col gap-3 rounded-2xl border border-sky-200/90 bg-sky-50/85 p-4 text-xs text-sky-950 shadow-2xs sm:flex-row sm:items-center sm:justify-between dark:border-sky-800/60 dark:bg-sky-950/35 dark:text-sky-100">
           <div className="flex items-start gap-2.5">
             <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
             <div>
@@ -1124,8 +1640,8 @@ export function CondoLoanClient({
       )}
 
       {/* Cloud Sync Error Detail Banner */}
-      {syncState === 'error' && syncErrorDetail && (
-        <div className="animate-fade-in flex flex-col gap-3 rounded-2xl border border-rose-200 bg-rose-50/90 p-4 text-xs text-rose-900 sm:flex-row sm:items-center sm:justify-between dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+      {syncState === 'error' && syncErrorDetail && !syncConflict && (
+        <div className="print:hidden animate-fade-in flex flex-col gap-3 rounded-2xl border border-rose-200 bg-rose-50/90 p-4 text-xs text-rose-900 sm:flex-row sm:items-center sm:justify-between dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
           <div className="flex items-start gap-2.5">
             <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
             <div>
@@ -1152,7 +1668,7 @@ export function CondoLoanClient({
 
       {/* Amortization Warning */}
       {activeSummary.isAmortizationWarning && (
-        <div className="animate-fade-in flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="print:hidden animate-fade-in flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
             <strong>คำเตือนค่างวดขั้นต่ำ:</strong> ค่างวดรายเดือนที่ตั้งไว้ยังไม่เพียงพอสำหรับตัดเงินต้นให้หมดภายใน 60 ปี (อาจน้อยกว่าดอกเบี้ยช่วงปีที่ 4 เป็นต้นไป) แนะนำให้ตรวจสอบค่างวดหรือวางแผน Refinance / โปะเพิ่ม
@@ -1162,7 +1678,7 @@ export function CondoLoanClient({
 
       {/* Term Exceeded Warning */}
       {activeSummary.isTermExceededWarning && (
-        <div className="animate-fade-in flex items-start gap-3 rounded-2xl border border-amber-200/90 bg-amber-50/70 p-4 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+        <div className="print:hidden animate-fade-in flex items-start gap-3 rounded-2xl border border-amber-200/90 bg-amber-50/70 p-4 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
             <strong>ค่างวดอาจผ่อนนานกว่าอายุสัญญา:</strong> คาดการณ์ปัจจุบันใช้เวลา{' '}
@@ -1174,7 +1690,7 @@ export function CondoLoanClient({
 
       {/* Out-of-order / Unmarked earlier installment notice */}
       {activeSummary.hasOutOfOrderPaymentWarning && (
-        <div className="animate-fade-in flex flex-col gap-2 rounded-2xl border border-amber-200/80 bg-amber-50/60 p-4 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-800/60 dark:bg-amber-950/25 dark:text-amber-200">
+        <div className="print:hidden animate-fade-in flex flex-col gap-2 rounded-2xl border border-amber-200/80 bg-amber-50/60 p-4 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-800/60 dark:bg-amber-950/25 dark:text-amber-200">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <span>
@@ -1196,7 +1712,7 @@ export function CondoLoanClient({
         <div
           role="region"
           aria-label="เลือกบัญชีเงินกู้"
-          className="surface-card-warm no-scrollbar flex items-center gap-1.5 overflow-x-auto rounded-2xl p-1.5"
+          className="print:hidden surface-card-warm no-scrollbar flex items-center gap-1.5 overflow-x-auto rounded-2xl p-1.5"
         >
           <button
             type="button"
@@ -1262,7 +1778,7 @@ export function CondoLoanClient({
       {/* Navigation Tabs */}
       <nav
         aria-label="เมนู CondoLoan Tracker"
-        className="surface-card-warm no-scrollbar flex items-center gap-1.5 overflow-x-auto rounded-2xl p-1.5"
+        className="print:hidden surface-card-warm no-scrollbar flex items-center gap-1.5 overflow-x-auto rounded-2xl p-1.5"
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -1285,6 +1801,17 @@ export function CondoLoanClient({
                 }`}
               />
               {tab.label}
+              {tab.id === 'documents' && documents.length > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-stone-200/80 text-stone-600 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {documents.length}
+                </span>
+              )}
               {tab.id === 'setup' && setupDirty && (
                 <span
                   className="h-2 w-2 rounded-full bg-amber-400"
@@ -1320,6 +1847,7 @@ export function CondoLoanClient({
             rows={scopedScheduleRows}
             summary={activeSummary}
             benefitEvaluation={benefitEvaluation}
+            documents={documents}
             showAccountColumn={effectiveSelectedAccountId === 'all' && hasSubLoans}
             onEditScheduled={openScheduledModal}
             onEditAdHoc={openEditAdHocModal}
@@ -1327,6 +1855,7 @@ export function CondoLoanClient({
             onToggleMonthlyBenefit={handleToggleMonthlyBenefit}
             onOpenBenefitModal={() => setBenefitModalOpen(true)}
             onExportCsv={handleExportScheduleCsv}
+            onPreviewDocument={handlePreviewDocument}
           />
         )}
 
@@ -1348,10 +1877,36 @@ export function CondoLoanClient({
           <ExpensesTab
             expenses={state.expenses}
             totalLoanPaid={portfolio.summary.totalPaid}
+            housingBenefitEnabled={portfolioBenefitEvaluation.summary.enabled}
+            cumulativeBenefit={portfolioBenefitEvaluation.summary.cumulativeBenefit}
+            documents={documents}
             todayIso={todayIso}
             onAddOrUpdateExpense={handleAddOrUpdateExpense}
             onDeleteExpense={handleDeleteExpense}
             onExportExpensesCsv={handleExportExpensesCsv}
+            onAttachExpenseDocument={handleAttachExpenseDocument}
+            onPreviewDocument={handlePreviewDocument}
+          />
+        )}
+
+        {activeTab === 'documents' && (
+          <DocumentsTab
+            mode={mode}
+            documents={documents}
+            accounts={accounts}
+            todayIso={todayIso}
+            onUploadDocument={handleUploadDocument}
+            onDeleteDocument={handleDeleteDocument}
+            onPreviewDocument={handlePreviewDocument}
+          />
+        )}
+
+        {activeTab === 'report' && (
+          <AnnualReportTab
+            state={state}
+            portfolio={portfolio}
+            benefitEvaluation={portfolioBenefitEvaluation}
+            todayIso={todayIso}
           />
         )}
 
@@ -1381,12 +1936,16 @@ export function CondoLoanClient({
         target={modalTarget}
         state={state}
         accounts={accounts}
+        documents={documents}
         todayIso={todayIso}
         onClose={() => setModalTarget(null)}
         onSaveScheduled={handleSaveScheduled}
         onUnmarkScheduled={handleUnmarkScheduled}
         onSaveAdHoc={handleSaveAdHoc}
         onDeleteAdHoc={handleDeleteAdHoc}
+        onUploadPaymentDocument={handleUploadPaymentDocument}
+        onDeleteDocument={handleDeleteDocument}
+        onPreviewDocument={handlePreviewDocument}
       />
 
       {/* BAAC Housing Benefit Management Modal */}
@@ -1398,6 +1957,28 @@ export function CondoLoanClient({
         todayIso={todayIso}
         onClose={() => setBenefitModalOpen(false)}
         onSave={handleSaveHousingBenefit}
+      />
+
+      {/* Cross-Device Sync Conflict Resolution Modal */}
+      <SyncConflictModal
+        conflict={syncConflict}
+        todayIso={todayIso}
+        resolving={resolvingConflict}
+        onUseRemote={() => void handleUseRemoteConflict()}
+        onForceLocal={() => void handleForceLocalConflict()}
+        onDownloadLocalBackup={handleDownloadJsonBackup}
+      />
+
+      {/* Condo Document / Receipt Preview Modal */}
+      <DocumentPreviewModal
+        doc={docPreview.doc}
+        url={docPreview.url}
+        loading={docPreview.loading}
+        error={docPreview.error}
+        onClose={() =>
+          setDocPreview({ doc: null, url: null, loading: false, error: null })
+        }
+        onDelete={(doc) => void handleDeleteDocument(doc)}
       />
     </div>
   );

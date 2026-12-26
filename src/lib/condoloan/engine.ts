@@ -10,10 +10,12 @@ import {
 import type {
   AccountProjectionEntry,
   AdHocPayment,
+  AmortizationBreakdownResult,
   ApplyLoanCycleInput,
   ChartPoint,
   CondoExpense,
   CondoLoanState,
+  CrossoverInstallmentInfo,
   DayCountBasis,
   InterestRateTier,
   LoanAccountCategory,
@@ -41,6 +43,7 @@ import type {
   SimulationParams,
   SimulationResult,
   StrategyAccountPayoff,
+  YearlyAmortizationPoint,
   YearlyInterestSummary,
 } from './types.ts';
 
@@ -2462,3 +2465,136 @@ export function applyLoanCycleAction(
     expenses: nextExpenses,
   };
 }
+
+/**
+ * Aggregates Principal vs Interest payments by calendar year across the full schedule
+ * and detects the exact crossover point where principal repayment overtakes interest.
+ * Supports both single-account `ScheduleRow[]` and multi-account `PortfolioScheduleRow[]`.
+ */
+export function buildAmortizationBreakdown(
+  rows: Array<ScheduleRow | PortfolioScheduleRow>
+): AmortizationBreakdownResult {
+  const byYear = new Map<
+    number,
+    {
+      year: number;
+      principalPaid: number;
+      interestPaid: number;
+      extraPaid: number;
+      totalPaid: number;
+      hasPaidRows: boolean;
+      hasUnpaidRows: boolean;
+      endingPrincipal: number;
+    }
+  >();
+
+  const latestBalanceByAccount = new Map<string, number>();
+  let totalLifetimePrincipal = 0;
+  let totalLifetimeInterest = 0;
+  let crossoverInstallment: CrossoverInstallmentInfo | null = null;
+
+  for (const row of rows) {
+    const year = getIsoParts(row.effectiveDate).year;
+    if (!Number.isFinite(year) || year < 1900) continue;
+
+    const accKey = 'accountId' in row && row.accountId ? row.accountId : MAIN_LOAN_ACCOUNT_ID;
+    latestBalanceByAccount.set(accKey, row.remainingPrincipal);
+    let combinedEnding = 0;
+    for (const bal of latestBalanceByAccount.values()) {
+      combinedEnding = round2(combinedEnding + bal);
+    }
+
+    const prev = byYear.get(year) ?? {
+      year,
+      principalPaid: 0,
+      interestPaid: 0,
+      extraPaid: 0,
+      totalPaid: 0,
+      hasPaidRows: false,
+      hasUnpaidRows: false,
+      endingPrincipal: combinedEnding,
+    };
+
+    const nextPrincipal = round2(prev.principalPaid + row.principalPaid);
+    const nextInterest = round2(prev.interestPaid + row.interestPaid);
+    const nextExtra = round2(prev.extraPaid + row.extraPayment);
+    const nextTotal = round2(prev.totalPaid + row.totalPaid);
+
+    byYear.set(year, {
+      year,
+      principalPaid: nextPrincipal,
+      interestPaid: nextInterest,
+      extraPaid: nextExtra,
+      totalPaid: nextTotal,
+      hasPaidRows: prev.hasPaidRows || row.status === 'paid',
+      hasUnpaidRows: prev.hasUnpaidRows || row.status !== 'paid',
+      endingPrincipal: combinedEnding,
+    });
+
+    totalLifetimePrincipal = round2(totalLifetimePrincipal + row.principalPaid);
+    totalLifetimeInterest = round2(totalLifetimeInterest + row.interestPaid);
+
+    // Track first scheduled installment where regular principal overtakes interest
+    if (
+      crossoverInstallment === null &&
+      row.kind === 'scheduled' &&
+      row.totalPaid > 0 &&
+      row.principalPaid >= row.interestPaid
+    ) {
+      crossoverInstallment = {
+        installmentNumber: row.installmentNumber,
+        effectiveDate: row.effectiveDate,
+        principalPaid: row.principalPaid,
+        interestPaid: row.interestPaid,
+      };
+    }
+  }
+
+  const yearlyPoints: YearlyAmortizationPoint[] = Array.from(byYear.values())
+    .sort((a, b) => a.year - b.year)
+    .map((agg) => {
+      const piTotal = round2(agg.principalPaid + agg.interestPaid);
+      const principalSharePercent =
+        piTotal > 0 ? round2((agg.principalPaid / piTotal) * 100) : 0;
+      const interestSharePercent =
+        piTotal > 0 ? round2(Math.max(0, 100 - principalSharePercent)) : 0;
+      const beYear = agg.year + 543;
+      return {
+        year: agg.year,
+        beYear,
+        label: `พ.ศ. ${String(beYear).slice(-2)}`,
+        principalPaid: agg.principalPaid,
+        interestPaid: agg.interestPaid,
+        extraPaid: agg.extraPaid,
+        totalPaid: agg.totalPaid,
+        principalSharePercent,
+        interestSharePercent,
+        endingPrincipal: agg.endingPrincipal,
+        hasPaidRows: agg.hasPaidRows,
+        isActualOnly: agg.hasPaidRows && !agg.hasUnpaidRows,
+        isPrincipalAhead: agg.principalPaid >= agg.interestPaid && piTotal > 0,
+      };
+    });
+
+  const crossoverYear = yearlyPoints.find((pt) => pt.isPrincipalAhead) ?? null;
+  const alreadyPrincipalAheadFromStart =
+    yearlyPoints.length > 0 && Boolean(yearlyPoints[0].isPrincipalAhead);
+
+  const lifetimeTotal = round2(totalLifetimePrincipal + totalLifetimeInterest);
+  const lifetimePrincipalPercent =
+    lifetimeTotal > 0 ? round2((totalLifetimePrincipal / lifetimeTotal) * 100) : 0;
+  const lifetimeInterestPercent =
+    lifetimeTotal > 0 ? round2(Math.max(0, 100 - lifetimePrincipalPercent)) : 0;
+
+  return {
+    yearlyPoints,
+    crossoverYear,
+    crossoverInstallment,
+    alreadyPrincipalAheadFromStart,
+    totalLifetimePrincipal,
+    totalLifetimeInterest,
+    lifetimePrincipalPercent,
+    lifetimeInterestPercent,
+  };
+}
+

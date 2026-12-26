@@ -1,4 +1,4 @@
-import { deserializeLoanWorkspaceRow } from '@/lib/condoloan/storage';
+import { fetchLoanWorkspaceRow } from '@/lib/server/condoloan-workspace';
 import {
   getSupabasePublicConfig,
   isAdminConfigured,
@@ -237,35 +237,26 @@ async function fetchCondoLoanSummary(
       return emptyCondoLoan('unconfigured', 'ยังไม่ได้ตั้งค่า Supabase');
     }
 
-    const { data, error } = await client
-      .from('loan_workspaces')
-      .select(
-        'condo_name, initial_loan_amount, start_date, term_months, scheduled_payment, due_day, refinance_milestone_months, rate_schedule, scheduled_payments, ad_hoc_payments, expenses, updated_at'
-      )
-      .eq('user_id', userId)
-      .maybeSingle();
+    const loaded = await fetchLoanWorkspaceRow(client, userId);
 
-    if (error) {
+    if (!loaded.tableReady) {
       return emptyCondoLoan(
         'preview',
         'รันไฟล์ 04_condoloan_schema.sql เพื่อซิงก์คลาวด์ หรือใช้งาน LocalStorage ได้ทันที'
       );
     }
 
-    if (!data) {
+    if (!loaded.state) {
+      if (loaded.error) {
+        return emptyCondoLoan('error', loaded.error);
+      }
       return emptyCondoLoan(
         'preview',
         'เปิดใช้งานใน /apps/condo-loan เพื่อเริ่มติดตามการผ่อนคอนโด'
       );
     }
 
-    const normalized = deserializeLoanWorkspaceRow(data);
-
-    if (!normalized) {
-      return emptyCondoLoan('error', 'ข้อมูลสินเชื่อในฐานข้อมูลไม่สมบูรณ์');
-    }
-
-    return summarizeCondoLoanState(normalized, todayStr);
+    return summarizeCondoLoanState(loaded.state, todayStr);
   } catch {
     return emptyCondoLoan(
       'preview',

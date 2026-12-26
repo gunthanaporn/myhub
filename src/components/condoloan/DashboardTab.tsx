@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -39,7 +39,10 @@ import {
   formatMonthsToThaiDuration,
   formatThaiDate,
 } from '@/lib/condoloan/dates';
-import { TAX_DEDUCTION_CAP_THB } from '@/lib/condoloan/engine';
+import {
+  buildAmortizationBreakdown,
+  TAX_DEDUCTION_CAP_THB,
+} from '@/lib/condoloan/engine';
 import type {
   AccountProjectionEntry,
   HousingBenefitEvaluationResult,
@@ -61,6 +64,7 @@ import {
   HousingBenefitChartCard,
   HousingBenefitSummaryCard,
 } from './HousingBenefitSection';
+import { PrincipalInterestChartCard } from './PrincipalInterestChartCard';
 
 interface DashboardTabProps {
   selectedAccountId: 'all' | string;
@@ -203,6 +207,11 @@ export function DashboardTab({
     : activeEntry!.projection.chartFirst36Months;
 
   const chartData = chartRange === 'full' ? chartFullTerm : chartFirst36Months;
+  const scopedRows = isCombinedView ? portfolio.rows : activeEntry!.projection.rows;
+  const amortizationBreakdown = useMemo(
+    () => buildAmortizationBreakdown(scopedRows),
+    [scopedRows]
+  );
   const palette = getChartPalette(theme === 'dark');
 
   const milestoneLabel = formatMilestoneLabel(summary.refinance.milestoneMonths);
@@ -1185,6 +1194,12 @@ export function DashboardTab({
           </section>
         </div>
       </Reveal>
+
+      {/* Principal vs Interest Crossover Breakdown Chart */}
+      <PrincipalInterestChartCard
+        breakdown={amortizationBreakdown}
+        isCombinedView={isCombinedView}
+      />
 
       {/* BAAC Housing Benefit vs Net Out-of-Pocket Comparison Chart */}
       <HousingBenefitChartCard evaluation={benefitEvaluation} />

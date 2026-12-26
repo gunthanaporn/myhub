@@ -6,8 +6,8 @@ import {
   type CondoLoanTab,
 } from '@/components/condoloan/CondoLoanClient';
 import { getBangkokTodayIso } from '@/lib/condoloan/dates';
-import { deserializeLoanWorkspaceRow } from '@/lib/condoloan/storage';
 import type { CondoLoanState } from '@/lib/condoloan/types';
+import { fetchLoanWorkspaceRow } from '@/lib/server/condoloan-workspace';
 import { loadHubAppsForUser } from '@/lib/server/hub-apps';
 import { getSupabasePublicConfig } from '@/lib/supabase/config';
 import { getSupabaseServerClient, requireOwnerSession } from '@/lib/supabase/server';
@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'CondoLoan Tracker — ระบบจัดการและติดตามการผ่อนคอนโด | MyHub',
   description:
-    'ติดตามการผ่อนคอนโดแบบลดต้นลดดอกรายวัน รองรับดอกเบี้ยขั้นบันได โปะกลางเดือน เครื่องคำนวณจำลองการโปะ และบันทึกค่าใช้จ่ายคอนโด',
+    'ติดตามการผ่อนคอนโดแบบลดต้นลดดอกรายวัน รองรับดอกเบี้ยขั้นบันได โปะกลางเดือน เครื่องคำนวณจำลองการโปะ คลังเอกสาร และรายงานสรุปรายปี',
 };
 
 const VALID_TABS = new Set<CondoLoanTab>([
@@ -25,6 +25,8 @@ const VALID_TABS = new Set<CondoLoanTab>([
   'schedule',
   'simulator',
   'expenses',
+  'documents',
+  'report',
   'setup',
 ]);
 
@@ -62,33 +64,20 @@ export default async function CondoLoanPage({
   const { condoloanSchema } = getSupabasePublicConfig();
   const switcherApps = await loadHubAppsForUser(session);
   let initialState: CondoLoanState | null = null;
+  let initialRevision: number | null = null;
   let supabaseReady = false;
   let cloudLoadError: string | null = null;
 
   if (session.mode === 'authenticated') {
-    // Attempt loading CondoLoan workspace from condoloan schema (graceful fallback if not yet migrated)
     try {
       const loanClient = await getSupabaseServerClient(condoloanSchema);
       if (loanClient) {
-        const { data, error } = await loanClient
-          .from('loan_workspaces')
-          .select(
-            'condo_name, initial_loan_amount, start_date, term_months, scheduled_payment, due_day, refinance_milestone_months, rate_schedule, scheduled_payments, ad_hoc_payments, expenses, updated_at'
-          )
-          .eq('user_id', session.user.id)
-          .maybeSingle();
-
-        if (!error) {
-          supabaseReady = true;
-          if (data) {
-            initialState = deserializeLoanWorkspaceRow(data);
-            if (!initialState) {
-              cloudLoadError =
-                'ข้อมูลสินเชื่อที่บันทึกไว้ใน Supabase ไม่สมบูรณ์ กำลังแสดงข้อมูลสำรองแทน';
-            }
-          }
-        } else {
-          cloudLoadError = error.message;
+        const loaded = await fetchLoanWorkspaceRow(loanClient, session.user.id);
+        supabaseReady = loaded.tableReady;
+        initialState = loaded.state;
+        initialRevision = loaded.revision;
+        if (loaded.error) {
+          cloudLoadError = loaded.error;
         }
       }
     } catch (err) {
@@ -113,6 +102,7 @@ export default async function CondoLoanPage({
         supabaseReady={supabaseReady}
         cloudLoadError={cloudLoadError}
         initialState={initialState}
+        initialRevision={initialRevision}
         initialTodayIso={initialTodayIso}
         initialTab={initialTab}
         initialAccountId={initialAccountId}

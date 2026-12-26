@@ -406,13 +406,20 @@ describe('CondoLoan storage validation, zero-migration serialization, and CSV ex
     assert.equal(valid.sortedTiers[0].scheduledPayment, 9_500);
   });
 
-  it('round-trips extended config metadata through Supabase row serializer/deserializer without SQL changes', () => {
+  it('round-trips extended config metadata through dedicated metadata column and supports legacy __configMeta fallback', () => {
     const state = createDefaultMockState();
     state.config.firstDueDate = '2026-08-15';
     state.config.dayCountBasis = 'actual';
     state.scheduledPayments[1].actualInterestPaid = 4_200.5;
 
-    const payload = serializeLoanWorkspaceRow('user-123', state);
+    // Default metadata mode keeps scheduled_payments completely clean (no __configMeta)
+    const payload = serializeLoanWorkspaceRow('user-123', state, { revision: 3 });
+    assert.equal(payload.revision, 3);
+    assert.equal(
+      Object.keys(payload.scheduled_payments as Record<string, unknown>).includes('__configMeta'),
+      false
+    );
+
     const restored = deserializeLoanWorkspaceRow({
       condo_name: String(payload.condo_name),
       initial_loan_amount: Number(payload.initial_loan_amount),
@@ -425,6 +432,8 @@ describe('CondoLoan storage validation, zero-migration serialization, and CSV ex
       scheduled_payments: payload.scheduled_payments,
       ad_hoc_payments: payload.ad_hoc_payments,
       expenses: payload.expenses,
+      metadata: payload.metadata,
+      revision: Number(payload.revision),
       updated_at: state.updatedAt,
     });
 
@@ -433,6 +442,30 @@ describe('CondoLoan storage validation, zero-migration serialization, and CSV ex
     assert.equal(restored.config.dayCountBasis, 'actual');
     assert.equal(restored.scheduledPayments[1].actualInterestPaid, 4_200.5);
     assert.equal(Object.keys(restored.scheduledPayments).includes('__configMeta'), false);
+
+    // Legacy dual-read fallback (when DB has not migrated yet)
+    const legacyPayload = serializeLoanWorkspaceRow('user-123', state, { mode: 'legacy' });
+    assert.equal(
+      Object.keys(legacyPayload.scheduled_payments as Record<string, unknown>).includes('__configMeta'),
+      true
+    );
+    const restoredLegacy = deserializeLoanWorkspaceRow({
+      condo_name: String(legacyPayload.condo_name),
+      initial_loan_amount: Number(legacyPayload.initial_loan_amount),
+      start_date: String(legacyPayload.start_date),
+      term_months: Number(legacyPayload.term_months),
+      scheduled_payment: Number(legacyPayload.scheduled_payment),
+      due_day: Number(legacyPayload.due_day),
+      refinance_milestone_months: Number(legacyPayload.refinance_milestone_months),
+      rate_schedule: legacyPayload.rate_schedule,
+      scheduled_payments: legacyPayload.scheduled_payments,
+      ad_hoc_payments: legacyPayload.ad_hoc_payments,
+      expenses: legacyPayload.expenses,
+      updated_at: state.updatedAt,
+    });
+    assert.ok(restoredLegacy);
+    assert.equal(restoredLegacy.config.firstDueDate, '2026-08-15');
+    assert.equal(restoredLegacy.config.dayCountBasis, 'actual');
   });
 
   it('validates serialized JSON backup and rejects malformed payloads', () => {
@@ -595,6 +628,7 @@ describe('CondoLoan multi-account (decoration + MRTA insurance sub-loans)', () =
       scheduled_payments: payload.scheduled_payments,
       ad_hoc_payments: payload.ad_hoc_payments,
       expenses: payload.expenses,
+      metadata: payload.metadata,
       updated_at: state.updatedAt,
     });
 
@@ -768,7 +802,7 @@ describe('CondoLoan multi-account (decoration + MRTA insurance sub-loans)', () =
     assert.equal(updated.expenses.length, state.expenses.length + 1);
     assert.equal(updated.expenses[0].amount, 22_000);
 
-    // Round-trips loanEvents through zero-migration Supabase serializer
+    // Round-trips loanEvents through dedicated metadata column
     const payload = serializeLoanWorkspaceRow('user-123', updated);
     const restored = deserializeLoanWorkspaceRow({
       condo_name: String(payload.condo_name),
@@ -782,6 +816,7 @@ describe('CondoLoan multi-account (decoration + MRTA insurance sub-loans)', () =
       scheduled_payments: payload.scheduled_payments,
       ad_hoc_payments: payload.ad_hoc_payments,
       expenses: payload.expenses,
+      metadata: payload.metadata,
       updated_at: updated.updatedAt,
     });
     assert.ok(restored);
@@ -1037,7 +1072,7 @@ describe('CondoLoan BAAC housing benefit (สวัสดิการค่า�
       monthlyClaimOverrides: { '2026-09': false },
     };
 
-    // Zero-migration Supabase round-trip
+    // Dedicated metadata column Supabase round-trip
     const dbPayload = serializeLoanWorkspaceRow('user-baac', state);
     const restoredDb = deserializeLoanWorkspaceRow({
       condo_name: String(dbPayload.condo_name),
@@ -1051,6 +1086,7 @@ describe('CondoLoan BAAC housing benefit (สวัสดิการค่า�
       scheduled_payments: dbPayload.scheduled_payments,
       ad_hoc_payments: dbPayload.ad_hoc_payments,
       expenses: dbPayload.expenses,
+      metadata: dbPayload.metadata,
       updated_at: state.updatedAt,
     });
 
@@ -1081,5 +1117,260 @@ describe('CondoLoan BAAC housing benefit (สวัสดิการค่า�
     assert.ok(csv.includes('จ่ายเองสุทธิ (บาท)'));
     assert.ok(csv.includes('3300.00'));
     assert.ok(csv.includes('7700.00'));
+  });
+});
+
+describe('CondoLoan Principal vs Interest Crossover (จุดตัดเงินต้นชนะดอกเบี้ย)', () => {
+  it('computes yearly breakdown and identifies crossover year when interest initially exceeds principal', async () => {
+    const { buildAmortizationBreakdown, calculateLoanProjection } = await import(
+      '../condoloan/engine.ts'
+    );
+
+    // High-interest loan where year 1 interest > principal, then crosses over later
+    const state = createDefaultMockState();
+    state.scheduledPayments = {};
+    state.adHocPayments = [];
+    state.config = {
+      ...state.config,
+      initialLoanAmount: 3_000_000,
+      startDate: '2026-01-01',
+      termMonths: 360,
+      scheduledPayment: 18_500,
+      dueDay: 25,
+      rateSchedule: [
+        { id: 'r1', label: 'คงที่ 5.8%', fromMonth: 1, toMonth: null, annualRate: 5.8 },
+      ],
+    };
+
+    const proj = calculateLoanProjection(state, '2026-01-02');
+    const breakdown = buildAmortizationBreakdown(proj.rows);
+
+    assert.ok(breakdown.yearlyPoints.length >= 20);
+    assert.equal(breakdown.alreadyPrincipalAheadFromStart, false);
+    assert.equal(breakdown.yearlyPoints[0].isPrincipalAhead, false);
+    assert.ok(breakdown.crossoverYear !== null);
+    assert.ok(breakdown.crossoverYear.year > 2026);
+    assert.equal(breakdown.crossoverYear.isPrincipalAhead, true);
+    assert.ok(breakdown.crossoverInstallment !== null);
+    assert.ok(breakdown.crossoverInstallment.principalPaid > breakdown.crossoverInstallment.interestPaid);
+    assert.ok(
+      Math.abs(breakdown.lifetimePrincipalPercent + breakdown.lifetimeInterestPercent - 100) < 0.2
+    );
+  });
+
+  it('detects alreadyPrincipalAheadFromStart when low promo rate + extra payments put principal ahead from year 1', async () => {
+    const { buildAmortizationBreakdown, calculatePortfolioProjection } = await import(
+      '../condoloan/engine.ts'
+    );
+
+    const state = createDefaultMockState();
+    const portfolio = calculatePortfolioProjection(state, '2026-12-25');
+    const breakdown = buildAmortizationBreakdown(portfolio.rows);
+
+    assert.ok(breakdown.yearlyPoints.length > 0);
+    assert.equal(breakdown.alreadyPrincipalAheadFromStart, true);
+    assert.equal(breakdown.crossoverYear?.year, breakdown.yearlyPoints[0].year);
+  });
+});
+
+describe('CondoLoan Bank Receipt Quick Fill Parser', () => {
+  it('accurately parses the Thai bank 2-column e-Receipt in row-by-row copy-paste order', async () => {
+    const { parseBankReceiptText } = await import('../condoloan/receipt-parser.ts');
+
+    const rowByRowText = `
+บัญชีเงินกู้เลขที่ 100150018116 สกุลเงิน THB
+สาขา สาขาประดิพัทธ์ 13 ประเภทเงินกู้ 7710 สินเชื่อที่อยู่อาศัยอัตราดอกเบี้ยพิเศษ
+สรุปยอดคงเหลือหลังชำระ รายละเอียดการชำระเงินกู้
+จำนวนต้นเงิน 1,429,719.41 จำนวนต้นเงิน 3,306.70
+ดอกเบี้ย 0.00 ดอกเบี้ย 2,693.30
+ดอกเบี้ยผิดนัด 0.00 ดอกเบี้ยผิดนัด 0.00
+ค่าธรรมเนียม / เบี้ยปรับ 0.00 ค่าธรรมเนียม / เบี้ยปรับ 0.00
+รวมจำนวนเงินที่ชำระ 6,000.00
+อัตราดอกเบี้ยที่ใช้คำนวณในใบเสร็จรับเงินชำระหนี้เงินกู้(ร้อยละต่อปี) 2.45000
+ใบแจ้งหนี้งวดถัดไป
+วงเงินกู้ 1,450,000.00 จำนวนต้นเงินคงเหลือ 1,429,719.41
+ต้นเงิน 1,545.17
+ดอกเบี้ย (คำนวณสิ้นสุด ณ วันที่ 03/01/2570) 3,454.83
+รวมเงินที่ต้องชำระ 5,000.00
+วันที่ชำระครั้งต่อไป 04/01/2570
+ปัจจุบัน MRR เท่ากับร้อยละ 6.84500 ต่อปี , MLR เท่ากับร้อยละ 6.30000 ต่อปี
+`;
+
+    const parsed = parseBankReceiptText(rowByRowText);
+    assert.equal(parsed.totalPaid, 6_000);
+    assert.equal(parsed.principalPaid, 3_306.7);
+    assert.equal(parsed.interestPaid, 2_693.3);
+    assert.equal(parsed.remainingPrincipal, 1_429_719.41);
+    assert.equal(parsed.annualRate, 2.45);
+    assert.equal(parsed.accountNumber, '100150018116');
+    assert.equal(parsed.nextDueDate, '2027-01-04');
+    assert.equal(parsed.nextDueAmount, 5_000);
+    assert.equal(parsed.nextDuePrincipal, 1_545.17);
+    assert.equal(parsed.nextDueInterest, 3_454.83);
+    assert.equal(parsed.mrrRate, 6.845);
+    assert.equal(parsed.mlrRate, 6.3);
+    assert.equal(parsed.mathVerified, true);
+  });
+
+  it('accurately parses the same Thai bank e-Receipt in column-by-column PDF copy-paste order and Thai digits', async () => {
+    const { parseBankReceiptText } = await import('../condoloan/receipt-parser.ts');
+
+    const colByColText = `
+วันที่ชำระ ๐๔/๑๒/๒๕๖๙
+สรุปยอดคงเหลือหลังชำระ
+จำนวนต้นเงิน 1,429,719.41
+ดอกเบี้ย 0.00
+ดอกเบี้ยผิดนัด 0.00
+ค่าธรรมเนียม / เบี้ยปรับ 0.00
+รายละเอียดการชำระเงินกู้
+จำนวนต้นเงิน 3,306.70
+ดอกเบี้ย 2,693.30
+ดอกเบี้ยผิดนัด 0.00
+ค่าธรรมเนียม / เบี้ยปรับ 0.00
+รวมจำนวนเงินที่ชำระ 6,000.00
+อัตราดอกเบี้ยที่ใช้คำนวณในใบเสร็จรับเงินชำระหนี้เงินกู้(ร้อยละต่อปี) 2.45000
+ใบแจ้งหนี้งวดถัดไป
+รวมเงินที่ต้องชำระ 5,000.00
+วันที่ชำระครั้งต่อไป 04/01/2570
+`;
+
+    const parsed = parseBankReceiptText(colByColText);
+    assert.equal(parsed.paidDate, '2026-12-04');
+    assert.equal(parsed.totalPaid, 6_000);
+    assert.equal(parsed.principalPaid, 3_306.7);
+    assert.equal(parsed.interestPaid, 2_693.3);
+    assert.equal(parsed.remainingPrincipal, 1_429_719.41);
+    assert.equal(parsed.annualRate, 2.45);
+    assert.equal(parsed.nextDueDate, '2027-01-04');
+    assert.equal(parsed.mathVerified, true);
+  });
+
+  it('parses generic Thai mobile banking slip / SMS payment text', async () => {
+    const { parseBankReceiptText } = await import('../condoloan/receipt-parser.ts');
+
+    const smsText =
+      'ชำระสินเชื่อบ้าน วันที่ 25 พ.ย. 2569 ยอดชำระ 15,000.00 บาท เงินต้น 10,200.50 บาท ดอกเบี้ย 4,799.50 บาท เงินต้นคงเหลือ 1,850,000.00 บาท';
+    const parsed = parseBankReceiptText(smsText);
+
+    assert.equal(parsed.paidDate, '2026-11-25');
+    assert.equal(parsed.totalPaid, 15_000);
+    assert.equal(parsed.principalPaid, 10_200.5);
+    assert.equal(parsed.interestPaid, 4_799.5);
+    assert.equal(parsed.remainingPrincipal, 1_850_000);
+    assert.equal(parsed.mathVerified, true);
+  });
+});
+
+describe('CondoLoan Annual Report & Document Vault Metadata', () => {
+  it('builds accurate annual loan report for actual-only vs include-projected and exports CSV', async () => {
+    const { buildAnnualLoanReport, exportAnnualReportToCsv, getAvailableReportYears } =
+      await import('../condoloan/report.ts');
+    const { calculatePortfolioProjection } = await import('../condoloan/engine.ts');
+    const { evaluateHousingBenefit } = await import('../condoloan/benefit.ts');
+
+    const state = createDefaultMockState();
+    const portfolio = calculatePortfolioProjection(state, '2026-12-25');
+    const benefitEval = evaluateHousingBenefit({
+      state,
+      rows: portfolio.rows,
+      summary: portfolio.summary,
+      selectedAccountId: 'all',
+      todayIso: '2026-12-25',
+    });
+
+    const years = getAvailableReportYears(state, portfolio, '2026-12-25');
+    assert.ok(years.includes(2026));
+
+    const actualReport = buildAnnualLoanReport({
+      state,
+      year: 2026,
+      includeProjected: false,
+      portfolio,
+      benefitEvaluation: benefitEval,
+      todayIso: '2026-12-25',
+    });
+
+    assert.equal(actualReport.year, 2026);
+    assert.equal(actualReport.beYear, 2569);
+    assert.equal(actualReport.paidPaymentsCount, 5); // 4 scheduled + 1 ad-hoc in mock data
+    assert.equal(actualReport.projectedPaymentsCount, 0);
+    assert.equal(actualReport.totalHousingBenefit, 13_200);
+    assert.equal(actualReport.netLoanOutOfPocket, actualReport.totalLoanPaid - 13_200);
+    assert.equal(
+      actualReport.netTotalOwnershipCost,
+      actualReport.grossTotalOwnershipCost - actualReport.totalHousingBenefit
+    );
+    assert.equal(actualReport.monthlyRows.length, 12);
+
+    const projectedReport = buildAnnualLoanReport({
+      state,
+      year: 2026,
+      includeProjected: true,
+      portfolio,
+      benefitEvaluation: benefitEval,
+      todayIso: '2026-12-25',
+    });
+    assert.ok(projectedReport.paymentsCount > actualReport.paymentsCount);
+    assert.ok(projectedReport.totalLoanPaid > actualReport.totalLoanPaid);
+
+    const csv = exportAnnualReportToCsv(actualReport);
+    assert.ok(csv.startsWith('\uFEFF'));
+    assert.ok(csv.includes('2569'));
+    assert.ok(csv.includes('สวัสดิการ ธ.ก.ส.'));
+  });
+
+  it('round-trips CondoDocument vault entries in metadata and parses workspace revision helpers', async () => {
+    const { extractWorkspaceRevision, isMissingColumnError } = await import(
+      '../condoloan/storage.ts'
+    );
+
+    const state = createDefaultMockState();
+    state.documents = [
+      {
+        id: 'doc-1',
+        title: 'ใบเสร็จงวดที่ 1',
+        category: 'receipt',
+        fileName: 'receipt-01.pdf',
+        mimeType: 'application/pdf',
+        fileSize: 245_120,
+        storagePath: 'user-1/2026/receipt-01.pdf',
+        documentDate: '2026-08-25',
+        linkedAccountId: 'main',
+        linkedInstallmentNumber: 1,
+        note: 'หักบัญชีอัตโนมัติ',
+        uploadedAt: '2026-08-25T10:00:00.000Z',
+      },
+    ];
+
+    const payload = serializeLoanWorkspaceRow('user-1', state, { revision: 7 });
+    const restored = deserializeLoanWorkspaceRow({
+      condo_name: String(payload.condo_name),
+      initial_loan_amount: Number(payload.initial_loan_amount),
+      start_date: String(payload.start_date),
+      term_months: Number(payload.term_months),
+      scheduled_payment: Number(payload.scheduled_payment),
+      due_day: Number(payload.due_day),
+      refinance_milestone_months: Number(payload.refinance_milestone_months),
+      rate_schedule: payload.rate_schedule,
+      scheduled_payments: payload.scheduled_payments,
+      ad_hoc_payments: payload.ad_hoc_payments,
+      expenses: payload.expenses,
+      metadata: payload.metadata,
+      revision: Number(payload.revision),
+      updated_at: state.updatedAt,
+    });
+
+    assert.ok(restored?.documents);
+    assert.equal(restored.documents.length, 1);
+    assert.equal(restored.documents[0].title, 'ใบเสร็จงวดที่ 1');
+    assert.equal(restored.documents[0].linkedInstallmentNumber, 1);
+    assert.equal(extractWorkspaceRevision({ revision: 7 }), 7);
+    assert.equal(extractWorkspaceRevision({ revision: null }), null);
+    assert.equal(isMissingColumnError('column "metadata" does not exist'), true);
+    assert.equal(
+      isMissingColumnError("Could not find the 'metadata' column of 'loan_workspaces' in the schema cache"),
+      true
+    );
+    assert.equal(isMissingColumnError('duplicate key value violates unique constraint'), false);
   });
 });

@@ -84,7 +84,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
   return (
     <div className="min-h-screen flex flex-col">
       <header
-        className={`surface-glass sticky top-0 z-30 border-b pt-[env(safe-area-inset-top)] transition-all duration-200 ${
+        className={`surface-glass print:hidden sticky top-0 z-30 border-b pt-[env(safe-area-inset-top)] transition-all duration-200 ${
           scrolled
             ? 'border-slate-200/90 shadow-[0_6px_24px_-12px_rgba(15,23,42,0.12)] dark:border-slate-800/90 dark:shadow-[0_10px_28px_-12px_rgba(0,0,0,0.6)]'
             : 'border-slate-200/65 dark:border-slate-800/65'
@@ -302,13 +302,13 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
-        <div key={pathname} className="animate-page-enter">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8 print:max-w-none print:p-0">
+        <div key={pathname} className="animate-page-enter print:animate-none">
           {children}
         </div>
       </main>
 
-      <footer className="border-t border-slate-200/60 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-center text-xs text-slate-500/90 dark:border-slate-800/60 dark:text-slate-400">
+      <footer className="print:hidden border-t border-slate-200/60 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-center text-xs text-slate-500/90 dark:border-slate-800/60 dark:text-slate-400">
         MyHub · 1 Supabase Project · Multi-Schema Architecture (`hub`, `gunkey`, `subtrack`, `condoloan`, ...)
       </footer>
     </div>

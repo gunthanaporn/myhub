@@ -1,0 +1,170 @@
+'use client';
+
+import React, { useEffect } from 'react';
+import {
+  Download,
+  ExternalLink,
+  FileText,
+  Loader2,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { formatThaiDate } from '@/lib/condoloan/dates';
+import type { CondoDocument } from '@/lib/condoloan/types';
+import { DOCUMENT_CATEGORY_META, formatFileSize } from './formatters';
+
+interface DocumentPreviewModalProps {
+  doc: CondoDocument | null;
+  url: string | null;
+  loading: boolean;
+  error: string | null;
+  onClose: () => void;
+  onDelete?: (doc: CondoDocument) => void;
+}
+
+export function DocumentPreviewModal({
+  doc,
+  url,
+  loading,
+  error,
+  onClose,
+  onDelete,
+}: DocumentPreviewModalProps) {
+  useEffect(() => {
+    if (!doc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [doc, onClose]);
+
+  if (!doc) return null;
+
+  const isPdf = doc.mimeType === 'application/pdf' || doc.fileName.toLowerCase().endsWith('.pdf');
+  const isImage = doc.mimeType.startsWith('image/');
+  const meta = DOCUMENT_CATEGORY_META[doc.category];
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="doc-preview-title"
+      className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/65 p-4 backdrop-blur-sm"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="animate-modal-enter my-auto flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-stone-200/90 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-stone-100 px-5 py-4 dark:border-slate-800">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}
+              >
+                {meta.shortLabel}
+              </span>
+              <span className="text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
+                {formatThaiDate(doc.documentDate)} · {formatFileSize(doc.fileSize)}
+              </span>
+            </div>
+            <h2
+              id="doc-preview-title"
+              className="mt-1 truncate text-sm font-bold text-stone-900 sm:text-base dark:text-slate-100"
+            >
+              {doc.title}
+            </h2>
+            <p className="truncate text-[11px] text-stone-500 dark:text-slate-400">
+              {doc.fileName}
+              {doc.note ? ` · ${doc.note}` : ''}
+            </p>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {url && (
+              <>
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-interactive inline-flex items-center gap-1 rounded-xl border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">เปิดแท็บใหม่</span>
+                </a>
+                <a
+                  href={url}
+                  download={doc.fileName}
+                  className="btn-interactive inline-flex items-center gap-1 rounded-xl bg-[#3f7660] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#346451] dark:bg-emerald-700"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">ดาวน์โหลด</span>
+                </a>
+              </>
+            )}
+            {onDelete && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`ต้องการลบเอกสาร "${doc.title}" ใช่ไหม?`)) {
+                    onDelete(doc);
+                    onClose();
+                  }
+                }}
+                aria-label="ลบเอกสาร"
+                className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="ปิดหน้าต่าง"
+              className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl text-stone-400 hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Viewer Body */}
+        <div className="flex-1 overflow-auto bg-stone-50/70 p-4 dark:bg-slate-950/60">
+          {loading ? (
+            <div className="flex min-h-[360px] flex-col items-center justify-center gap-2 text-xs text-stone-500 dark:text-slate-400">
+              <Loader2 className="h-6 w-6 animate-spin text-[#3f7660]" />
+              กำลังโหลดไฟล์เอกสารอย่างปลอดภัย...
+            </div>
+          ) : error ? (
+            <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 rounded-2xl bg-rose-50/80 p-6 text-center text-xs text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">
+              <FileText className="h-8 w-8 opacity-75" />
+              <div className="font-semibold">ไม่สามารถแสดงไฟล์นี้ได้</div>
+              <p className="max-w-md text-[11px]">{error}</p>
+            </div>
+          ) : url && isImage ? (
+            <div className="flex items-center justify-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={url}
+                alt={doc.title}
+                className="max-h-[72vh] w-auto rounded-xl border border-stone-200/80 object-contain shadow-sm dark:border-slate-800"
+              />
+            </div>
+          ) : url && isPdf ? (
+            <iframe
+              src={url}
+              title={doc.title}
+              className="h-[72vh] w-full rounded-xl border border-stone-200/80 bg-white dark:border-slate-800"
+            />
+          ) : (
+            <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 text-center text-xs text-stone-500 dark:text-slate-400">
+              <FileText className="h-10 w-10 opacity-60" />
+              <p>ไฟล์ชนิดนี้ไม่สามารถพรีวิวในหน้าต่างนี้ได้ กรุณากดดาวน์โหลดหรือเปิดในแท็บใหม่</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

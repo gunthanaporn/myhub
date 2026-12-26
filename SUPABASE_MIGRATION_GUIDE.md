@@ -17,6 +17,7 @@
 4. [03_subtrack_schema.sql](./supabase/03_subtrack_schema.sql) — สร้างตาราง SubTrack ทั้ง 4 ตารางใน `subtrack` + RLS
 5. [04_condoloan_schema.sql](./supabase/04_condoloan_schema.sql) — สร้าง schema `condoloan` และตาราง `condoloan.loan_workspaces` + RLS
 6. [05_push_notifications_schema.sql](./supabase/05_push_notifications_schema.sql) — สร้างตาราง `hub.push_subscriptions` และ `hub.push_notification_logs` สำหรับแจ้งเตือน PWA บน iPhone/Desktop
+7. [06_condoloan_metadata_and_docs.sql](./supabase/06_condoloan_metadata_and_docs.sql) — แยกคอลัมน์ `metadata`, เพิ่ม `revision` กันข้อมูลชนข้ามอุปกรณ์ และสร้าง private bucket `condoloan-docs` สำหรับคลังเอกสารและใบเสร็จคอนโด
 
 > **ความปลอดภัยสำคัญ:** `schema: gunkey` ถูกปิดสิทธิ์จาก `anon` และ `authenticated` โดยสมบูรณ์ เข้าถึงได้เฉพาะฝั่ง Server ที่ใช้ `SUPABASE_SERVICE_ROLE_KEY` เท่านั้น
 

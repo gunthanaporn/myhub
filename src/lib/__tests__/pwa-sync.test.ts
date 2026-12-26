@@ -290,4 +290,103 @@ describe('Web Push reminder evaluator and validators', () => {
     assert.equal(decoAlert.url, '/apps/condo-loan?tab=schedule&account=sub-deco-1');
     assert.match(decoAlert.title, /สินเชื่อตกแต่งเพิ่มเติม/);
   });
+
+  it('includes BAAC out-of-pocket in due reminder and emits BAAC claim reminder 1 day after paid main installment', () => {
+    const state = createSampleLoanState({
+      housingBenefit: {
+        enabled: true,
+        rateHistory: [{ id: 'r1', effectiveMonth: '2026-01', monthlyAmount: 3_300, note: '' }],
+        monthlyClaimOverrides: {},
+      },
+    });
+
+    // Due today -> body includes BAAC deduction & net out-of-pocket (15,000 - 3,300 = 11,700)
+    const dueAlerts = evaluateCondoLoanReminders(state, '2026-01-25', {
+      notifyCondoLoanDue: true,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: false,
+    });
+    const due = dueAlerts.find((r) => r.dedupKey === 'condo-loan:due:1:2026-01-25:today');
+    assert.ok(due);
+    assert.match(due.body, /ธ\.ก\.ส\. ช่วย ฿3,300/);
+    assert.match(due.body, /จ่ายเอง ฿11,700/);
+
+    // Mark installment 1 paid on 2026-01-25 -> on 2026-01-26 emits BAAC claim receipt reminder
+    state.scheduledPayments[1] = {
+      installmentNumber: 1,
+      isPaid: true,
+      paidDate: '2026-01-25',
+      totalPaid: 15_000,
+      note: '',
+    };
+    const nextDayAlerts = evaluateCondoLoanReminders(state, '2026-01-26', {
+      notifyCondoLoanDue: true,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: false,
+    });
+    const claimAlert = nextDayAlerts.find((r) =>
+      r.dedupKey.startsWith('condo-loan:baac-claim:')
+    );
+    assert.ok(claimAlert);
+    assert.equal(claimAlert.url, '/apps/condo-loan?tab=documents');
+    assert.match(claimAlert.body, /฿3,300/);
+  });
+
+  it('emits rate tier step-up alerts at 30d/7d and BAAC benefit rate adjustment alerts at 7d/0d', () => {
+    const state = createSampleLoanState({
+      config: {
+        condoName: 'Ideo Q Sukhumvit',
+        initialLoanAmount: 2_000_000,
+        startDate: '2026-01-01',
+        termMonths: 360,
+        scheduledPayment: 15_000,
+        dueDay: 25,
+        refinanceMilestoneMonths: 36,
+        rateSchedule: [
+          { id: 't1', label: 'ปีที่ 1', fromMonth: 1, toMonth: 12, annualRate: 2.5 },
+          { id: 't2', label: 'ปีที่ 2', fromMonth: 13, toMonth: 36, annualRate: 3.1 },
+          { id: 't3', label: 'ปีที่ 4+', fromMonth: 37, toMonth: null, annualRate: 5.5 },
+        ],
+      },
+      housingBenefit: {
+        enabled: true,
+        rateHistory: [
+          { id: 'b1', effectiveMonth: '2026-01', monthlyAmount: 3_300, note: '' },
+          { id: 'b2', effectiveMonth: '2027-04', monthlyAmount: 5_500, note: 'ปรับระดับ' },
+        ],
+        monthlyClaimOverrides: {},
+      },
+    });
+
+    // Tier 2 starts month 13 -> startDate 2026-01-01 + 12 months = 2027-01-01
+    // 7 days before 2027-01-01 = 2026-12-25
+    const tierAlerts = evaluateCondoLoanReminders(state, '2026-12-25', {
+      notifyCondoLoanDue: false,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: true,
+    });
+    const tierAlert = tierAlerts.find((r) => r.dedupKey.startsWith('condo-loan:rate-step:'));
+    assert.ok(tierAlert);
+    assert.match(tierAlert.body, /2\.50%.*3\.10%/);
+    assert.equal(tierAlert.url, '/apps/condo-loan?tab=simulator');
+
+    // BAAC rate adjusts 2027-04-01 -> 7 days before = 2027-03-25, and on day 0 = 2027-04-01
+    const baac7d = evaluateCondoLoanReminders(state, '2027-03-25', {
+      notifyCondoLoanDue: true,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: false,
+    });
+    const baacAlert7d = baac7d.find((r) => r.dedupKey === 'condo-loan:baac-rate:2027-04:7d');
+    assert.ok(baacAlert7d);
+    assert.match(baacAlert7d.title, /฿5,500/);
+
+    const baac0d = evaluateCondoLoanReminders(state, '2027-04-01', {
+      notifyCondoLoanDue: true,
+      notifyCondoLoanDueDaysBefore: 3,
+      notifyCondoLoanRefinance: false,
+    });
+    const baacAlert0d = baac0d.find((r) => r.dedupKey === 'condo-loan:baac-rate:2027-04:0d');
+    assert.ok(baacAlert0d);
+    assert.match(baacAlert0d.title, /ปรับเป็น ฿5,500\/ด\. เริ่มเดือนนี้/);
+  });
 });
