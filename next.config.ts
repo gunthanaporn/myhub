@@ -11,6 +11,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ['unpdf'],
   turbopack: {
     rules: {
       '*.css': {

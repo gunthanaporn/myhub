@@ -1,0 +1,111 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  ALLOWED_SCAN_MIME_TYPES,
+  inferReceiptMimeType,
+  isGeminiVisionConfigured,
+  MAX_RECEIPT_SCAN_BYTES,
+  scanReceiptFile,
+} from '@/lib/server/receipt-scanner';
+import { requireOwnerSession } from '@/lib/supabase/server';
+
+export const runtime = 'nodejs';
+export const maxDuration = 30;
+
+const NO_STORE = { 'Cache-Control': 'no-store, max-age=0' };
+
+export async function GET() {
+  const session = await requireOwnerSession();
+  if (session.mode === 'unauthenticated') {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE });
+  }
+  if (session.mode === 'forbidden') {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers: NO_STORE });
+  }
+
+  return NextResponse.json(
+    {
+      ok: true,
+      aiVisionConfigured: isGeminiVisionConfigured(),
+      maxBytes: MAX_RECEIPT_SCAN_BYTES,
+    },
+    { headers: NO_STORE }
+  );
+}
+
+export async function POST(request: NextRequest) {
+  const session = await requireOwnerSession();
+  if (session.mode === 'unauthenticated') {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE });
+  }
+  if (session.mode === 'forbidden') {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers: NO_STORE });
+  }
+
+  let formData: FormData;
+  try {
+    formData = await request.formData();
+  } catch {
+    return NextResponse.json(
+      {
+        ok: false,
+        aiVisionConfigured: isGeminiVisionConfigured(),
+        error: 'รูปแบบข้อมูลไม่ถูกต้อง (ต้องส่งเป็น multipart/form-data)',
+      },
+      { status: 400, headers: NO_STORE }
+    );
+  }
+
+  const file = formData.get('file');
+  if (!(file instanceof File)) {
+    return NextResponse.json(
+      {
+        ok: false,
+        aiVisionConfigured: isGeminiVisionConfigured(),
+        error: 'ไม่พบไฟล์ใบเสร็จที่ต้องการสแกน',
+      },
+      { status: 400, headers: NO_STORE }
+    );
+  }
+
+  const mimeType = inferReceiptMimeType(file.type, file.name);
+  if (!ALLOWED_SCAN_MIME_TYPES.has(mimeType)) {
+    return NextResponse.json(
+      {
+        ok: false,
+        aiVisionConfigured: isGeminiVisionConfigured(),
+        error: 'รองรับเฉพาะไฟล์รูปภาพ (JPG, PNG, WebP, HEIC) และไฟล์ PDF เท่านั้น',
+      },
+      { status: 400, headers: NO_STORE }
+    );
+  }
+
+  if (file.size <= 0 || file.size > MAX_RECEIPT_SCAN_BYTES) {
+    return NextResponse.json(
+      {
+        ok: false,
+        aiVisionConfigured: isGeminiVisionConfigured(),
+        error: 'ขนาดไฟล์สำหรับสแกนต้องไม่เกิน 4.2 MB',
+      },
+      { status: 400, headers: NO_STORE }
+    );
+  }
+
+  const preferAi = formData.get('preferAi') === 'true';
+  const buffer = new Uint8Array(await file.arrayBuffer());
+
+  const result = await scanReceiptFile({
+    buffer,
+    mimeType,
+    fileName: file.name,
+    preferAi,
+  });
+
+  if (!result.ok) {
+    return NextResponse.json(result, {
+      status: result.aiVisionConfigured ? 422 : 503,
+      headers: NO_STORE,
+    });
+  }
+
+  return NextResponse.json(result, { headers: NO_STORE });
+}

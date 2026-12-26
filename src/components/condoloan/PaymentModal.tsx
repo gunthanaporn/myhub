@@ -10,9 +10,13 @@ import {
   ChevronUp,
   ClipboardPaste,
   Eye,
+  FileText,
+  ImageUp,
   Loader2,
   Paperclip,
   ReceiptText,
+  RefreshCw,
+  ScanLine,
   Sparkles,
   Trash2,
   Undo2,
@@ -40,6 +44,8 @@ import type {
   CondoDocumentCategory,
   CondoLoanState,
   LoanAccountDescriptor,
+  ParsedBankReceipt,
+  ReceiptScanResult,
   ScheduleRow,
 } from '@/lib/condoloan/types';
 import {
@@ -50,6 +56,58 @@ import {
   formatThb,
   LOAN_ACCOUNT_META,
 } from './formatters';
+
+const MAX_SCAN_UPLOAD_BYTES = Math.round(4.2 * 1024 * 1024);
+const COMPRESS_IMAGE_THRESHOLD_BYTES = Math.round(2.0 * 1024 * 1024);
+const MAX_SCAN_IMAGE_DIMENSION = 2000;
+
+/**
+ * Downscales large camera receipt photos (> 2 MB) on the client via Canvas so
+ * they stay crisp for OCR/Vision while staying safely under Vercel's 4.5 MB body cap.
+ */
+async function prepareFileForScan(file: File): Promise<File> {
+  const mime = (file.type || '').toLowerCase();
+  const isCanvasImage =
+    mime === 'image/jpeg' || mime === 'image/png' || mime === 'image/webp';
+  if (!isCanvasImage || file.size <= COMPRESS_IMAGE_THRESHOLD_BYTES) {
+    return file;
+  }
+
+  let objectUrl: string | null = null;
+  try {
+    objectUrl = URL.createObjectURL(file);
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image load failed'));
+      el.src = objectUrl!;
+    });
+
+    const maxSide = Math.max(img.naturalWidth, img.naturalHeight);
+    const scale = maxSide > MAX_SCAN_IMAGE_DIMENSION ? MAX_SCAN_IMAGE_DIMENSION / maxSide : 1;
+    const width = Math.max(1, Math.round(img.naturalWidth * scale));
+    const height = Math.max(1, Math.round(img.naturalHeight * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.88)
+    );
+    if (!blob || blob.size >= file.size) return file;
+
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'receipt';
+    return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+  } catch {
+    return file;
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
 
 export type PaymentModalTarget =
   | {
@@ -236,12 +294,21 @@ function PaymentModalContent({
     return target.existing?.note ?? '';
   });
 
-  // Quick Fill from pasted Thai bank e-Receipt / SMS / slip text
+  // Quick Fill: Hybrid File Scan (PDF Text + Gemini Vision) OR Paste Text
   const [quickFillOpen, setQuickFillOpen] = useState(false);
+  const [quickFillTab, setQuickFillTab] = useState<'scan' | 'text'>('scan');
   const [quickFillText, setQuickFillText] = useState('');
   const [quickFillApplied, setQuickFillApplied] = useState(false);
 
-  const parsedReceipt = useMemo(
+  const [scannedFile, setScannedFile] = useState<File | null>(null);
+  const [scanningReceipt, setScanningReceipt] = useState(false);
+  const [scanResult, setScanResult] = useState<ReceiptScanResult | null>(null);
+  const [scanDragActive, setScanDragActive] = useState(false);
+  const [autoAttachScanned, setAutoAttachScanned] = useState(true);
+  const [scannedFileAttached, setScannedFileAttached] = useState(false);
+  const scanFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const parsedTextReceipt = useMemo(
     () => (quickFillText.trim() ? parseBankReceiptText(quickFillText) : null),
     [quickFillText]
   );
@@ -298,60 +365,32 @@ function PaymentModalContent({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const applyParsedReceipt = () => {
-    if (!parsedReceipt || parsedReceipt.matchedFieldsCount === 0) return;
-
-    if (parsedReceipt.paidDate && parsedReceipt.paidDate >= config.startDate) {
-      setPaidDate(parsedReceipt.paidDate);
+  const uploadPaymentFile = async (
+    file: File,
+    options?: {
+      category?: CondoDocumentCategory;
+      overrideDate?: string;
+      overrideNote?: string;
     }
-    if (parsedReceipt.totalPaid !== undefined && parsedReceipt.totalPaid > 0) {
-      setAmountInput(String(parsedReceipt.totalPaid));
-    }
-    if (parsedReceipt.interestPaid !== undefined) {
-      setReconcileMode('interest');
-      setActualInterestInput(String(parsedReceipt.interestPaid));
-      setBankBalanceInput('');
-    } else if (parsedReceipt.remainingPrincipal !== undefined) {
-      setReconcileMode('balance');
-      setBankBalanceInput(String(parsedReceipt.remainingPrincipal));
-      setActualInterestInput('');
-    }
-
-    if (!note.trim()) {
-      const noteParts: string[] = [];
-      if (parsedReceipt.annualRate !== undefined) {
-        noteParts.push(`ดอกเบี้ยใบเสร็จ ${parsedReceipt.annualRate.toFixed(2)}%`);
-      }
-      if (parsedReceipt.accountNumber) {
-        noteParts.push(`บช. ${parsedReceipt.accountNumber}`);
-      }
-      if (noteParts.length > 0) {
-        setNote(noteParts.join(' · '));
-      }
-    }
-
-    setQuickFillApplied(true);
-    setErrorMsg(null);
-  };
-
-  const handleAttachReceiptFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !onUploadPaymentDocument) return;
-
+  ): Promise<boolean> => {
+    if (!onUploadPaymentDocument) return false;
     setAttachError(null);
     const mime = (file.type || '').toLowerCase();
-    if (!ALLOWED_DOCUMENT_MIME_TYPES.has(mime)) {
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    const isAllowedExt = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'].includes(ext);
+    if (!ALLOWED_DOCUMENT_MIME_TYPES.has(mime) && !isAllowedExt) {
       setAttachError('รองรับเฉพาะไฟล์รูปภาพ (JPG, PNG, WebP, HEIC) และไฟล์ PDF เท่านั้น');
-      return;
+      return false;
     }
     if (file.size <= 0 || file.size > MAX_DOCUMENT_BYTES) {
       setAttachError('ขนาดไฟล์ต้องไม่เกิน 15 MB');
-      return;
+      return false;
     }
 
-    const docDate = isValidIsoDate(paidDate) ? paidDate : todayIso;
-    const isBaac = attachCategory === 'baac_claim';
+    const chosenCategory = options?.category ?? attachCategory;
+    const candidateDate = options?.overrideDate ?? paidDate;
+    const docDate = isValidIsoDate(candidateDate) ? candidateDate : todayIso;
+    const isBaac = chosenCategory === 'baac_claim';
     const defaultTitle =
       target.mode === 'scheduled' && target.row.installmentNumber !== null
         ? isBaac
@@ -364,7 +403,7 @@ function PaymentModalContent({
       const res = await onUploadPaymentDocument({
         file,
         title: defaultTitle,
-        category: attachCategory,
+        category: chosenCategory,
         documentDate: docDate,
         linkedAccountId: activeAccount.id,
         linkedInstallmentNumber:
@@ -372,14 +411,139 @@ function PaymentModalContent({
             ? target.row.installmentNumber
             : undefined,
         linkedAdHocId: target.mode === 'adhoc' ? draftAdHocId : undefined,
-        note: note.trim(),
+        note: (options?.overrideNote ?? note).trim(),
       });
       if (!res.ok) {
         setAttachError(res.error ?? 'อัปโหลดไฟล์ไม่สำเร็จ');
+        return false;
       }
+      return true;
     } finally {
       setUploadingDoc(false);
     }
+  };
+
+  const runReceiptScan = async (file: File, preferAi = false) => {
+    setScannedFile(file);
+    setScannedFileAttached(false);
+    setQuickFillApplied(false);
+    setScanResult(null);
+    setScanningReceipt(true);
+
+    try {
+      const prepared = await prepareFileForScan(file);
+      if (prepared.size > MAX_SCAN_UPLOAD_BYTES) {
+        setScanResult({
+          ok: false,
+          aiVisionConfigured: true,
+          error: 'ขนาดไฟล์เกิน 4.2 MB สำหรับสแกน (แนะนำครอปภาพหรือลดขนาดไฟล์ PDF ก่อนลองใหม่)',
+        });
+        return;
+      }
+
+      const fd = new FormData();
+      fd.append('file', prepared);
+      if (preferAi) fd.append('preferAi', 'true');
+
+      const res = await fetch('/api/condoloan/receipts/scan', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = (await res.json().catch(() => null)) as ReceiptScanResult | null;
+      if (!data) {
+        setScanResult({
+          ok: false,
+          aiVisionConfigured: true,
+          error: `ไม่สามารถอ่านผลลัพธ์จากเซิร์ฟเวอร์ได้ (HTTP ${res.status})`,
+        });
+        return;
+      }
+      setScanResult(data);
+    } catch (err) {
+      setScanResult({
+        ok: false,
+        aiVisionConfigured: true,
+        error:
+          err instanceof Error
+            ? `เชื่อมต่อระบบสแกนไม่สำเร็จ: ${err.message}`
+            : 'เชื่อมต่อระบบสแกนไม่สำเร็จ',
+      });
+    } finally {
+      setScanningReceipt(false);
+    }
+  };
+
+  const handleScanFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    void runReceiptScan(file, false);
+  };
+
+  const applyParsedReceipt = async (
+    receipt: ParsedBankReceipt | null | undefined,
+    options?: { attachFile?: File | null }
+  ) => {
+    if (!receipt || receipt.matchedFieldsCount === 0) return;
+
+    let appliedDate = paidDate;
+    if (receipt.paidDate && receipt.paidDate >= config.startDate) {
+      setPaidDate(receipt.paidDate);
+      appliedDate = receipt.paidDate;
+    }
+    if (receipt.totalPaid !== undefined && receipt.totalPaid > 0) {
+      setAmountInput(String(receipt.totalPaid));
+    }
+    if (receipt.interestPaid !== undefined) {
+      setReconcileMode('interest');
+      setActualInterestInput(String(receipt.interestPaid));
+      setBankBalanceInput('');
+    } else if (receipt.remainingPrincipal !== undefined) {
+      setReconcileMode('balance');
+      setBankBalanceInput(String(receipt.remainingPrincipal));
+      setActualInterestInput('');
+    }
+
+    let appliedNote = note;
+    if (!note.trim()) {
+      const noteParts: string[] = [];
+      if (receipt.annualRate !== undefined) {
+        noteParts.push(`ดอกเบี้ยใบเสร็จ ${receipt.annualRate.toFixed(2)}%`);
+      }
+      if (receipt.accountNumber) {
+        noteParts.push(`บช. ${receipt.accountNumber}`);
+      }
+      if (noteParts.length > 0) {
+        appliedNote = noteParts.join(' · ');
+        setNote(appliedNote);
+      }
+    }
+
+    setQuickFillApplied(true);
+    setErrorMsg(null);
+
+    if (
+      options?.attachFile &&
+      autoAttachScanned &&
+      !scannedFileAttached &&
+      onUploadPaymentDocument
+    ) {
+      const uploaded = await uploadPaymentFile(options.attachFile, {
+        category: 'receipt',
+        overrideDate: appliedDate,
+        overrideNote: appliedNote,
+      });
+      if (uploaded) {
+        setScannedFileAttached(true);
+      }
+    }
+  };
+
+  const handleAttachReceiptFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await uploadPaymentFile(file);
   };
 
   const parsedAmount = Number(amountInput);
@@ -695,7 +859,7 @@ function PaymentModalContent({
             </div>
           )}
 
-          {/* Collapsible Bank Receipt Quick Fill */}
+          {/* Collapsible Hybrid Bank Receipt Scanner & Quick Fill */}
           <div className="rounded-xl border border-sky-200/80 bg-sky-50/45 dark:border-sky-900/60 dark:bg-sky-950/20">
             <button
               type="button"
@@ -703,118 +867,394 @@ function PaymentModalContent({
               onClick={() => setQuickFillOpen((prev) => !prev)}
               className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-semibold text-sky-900 transition hover:bg-sky-50/80 dark:text-sky-200 dark:hover:bg-sky-950/40"
             >
-              <span className="inline-flex items-center gap-1.5">
-                <ClipboardPaste className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-                วางข้อความใบเสร็จธนาคาร / สลิปช่วยกรอก (Quick Fill)
+              <span className="inline-flex flex-wrap items-center gap-1.5">
+                <ScanLine className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                <span>สแกนใบเสร็จ / วางข้อความช่วยกรอก</span>
+                <span className="rounded-full bg-sky-100/90 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-900/60 dark:text-sky-300">
+                  PDF ฟรี + AI รูปภาพ
+                </span>
               </span>
               {quickFillOpen ? (
-                <ChevronUp className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                <ChevronUp className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
               ) : (
-                <ChevronDown className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
               )}
             </button>
 
             {quickFillOpen && (
               <div className="space-y-2.5 border-t border-sky-200/60 px-3 py-3 text-xs dark:border-sky-900/50">
-                <textarea
-                  id="modal-quick-fill-textarea"
-                  rows={4}
-                  value={quickFillText}
-                  onChange={(e) => {
-                    setQuickFillText(e.target.value);
-                    setQuickFillApplied(false);
-                  }}
-                  placeholder="คัดลอกข้อความจากใบเสร็จ PDF / แอปธนาคาร / SMS มาวางที่นี่ เช่น จำนวนต้นเงิน 3,306.70 ดอกเบี้ย 2,693.30 รวมจำนวนเงินที่ชำระ 6,000.00..."
-                  className="input-smooth w-full rounded-xl border border-sky-200/90 bg-white px-3 py-2 text-xs text-stone-800 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                />
+                {/* Mode Toggle: Scan Image/PDF vs Paste Text */}
+                <div className="inline-flex w-full rounded-lg bg-sky-100/80 p-0.5 text-[11px] font-semibold dark:bg-slate-800/90">
+                  <button
+                    type="button"
+                    id="modal-quickfill-tab-scan"
+                    onClick={() => {
+                      setQuickFillTab('scan');
+                      setQuickFillApplied(false);
+                    }}
+                    className={`btn-interactive inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 ${
+                      quickFillTab === 'scan'
+                        ? 'bg-white text-sky-900 shadow-2xs dark:bg-slate-700 dark:text-slate-100'
+                        : 'text-sky-700/80 hover:text-sky-950 dark:text-slate-400'
+                    }`}
+                  >
+                    <ImageUp className="h-3.5 w-3.5" />
+                    สแกนจากรูป / PDF
+                  </button>
+                  <button
+                    type="button"
+                    id="modal-quickfill-tab-text"
+                    onClick={() => {
+                      setQuickFillTab('text');
+                      setQuickFillApplied(false);
+                    }}
+                    className={`btn-interactive inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 ${
+                      quickFillTab === 'text'
+                        ? 'bg-white text-sky-900 shadow-2xs dark:bg-slate-700 dark:text-slate-100'
+                        : 'text-sky-700/80 hover:text-sky-950 dark:text-slate-400'
+                    }`}
+                  >
+                    <ClipboardPaste className="h-3.5 w-3.5" />
+                    วางข้อความสลิป
+                  </button>
+                </div>
 
-                {parsedReceipt && parsedReceipt.matchedFieldsCount > 0 ? (
-                  <div className="space-y-2 rounded-xl border border-sky-200/70 bg-white/90 p-2.5 dark:border-slate-800 dark:bg-slate-900/90">
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-800 dark:text-sky-300">
-                        <Sparkles className="h-3 w-3" />
-                        ตรวจพบ {parsedReceipt.matchedFieldsCount} รายการจากใบเสร็จ
-                      </span>
-                      {parsedReceipt.mathVerified && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/60">
-                          <CheckCircle2 className="h-2.5 w-2.5" />
-                          ยอดตรงเป๊ะ (ต้น+ดอก = รวม)
-                        </span>
+                {quickFillTab === 'scan' ? (
+                  <div className="space-y-2.5">
+                    <input
+                      ref={scanFileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
+                      onChange={handleScanFileSelected}
+                      className="hidden"
+                    />
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      id="modal-receipt-scan-dropzone"
+                      onClick={() => {
+                        if (!scanningReceipt) scanFileInputRef.current?.click();
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.key === 'Enter' || e.key === ' ') && !scanningReceipt) {
+                          e.preventDefault();
+                          scanFileInputRef.current?.click();
+                        }
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setScanDragActive(true);
+                      }}
+                      onDragLeave={() => setScanDragActive(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setScanDragActive(false);
+                        const dropped = e.dataTransfer.files?.[0];
+                        if (dropped && !scanningReceipt) {
+                          void runReceiptScan(dropped, false);
+                        }
+                      }}
+                      className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-3 py-4 text-center transition ${
+                        scanDragActive
+                          ? 'border-sky-500 bg-sky-100/60 dark:border-sky-400 dark:bg-sky-950/50'
+                          : 'border-sky-200/90 bg-white/85 hover:border-sky-400 hover:bg-white dark:border-slate-700 dark:bg-slate-950/60 dark:hover:border-sky-700'
+                      }`}
+                    >
+                      {scanningReceipt ? (
+                        <div className="flex flex-col items-center gap-1.5 text-sky-700 dark:text-sky-300">
+                          <Loader2 className="h-5 w-5 animate-spin" />
+                          <span className="text-xs font-semibold">
+                            กำลังอ่านข้อมูลจากใบเสร็จ...
+                          </span>
+                          <span className="text-[10px] text-stone-500 dark:text-slate-400">
+                            {scannedFile?.name} (ระบบจะอ่านข้อความ PDF ฟรีก่อน และใช้ Gemini Vision อัตโนมัติสำหรับรูปภาพ)
+                          </span>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-2 text-sky-600 dark:text-sky-400">
+                            <ImageUp className="h-4.5 w-4.5" />
+                            <FileText className="h-4.5 w-4.5" />
+                          </div>
+                          <p className="mt-1.5 text-xs font-semibold text-stone-800 dark:text-slate-100">
+                            {scannedFile
+                              ? `สแกนไฟล์ใหม่ (ล่าสุด: ${scannedFile.name})`
+                              : 'แตะเพื่อเลือกรูปใบเสร็จ / e-Receipt PDF หรือวางไฟล์ที่นี่'}
+                          </p>
+                          <p className="mt-0.5 text-[10px] text-stone-500 dark:text-slate-400">
+                            PDF ของธนาคารอ่านข้อความฟรีทันที · รูปภาพ (JPG/PNG/WebP/HEIC) และ PDF สแกนอ่านด้วย Gemini Vision
+                          </p>
+                        </>
                       )}
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
-                      {parsedReceipt.totalPaid !== undefined && (
-                        <span className="rounded-lg bg-stone-100 px-2 py-0.5 font-semibold text-stone-900 dark:bg-slate-800 dark:text-slate-100">
-                          รวมชำระ: ฿{formatThb(parsedReceipt.totalPaid, 2)}
-                        </span>
-                      )}
-                      {parsedReceipt.interestPaid !== undefined && (
-                        <span className="rounded-lg bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                          ดอกเบี้ย: ฿{formatThb(parsedReceipt.interestPaid, 2)}
-                        </span>
-                      )}
-                      {parsedReceipt.principalPaid !== undefined && (
-                        <span className="rounded-lg bg-emerald-50 px-2 py-0.5 font-semibold text-[#3f7660] dark:bg-emerald-950/60 dark:text-emerald-300">
-                          เงินต้น: ฿{formatThb(parsedReceipt.principalPaid, 2)}
-                        </span>
-                      )}
-                      {parsedReceipt.remainingPrincipal !== undefined && (
-                        <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-700 dark:bg-slate-800 dark:text-slate-300">
-                          คงเหลือหลังจ่าย: ฿{formatThb(parsedReceipt.remainingPrincipal, 2)}
-                        </span>
-                      )}
-                      {parsedReceipt.paidDate && (
-                        <span className="rounded-lg bg-sky-50 px-2 py-0.5 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
-                          วันที่ชำระ: {formatThaiDate(parsedReceipt.paidDate)}
-                        </span>
-                      )}
-                      {parsedReceipt.annualRate !== undefined && (
-                        <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-600 dark:bg-slate-800 dark:text-slate-300">
-                          อัตราดอกเบี้ย: {parsedReceipt.annualRate.toFixed(3)}%
-                        </span>
-                      )}
-                      {parsedReceipt.nextDueDate && (
-                        <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-500 dark:bg-slate-800 dark:text-slate-400">
-                          งวดถัดไป: {formatThaiDate(parsedReceipt.nextDueDate)}
-                          {parsedReceipt.nextDueAmount !== undefined
-                            ? ` (฿${formatThb(parsedReceipt.nextDueAmount, 2)})`
-                            : ''}
-                        </span>
-                      )}
-                    </div>
-
-                    {parsedReceipt.warnings.length > 0 && (
-                      <div className="rounded-lg bg-amber-50/80 px-2 py-1 text-[10px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-                        {parsedReceipt.warnings.join(' · ')}
+                    {scanResult && !scanResult.ok && (
+                      <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/90 p-2.5 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
+                        <p className="font-medium">{scanResult.error}</p>
+                        {!scanResult.aiVisionConfigured && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-200/70 pt-2 dark:border-amber-800/50">
+                            <span className="text-[10px] text-amber-800/90 dark:text-amber-300">
+                              ทิป: เพิ่ม <code className="rounded bg-amber-100 px-1 dark:bg-amber-900/60">GEMINI_API_KEY</code> ใน Vercel Settings → Environment Variables เพื่อเปิด AI อ่านรูปภาพฟรี
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setQuickFillTab('text')}
+                              className="rounded-lg bg-amber-700 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-amber-800"
+                            >
+                              สลับไปวางข้อความ
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                      <button
-                        type="button"
-                        id="modal-apply-quick-fill-btn"
-                        onClick={applyParsedReceipt}
-                        className="btn-interactive inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-700 dark:bg-sky-600 dark:hover:bg-sky-500"
-                      >
-                        <Sparkles className="h-3 w-3" />
-                        นำข้อมูลมากรอกฟอร์ม
-                      </button>
-                      {quickFillApplied && (
-                        <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                          กรอกลงฟอร์มแล้ว — ตรวจสอบก่อนกดบันทึก
-                        </span>
-                      )}
-                    </div>
+                    {scanResult?.ok && scanResult.parsed && (
+                      <div className="space-y-2 rounded-xl border border-sky-200/70 bg-white/95 p-2.5 dark:border-slate-800 dark:bg-slate-900/95">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                scanResult.method === 'pdf_text'
+                                  ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/60'
+                                  : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800/60'
+                              }`}
+                            >
+                              <Sparkles className="h-2.5 w-2.5" />
+                              {scanResult.method === 'pdf_text'
+                                ? 'อ่านจาก PDF โดยตรง (ฟรี)'
+                                : 'อ่านด้วย Gemini AI Vision'}
+                            </span>
+                            <span className="text-[11px] font-semibold text-stone-700 dark:text-slate-300">
+                              พบ {scanResult.parsed.matchedFieldsCount} รายการ
+                            </span>
+                          </div>
+                          {scanResult.parsed.mathVerified && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/60">
+                              <CheckCircle2 className="h-2.5 w-2.5" />
+                              ยอดตรงเป๊ะ (ต้น+ดอก = รวม)
+                            </span>
+                          )}
+                        </div>
+
+                        {scanResult.fallbackReason && (
+                          <p className="text-[10px] text-sky-700/85 dark:text-sky-300/85">
+                            {scanResult.fallbackReason}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
+                          {scanResult.parsed.totalPaid !== undefined && (
+                            <span className="rounded-lg bg-stone-100 px-2 py-0.5 font-semibold text-stone-900 dark:bg-slate-800 dark:text-slate-100">
+                              รวมชำระ: ฿{formatThb(scanResult.parsed.totalPaid, 2)}
+                            </span>
+                          )}
+                          {scanResult.parsed.interestPaid !== undefined && (
+                            <span className="rounded-lg bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                              ดอกเบี้ย: ฿{formatThb(scanResult.parsed.interestPaid, 2)}
+                            </span>
+                          )}
+                          {scanResult.parsed.principalPaid !== undefined && (
+                            <span className="rounded-lg bg-emerald-50 px-2 py-0.5 font-semibold text-[#3f7660] dark:bg-emerald-950/60 dark:text-emerald-300">
+                              เงินต้น: ฿{formatThb(scanResult.parsed.principalPaid, 2)}
+                            </span>
+                          )}
+                          {scanResult.parsed.remainingPrincipal !== undefined && (
+                            <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-700 dark:bg-slate-800 dark:text-slate-300">
+                              คงเหลือหลังจ่าย: ฿{formatThb(scanResult.parsed.remainingPrincipal, 2)}
+                            </span>
+                          )}
+                          {scanResult.parsed.paidDate && (
+                            <span className="rounded-lg bg-sky-50 px-2 py-0.5 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
+                              วันที่ชำระ: {formatThaiDate(scanResult.parsed.paidDate)}
+                            </span>
+                          )}
+                          {scanResult.parsed.annualRate !== undefined && (
+                            <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-600 dark:bg-slate-800 dark:text-slate-300">
+                              อัตราดอกเบี้ย: {scanResult.parsed.annualRate.toFixed(3)}%
+                            </span>
+                          )}
+                          {scanResult.parsed.nextDueDate && (
+                            <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-500 dark:bg-slate-800 dark:text-slate-400">
+                              งวดถัดไป: {formatThaiDate(scanResult.parsed.nextDueDate)}
+                              {scanResult.parsed.nextDueAmount !== undefined
+                                ? ` (฿${formatThb(scanResult.parsed.nextDueAmount, 2)})`
+                                : ''}
+                            </span>
+                          )}
+                        </div>
+
+                        {scanResult.parsed.warnings.length > 0 && (
+                          <div className="rounded-lg bg-amber-50/80 px-2 py-1 text-[10px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                            {scanResult.parsed.warnings.join(' · ')}
+                          </div>
+                        )}
+
+                        {onUploadPaymentDocument && scannedFile && !scannedFileAttached && (
+                          <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11px] text-stone-700 dark:text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={autoAttachScanned}
+                              onChange={(e) => setAutoAttachScanned(e.target.checked)}
+                              className="h-3.5 w-3.5 rounded border-stone-300 accent-[#3f7660]"
+                            />
+                            <span>แนบไฟล์ใบเสร็จนี้เข้าคลังเอกสารของงวดนี้ด้วยเลย</span>
+                          </label>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              id="modal-apply-scan-btn"
+                              disabled={uploadingDoc}
+                              onClick={() =>
+                                void applyParsedReceipt(scanResult.parsed, {
+                                  attachFile: scannedFile,
+                                })
+                              }
+                              className="btn-interactive inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-700 disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
+                            >
+                              {uploadingDoc ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3 w-3" />
+                              )}
+                              {onUploadPaymentDocument &&
+                              scannedFile &&
+                              autoAttachScanned &&
+                              !scannedFileAttached
+                                ? 'กรอกฟอร์ม + แนบใบเสร็จ'
+                                : 'นำข้อมูลมากรอกฟอร์ม'}
+                            </button>
+
+                            {scanResult.method === 'pdf_text' &&
+                              scanResult.aiVisionConfigured &&
+                              scannedFile && (
+                                <button
+                                  type="button"
+                                  onClick={() => void runReceiptScan(scannedFile, true)}
+                                  className="btn-interactive inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                                >
+                                  <RefreshCw className="h-3 w-3" />
+                                  อ่านใหม่ด้วย AI
+                                </button>
+                              )}
+                          </div>
+
+                          {quickFillApplied && (
+                            <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                              {scannedFileAttached
+                                ? 'กรอกฟอร์มและแนบใบเสร็จแล้ว'
+                                : 'กรอกลงฟอร์มแล้ว — ตรวจสอบก่อนบันทึก'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                ) : quickFillText.trim() ? (
-                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                    ยังไม่พบตัวเลขยอดชำระหรือดอกเบี้ยในข้อความนี้ ลองคัดลอกส่วนตารางรายละเอียดการชำระเงินกู้จากใบเสร็จ PDF หรือสลิปอีกครั้ง
-                  </p>
                 ) : (
-                  <p className="text-[11px] text-sky-800/75 dark:text-sky-300/75">
-                    รองรับใบเสร็จ e-Receipt ธนาคาร (ทั้งแบบตาราง 2 คอลัมน์, ตัวเลขไทย และวันที่ พ.ศ.) และข้อความสลิป/SMS ทั่วไป
-                  </p>
+                  <>
+                    <textarea
+                      id="modal-quick-fill-textarea"
+                      rows={4}
+                      value={quickFillText}
+                      onChange={(e) => {
+                        setQuickFillText(e.target.value);
+                        setQuickFillApplied(false);
+                      }}
+                      placeholder="คัดลอกข้อความจากใบเสร็จ PDF / แอปธนาคาร / SMS มาวางที่นี่ เช่น จำนวนต้นเงิน 3,306.70 ดอกเบี้ย 2,693.30 รวมจำนวนเงินที่ชำระ 6,000.00..."
+                      className="input-smooth w-full rounded-xl border border-sky-200/90 bg-white px-3 py-2 text-xs text-stone-800 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+
+                    {parsedTextReceipt && parsedTextReceipt.matchedFieldsCount > 0 ? (
+                      <div className="space-y-2 rounded-xl border border-sky-200/70 bg-white/90 p-2.5 dark:border-slate-800 dark:bg-slate-900/90">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-800 dark:text-sky-300">
+                            <Sparkles className="h-3 w-3" />
+                            ตรวจพบ {parsedTextReceipt.matchedFieldsCount} รายการจากใบเสร็จ
+                          </span>
+                          {parsedTextReceipt.mathVerified && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/60">
+                              <CheckCircle2 className="h-2.5 w-2.5" />
+                              ยอดตรงเป๊ะ (ต้น+ดอก = รวม)
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
+                          {parsedTextReceipt.totalPaid !== undefined && (
+                            <span className="rounded-lg bg-stone-100 px-2 py-0.5 font-semibold text-stone-900 dark:bg-slate-800 dark:text-slate-100">
+                              รวมชำระ: ฿{formatThb(parsedTextReceipt.totalPaid, 2)}
+                            </span>
+                          )}
+                          {parsedTextReceipt.interestPaid !== undefined && (
+                            <span className="rounded-lg bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                              ดอกเบี้ย: ฿{formatThb(parsedTextReceipt.interestPaid, 2)}
+                            </span>
+                          )}
+                          {parsedTextReceipt.principalPaid !== undefined && (
+                            <span className="rounded-lg bg-emerald-50 px-2 py-0.5 font-semibold text-[#3f7660] dark:bg-emerald-950/60 dark:text-emerald-300">
+                              เงินต้น: ฿{formatThb(parsedTextReceipt.principalPaid, 2)}
+                            </span>
+                          )}
+                          {parsedTextReceipt.remainingPrincipal !== undefined && (
+                            <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-700 dark:bg-slate-800 dark:text-slate-300">
+                              คงเหลือหลังจ่าย: ฿{formatThb(parsedTextReceipt.remainingPrincipal, 2)}
+                            </span>
+                          )}
+                          {parsedTextReceipt.paidDate && (
+                            <span className="rounded-lg bg-sky-50 px-2 py-0.5 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
+                              วันที่ชำระ: {formatThaiDate(parsedTextReceipt.paidDate)}
+                            </span>
+                          )}
+                          {parsedTextReceipt.annualRate !== undefined && (
+                            <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-600 dark:bg-slate-800 dark:text-slate-300">
+                              อัตราดอกเบี้ย: {parsedTextReceipt.annualRate.toFixed(3)}%
+                            </span>
+                          )}
+                          {parsedTextReceipt.nextDueDate && (
+                            <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-500 dark:bg-slate-800 dark:text-slate-400">
+                              งวดถัดไป: {formatThaiDate(parsedTextReceipt.nextDueDate)}
+                              {parsedTextReceipt.nextDueAmount !== undefined
+                                ? ` (฿${formatThb(parsedTextReceipt.nextDueAmount, 2)})`
+                                : ''}
+                            </span>
+                          )}
+                        </div>
+
+                        {parsedTextReceipt.warnings.length > 0 && (
+                          <div className="rounded-lg bg-amber-50/80 px-2 py-1 text-[10px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                            {parsedTextReceipt.warnings.join(' · ')}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            id="modal-apply-quick-fill-btn"
+                            onClick={() => void applyParsedReceipt(parsedTextReceipt)}
+                            className="btn-interactive inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-700 dark:bg-sky-600 dark:hover:bg-sky-500"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            นำข้อมูลมากรอกฟอร์ม
+                          </button>
+                          {quickFillApplied && (
+                            <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                              กรอกลงฟอร์มแล้ว — ตรวจสอบก่อนกดบันทึก
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ) : quickFillText.trim() ? (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                        ยังไม่พบตัวเลขยอดชำระหรือดอกเบี้ยในข้อความนี้ ลองคัดลอกส่วนตารางรายละเอียดการชำระเงินกู้จากใบเสร็จ PDF หรือสลิปอีกครั้ง
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-sky-800/75 dark:text-sky-300/75">
+                        รองรับใบเสร็จ e-Receipt ธนาคาร (ทั้งแบบตาราง 2 คอลัมน์, ตัวเลขไทย และวันที่ พ.ศ.) และข้อความสลิป/SMS ทั่วไป
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
             )}

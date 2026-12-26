@@ -1374,3 +1374,190 @@ describe('CondoLoan Annual Report & Document Vault Metadata', () => {
     assert.equal(isMissingColumnError('duplicate key value violates unique constraint'), false);
   });
 });
+
+function buildMinimalTextPdf(lines: string[]): Uint8Array {
+  const escapedLines = lines.map((line) =>
+    line.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
+  );
+  const contentOps = [
+    'BT',
+    '/F1 11 Tf',
+    '50 760 Td',
+    '16 TL',
+    ...escapedLines.map((l, idx) => (idx === 0 ? `(${l}) Tj` : `T* (${l}) Tj`)),
+    'ET',
+  ].join('\n');
+
+  const objects: string[] = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
+    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    `5 0 obj\n<< /Length ${Buffer.byteLength(contentOps, 'utf8')} >>\nstream\n${contentOps}\nendstream\nendobj\n`,
+  ];
+
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(pdf, 'utf8'));
+    pdf += obj;
+  }
+  const xrefOffset = Buffer.byteLength(pdf, 'utf8');
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += '0000000000 65535 f \n';
+  for (let i = 1; i < offsets.length; i += 1) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  return new Uint8Array(Buffer.from(pdf, 'utf8'));
+}
+
+describe('CondoLoan Hybrid Receipt Scanner (PDF Text + Gemini Vision)', () => {
+  it('reconstructs 2-column PDF text coordinates into row-by-row lines and parses accurately', async () => {
+    const { reconstructPdfLinesFromItems, isPdfParseSufficient } = await import(
+      '../server/receipt-scanner.ts'
+    );
+    const { parseBankReceiptText } = await import('../condoloan/receipt-parser.ts');
+
+    const lines = reconstructPdfLinesFromItems([
+      [
+        { str: 'รายละเอียดการชำระเงินกู้', x: 320, y: 700 },
+        { str: 'สรุปยอดคงเหลือหลังชำระ', x: 50, y: 700 },
+        { str: 'จำนวนต้นเงิน 3,306.70', x: 320, y: 680 },
+        { str: 'จำนวนต้นเงิน 1,429,719.41', x: 50, y: 680 },
+        { str: 'ดอกเบี้ย 2,693.30', x: 320, y: 660 },
+        { str: 'ดอกเบี้ย 0.00', x: 50, y: 660 },
+        { str: 'รวมจำนวนเงินที่ชำระ 6,000.00', x: 320, y: 620 },
+      ],
+    ]);
+
+    const parsed = parseBankReceiptText(lines);
+    assert.equal(parsed.totalPaid, 6_000);
+    assert.equal(parsed.principalPaid, 3_306.7);
+    assert.equal(parsed.interestPaid, 2_693.3);
+    assert.equal(parsed.remainingPrincipal, 1_429_719.41);
+    assert.equal(parsed.mathVerified, true);
+    assert.equal(isPdfParseSufficient(parsed), true);
+  });
+
+  it('normalizes Gemini Vision JSON including BE dates, missing field derivation, and math mismatch warnings', async () => {
+    const { normalizeGeminiReceiptJson } = await import('../server/receipt-scanner.ts');
+
+    // Full matching response with Buddhist Era date
+    const ok = normalizeGeminiReceiptJson({
+      paidDate: '04/12/2569',
+      totalPaid: 6000,
+      principalPaid: 3306.7,
+      interestPaid: 2693.3,
+      remainingPrincipal: 1429719.41,
+      annualRate: 2.45,
+      accountNumber: '100150018116',
+      nextDueDate: '04/01/2570',
+      nextDueAmount: 5000,
+    });
+    assert.equal(ok.paidDate, '2026-12-04');
+    assert.equal(ok.nextDueDate, '2027-01-04');
+    assert.equal(ok.mathVerified, true);
+    assert.equal(ok.warnings.length, 0);
+
+    // Derives principalPaid when only totalPaid + interestPaid are given
+    const derived = normalizeGeminiReceiptJson({
+      totalPaid: '15,000.00',
+      interestPaid: '4,250.50',
+    });
+    assert.equal(derived.principalPaid, 10_749.5);
+    assert.equal(derived.mathVerified, true);
+
+    // Warns when principal + interest != totalPaid
+    const mismatch = normalizeGeminiReceiptJson({
+      totalPaid: 6000,
+      principalPaid: 4000,
+      interestPaid: 2500,
+    });
+    assert.equal(mismatch.mathVerified, false);
+    assert.equal(mismatch.warnings.length, 1);
+  });
+
+  it('extracts selectable text from PDF directly (free, no AI call) and uses Gemini Vision for images', async () => {
+    const { scanReceiptFile } = await import('../server/receipt-scanner.ts');
+
+    // 1. Selectable-text PDF should succeed via pdf_text without calling fetchImpl at all
+    const pdfBytes = buildMinimalTextPdf([
+      'Date 2026-12-04',
+      'Principal 3,306.70',
+      'Interest 2,693.30',
+      'Total Paid 6,000.00',
+      'Remaining Balance 1,429,719.41',
+    ]);
+    let aiCalled = false;
+    const mockFetch: typeof fetch = async () => {
+      aiCalled = true;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      paidDate: '2026-12-04',
+                      totalPaid: 6000,
+                      principalPaid: 3306.7,
+                      interestPaid: 2693.3,
+                      remainingPrincipal: 1429719.41,
+                      annualRate: 2.45,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const pdfScan = await scanReceiptFile({
+      buffer: pdfBytes,
+      mimeType: 'application/pdf',
+      fileName: 'receipt-dec.pdf',
+      apiKey: 'test-key',
+      fetchImpl: mockFetch,
+    });
+    assert.equal(pdfScan.ok, true);
+    assert.equal(pdfScan.method, 'pdf_text');
+    assert.equal(aiCalled, false);
+    assert.equal(pdfScan.parsed?.totalPaid, 6_000);
+    assert.equal(pdfScan.parsed?.interestPaid, 2_693.3);
+    assert.equal(pdfScan.parsed?.mathVerified, true);
+
+    // 2. Image without GEMINI_API_KEY returns clear aiVisionConfigured: false guidance
+    const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const noKeyScan = await scanReceiptFile({
+      buffer: fakePng,
+      mimeType: 'image/png',
+      fileName: 'receipt.png',
+      apiKey: '',
+    });
+    assert.equal(noKeyScan.ok, false);
+    assert.equal(noKeyScan.aiVisionConfigured, false);
+    assert.match(noKeyScan.error ?? '', /GEMINI_API_KEY/);
+
+    // 3. Image with GEMINI_API_KEY calls Gemini Vision and returns structured verified values
+    const imgScan = await scanReceiptFile({
+      buffer: fakePng,
+      mimeType: 'image/png',
+      fileName: 'receipt.png',
+      apiKey: 'test-key',
+      fetchImpl: mockFetch,
+    });
+    assert.equal(imgScan.ok, true);
+    assert.equal(imgScan.method, 'gemini_vision');
+    assert.equal(aiCalled, true);
+    assert.equal(imgScan.parsed?.totalPaid, 6_000);
+    assert.equal(imgScan.parsed?.principalPaid, 3_306.7);
+    assert.equal(imgScan.parsed?.interestPaid, 2_693.3);
+    assert.equal(imgScan.parsed?.remainingPrincipal, 1_429_719.41);
+    assert.equal(imgScan.parsed?.mathVerified, true);
+  });
+});

@@ -270,26 +270,40 @@ export function parseBankReceiptText(rawText: string): ParsedBankReceipt {
   // --- Explicit Remaining Principal from nextBillSection or receiptSection ---
   const explicitRemaining = firstMoneyMatch(normalized, [
     new RegExp(`จำนวนต้นเงินคงเหลือ\\s*[:：|]?\\s*${MONEY_PATTERN}`),
-    new RegExp(`(?:เงินต้นคงเหลือ|ยอดเงินต้นคงเหลือ|ยอดหนี้คงเหลือ|ยอดคงเหลือหลังชำระ|Remaining\\s*Principal)\\s*[:：|]?\\s*${MONEY_PATTERN}`, 'i'),
+    new RegExp(
+      `(?:เงินต้นคงเหลือ|ยอดเงินต้นคงเหลือ|ยอดหนี้คงเหลือ|ยอดคงเหลือหลังชำระ|Remaining\\s*Principal|Remaining\\s*Balance|Outstanding\\s*Principal|Principal\\s*Balance)\\s*[:：|]?\\s*${MONEY_PATTERN}`,
+      'i'
+    ),
   ]);
 
   // --- Collect Principal & Interest Candidates inside receiptSection ---
-  // Exclude "จำนวนต้นเงินคงเหลือ" when collecting generic principal labels
+  // Exclude "จำนวนต้นเงินคงเหลือ" / "Remaining Principal" / "Principal Balance"
+  const cleanedForPrincipal = receiptSection.replace(
+    /(?:Remaining|Outstanding)\s+Principal[^\n\d]*[\d,.]+/gi,
+    ''
+  );
   const principalCandidates = collectMoneyMatches(
-    receiptSection,
-    new RegExp(`(?:จำนวนต้นเงิน(?!คงเหลือ)|ตัดเงินต้น|ชำระเงินต้น|เงินต้น(?!คงเหลือ)|ต้นเงิน(?!คงเหลือ)|Principal\\s*Paid)\\s*[:：|]?\\s*${MONEY_PATTERN}`, 'i')
+    cleanedForPrincipal,
+    new RegExp(
+      `(?:จำนวนต้นเงิน(?!คงเหลือ)|ตัดเงินต้น|ชำระเงินต้น|เงินต้น(?!คงเหลือ)|ต้นเงิน(?!คงเหลือ)|\\bPrincipal(?:\\s*Paid)?(?!\\s*Balance))\\s*[:：|]?\\s*${MONEY_PATTERN}`,
+      'i'
+    )
   );
 
-  // Exclude "อัตราดอกเบี้ย", "ดอกเบี้ยผิดนัด", "ดอกเบี้ยอ้างอิง", "ดอกเบี้ยพิเศษ"
+  // Exclude "อัตราดอกเบี้ย", "ดอกเบี้ยผิดนัด", "ดอกเบี้ยอ้างอิง", "ดอกเบี้ยพิเศษ", "Interest Rate"
   const cleanedForInterest = receiptSection
     .replace(/อัตราดอกเบี้ย[^\n]*/g, '')
+    .replace(/Interest\s*Rate[^\n]*/gi, '')
     .replace(/ดอกเบี้ยผิดนัด[^\n\d]*[\d,.]+/g, '')
     .replace(/ดอกเบี้ยพิเศษ[^\n]*/g, '')
     .replace(/ดอกเบี้ยอ้างอิง[^\n]*/g, '');
 
   const interestCandidates = collectMoneyMatches(
     cleanedForInterest,
-    new RegExp(`(?:ตัดดอกเบี้ย|ชำระดอกเบี้ย|ดอกเบี้ย(?!ผิดนัด|อ้างอิง|พิเศษ)|Interest\\s*Paid)\\s*[:：|]?\\s*${MONEY_PATTERN}`, 'i')
+    new RegExp(
+      `(?:ตัดดอกเบี้ย|ชำระดอกเบี้ย|ดอกเบี้ย(?!ผิดนัด|อ้างอิง|พิเศษ)|\\bInterest(?:\\s*Paid)?(?!\\s*Rate))\\s*[:：|]?\\s*${MONEY_PATTERN}`,
+      'i'
+    )
   );
 
   // Check if text was copied column-by-column: split at "รายละเอียดการชำระเงินกู้"

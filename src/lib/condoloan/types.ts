@@ -656,6 +656,19 @@ export interface ParsedBankReceipt {
   warnings: string[];
 }
 
+export type ReceiptScanMethod = 'pdf_text' | 'gemini_vision';
+
+export interface ReceiptScanResult {
+  ok: boolean;
+  method?: ReceiptScanMethod;
+  model?: string;
+  parsed?: ParsedBankReceipt;
+  extractedTextPreview?: string;
+  aiVisionConfigured: boolean;
+  fallbackReason?: string;
+  error?: string;
+}
+
 export interface AnnualReportMonthlyRow {
   month: number;
   yearMonth: string;
