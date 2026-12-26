@@ -158,6 +158,7 @@ interface PaymentModalProps {
   target: PaymentModalTarget | null;
   state: CondoLoanState;
   accounts: LoanAccountDescriptor[];
+  nextDueRowByAccount?: Record<string, ScheduleRow | null>;
   documents?: CondoDocument[];
   todayIso: string;
   onClose: () => void;
@@ -198,6 +199,7 @@ export function PaymentModal({
   target,
   state,
   accounts,
+  nextDueRowByAccount,
   documents = [],
   todayIso,
   onClose,
@@ -221,6 +223,7 @@ export function PaymentModal({
       target={target}
       state={state}
       accounts={accounts}
+      nextDueRowByAccount={nextDueRowByAccount}
       documents={documents}
       todayIso={todayIso}
       onClose={onClose}
@@ -239,6 +242,7 @@ function PaymentModalContent({
   target,
   state,
   accounts,
+  nextDueRowByAccount,
   documents = [],
   todayIso,
   onClose,
@@ -251,8 +255,32 @@ function PaymentModalContent({
   onPreviewDocument,
 }: Omit<PaymentModalProps, 'target'> & { target: PaymentModalTarget }) {
   const [selectedAccountId, setSelectedAccountId] = useState(target.accountId);
+
+  const scheduledRowByAccount = useMemo<Record<string, ScheduleRow | null>>(() => {
+    if (target.mode !== 'scheduled') return {};
+    const map: Record<string, ScheduleRow | null> = {};
+    for (const acc of accounts) {
+      map[acc.id] =
+        acc.id === target.accountId
+          ? target.row
+          : nextDueRowByAccount?.[acc.id] ?? null;
+    }
+    return map;
+  }, [target, accounts, nextDueRowByAccount]);
+
+  const switchableScheduledCount = useMemo(() => {
+    if (target.mode !== 'scheduled' || target.row.status === 'paid') return 0;
+    return accounts.filter((acc) => {
+      const row = scheduledRowByAccount[acc.id];
+      return row !== null && row !== undefined && row.installmentNumber !== null;
+    }).length;
+  }, [target, accounts, scheduledRowByAccount]);
+
   const canSwitchAccount =
-    target.mode === 'adhoc' && !target.existing && accounts.length > 1;
+    (target.mode === 'adhoc' && !target.existing && accounts.length > 1) ||
+    (target.mode === 'scheduled' &&
+      target.row.status !== 'paid' &&
+      switchableScheduledCount > 1);
 
   // Pre-generate a stable ID for newly created ad-hoc payments so receipts attached before saving link cleanly
   const [draftAdHocId] = useState<string | undefined>(() =>
@@ -267,6 +295,11 @@ function PaymentModalContent({
     [accounts, selectedAccountId]
   );
 
+  const activeRow: ScheduleRow | null =
+    target.mode === 'scheduled'
+      ? scheduledRowByAccount[activeAccount.id] ?? target.row
+      : null;
+
   const accountState = useMemo(
     () => toAccountLoanState(state, activeAccount.id) ?? state,
     [state, activeAccount.id]
@@ -274,13 +307,13 @@ function PaymentModalContent({
 
   const { config } = accountState;
   const existingScheduledOverride =
-    target.mode === 'scheduled' && target.row.installmentNumber !== null
-      ? accountState.scheduledPayments[target.row.installmentNumber]
+    target.mode === 'scheduled' && activeRow && activeRow.installmentNumber !== null
+      ? accountState.scheduledPayments[activeRow.installmentNumber]
       : undefined;
 
   const tierScheduledPayment =
-    target.mode === 'scheduled' && target.row.installmentNumber !== null
-      ? getScheduledPaymentForInstallment(config, target.row.installmentNumber)
+    target.mode === 'scheduled' && activeRow && activeRow.installmentNumber !== null
+      ? getScheduledPaymentForInstallment(config, activeRow.installmentNumber)
       : config.scheduledPayment;
 
   const [paidDate, setPaidDate] = useState(() => {
@@ -348,21 +381,21 @@ function PaymentModalContent({
     if (!documents.length) return [];
     return documents.filter((d) => {
       if (d.linkedAccountId !== activeAccount.id) return false;
-      if (target.mode === 'scheduled' && target.row.installmentNumber !== null) {
-        return d.linkedInstallmentNumber === target.row.installmentNumber;
+      if (target.mode === 'scheduled' && activeRow && activeRow.installmentNumber !== null) {
+        return d.linkedInstallmentNumber === activeRow.installmentNumber;
       }
       if (target.mode === 'adhoc' && draftAdHocId) {
         return d.linkedAdHocId === draftAdHocId;
       }
       return false;
     });
-  }, [documents, activeAccount.id, target, draftAdHocId]);
+  }, [documents, activeAccount.id, target.mode, activeRow, draftAdHocId]);
 
   const benefitConfig = useMemo(() => getEffectiveHousingBenefitConfig(state), [state]);
   const isMainScheduled =
     target.mode === 'scheduled' && activeAccount.id === MAIN_LOAN_ACCOUNT_ID;
   const benefitMonth =
-    target.mode === 'scheduled' ? getRowBenefitMonth(target.row) : '';
+    target.mode === 'scheduled' && activeRow ? getRowBenefitMonth(activeRow) : '';
   const { rate: applicableBenefitRate } = useMemo(
     () =>
       isMainScheduled && benefitMonth
@@ -381,6 +414,56 @@ function PaymentModalContent({
 
   const [confirmDestructive, setConfirmDestructive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleSwitchAccount = (nextAccountId: string) => {
+    if (nextAccountId === activeAccount.id) return;
+
+    if (target.mode === 'scheduled') {
+      const nextRow = scheduledRowByAccount[nextAccountId];
+      if (!nextRow || nextRow.installmentNumber === null) return;
+      const nextAccountState = toAccountLoanState(state, nextAccountId) ?? state;
+      const nextOverride = nextAccountState.scheduledPayments[nextRow.installmentNumber];
+      const nextInterest = nextOverride?.actualInterestPaid;
+
+      setSelectedAccountId(nextAccountId);
+      setPaidDate(nextRow.paidDate ?? nextRow.dueDate ?? todayIso);
+      setAmountInput(String(nextRow.totalPaid));
+      setActualInterestInput(
+        nextInterest !== undefined && nextInterest !== null ? String(nextInterest) : ''
+      );
+      setBankBalanceInput('');
+      setNote(nextRow.note ?? '');
+
+      const nextIsMain = nextAccountId === MAIN_LOAN_ACCOUNT_ID;
+      const nextBenefitMonth = getRowBenefitMonth(nextRow);
+      const nextBenefitRate =
+        nextIsMain && nextBenefitMonth
+          ? getEffectiveBenefitRateForMonth(benefitConfig.rateHistory, nextBenefitMonth).rate
+          : 0;
+      setClaimBenefitThisMonth(
+        nextIsMain &&
+          benefitConfig.enabled &&
+          nextBenefitRate > 0 &&
+          benefitConfig.monthlyClaimOverrides[nextBenefitMonth] !== false
+      );
+      if (!nextIsMain) {
+        setAttachCategory('receipt');
+      }
+      setQuickFillApplied(false);
+      setScannedFileAttached(false);
+      setConfirmDestructive(false);
+      setAttachError(null);
+      setErrorMsg(null);
+      return;
+    }
+
+    setSelectedAccountId(nextAccountId);
+    setBankBalanceInput('');
+    setQuickFillApplied(false);
+    setScannedFileAttached(false);
+    setAttachError(null);
+    setErrorMsg(null);
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -417,10 +500,10 @@ function PaymentModalContent({
     const docDate = isValidIsoDate(candidateDate) ? candidateDate : todayIso;
     const isBaac = chosenCategory === 'baac_claim';
     const defaultTitle =
-      target.mode === 'scheduled' && target.row.installmentNumber !== null
+      target.mode === 'scheduled' && activeRow && activeRow.installmentNumber !== null
         ? isBaac
-          ? `หลักฐานเบิก ธ.ก.ส. งวดที่ ${target.row.installmentNumber}`
-          : `ใบเสร็จงวดที่ ${target.row.installmentNumber} (${activeAccount.name})`
+          ? `หลักฐานเบิก ธ.ก.ส. งวดที่ ${activeRow.installmentNumber}`
+          : `ใบเสร็จงวดที่ ${activeRow.installmentNumber} (${activeAccount.name})`
         : `สลิปโปะกลางเดือน ${formatThaiDate(docDate)}`;
 
     setUploadingDoc(true);
@@ -432,8 +515,8 @@ function PaymentModalContent({
         documentDate: docDate,
         linkedAccountId: activeAccount.id,
         linkedInstallmentNumber:
-          target.mode === 'scheduled' && target.row.installmentNumber !== null
-            ? target.row.installmentNumber
+          target.mode === 'scheduled' && activeRow && activeRow.installmentNumber !== null
+            ? activeRow.installmentNumber
             : undefined,
         linkedAdHocId: target.mode === 'adhoc' ? draftAdHocId : undefined,
         note: (options?.overrideNote ?? note).trim(),
@@ -616,12 +699,12 @@ function PaymentModalContent({
     if (!isValidIsoDate(paidDate) || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       return null;
     }
-    if (target.mode === 'scheduled' && target.row.installmentNumber !== null) {
+    if (target.mode === 'scheduled' && activeRow && activeRow.installmentNumber !== null) {
       return previewPaymentImpact(
         accountState,
         {
           mode: 'scheduled',
-          installmentNumber: target.row.installmentNumber,
+          installmentNumber: activeRow.installmentNumber,
           paidDate,
           totalPaid: parsedAmount,
           actualInterestPaid: null,
@@ -643,7 +726,7 @@ function PaymentModalContent({
       );
     }
     return null;
-  }, [target, accountState, todayIso, paidDate, parsedAmount]);
+  }, [target, activeRow, accountState, todayIso, paidDate, parsedAmount]);
 
   const reconciliation = useMemo(() => {
     if (reconcileMode === 'interest') {
@@ -736,12 +819,12 @@ function PaymentModalContent({
     if (!isValidIsoDate(paidDate) || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       return null;
     }
-    if (target.mode === 'scheduled' && target.row.installmentNumber !== null) {
+    if (target.mode === 'scheduled' && activeRow && activeRow.installmentNumber !== null) {
       return previewPaymentImpact(
         accountState,
         {
           mode: 'scheduled',
-          installmentNumber: target.row.installmentNumber,
+          installmentNumber: activeRow.installmentNumber,
           paidDate,
           totalPaid: parsedAmount,
           actualInterestPaid: validActualInterest,
@@ -763,7 +846,16 @@ function PaymentModalContent({
       );
     }
     return null;
-  }, [basePreview, validActualInterest, target, accountState, todayIso, paidDate, parsedAmount]);
+  }, [
+    basePreview,
+    validActualInterest,
+    target,
+    activeRow,
+    accountState,
+    todayIso,
+    paidDate,
+    parsedAmount,
+  ]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -788,9 +880,9 @@ function PaymentModalContent({
       return;
     }
 
-    if (target.mode === 'scheduled' && target.row.installmentNumber !== null) {
+    if (target.mode === 'scheduled' && activeRow && activeRow.installmentNumber !== null) {
       onSaveScheduled(activeAccount.id, {
-        installmentNumber: target.row.installmentNumber,
+        installmentNumber: activeRow.installmentNumber,
         paidDate,
         totalPaid: round2(parsedAmount),
         actualInterestPaid: validActualInterest,
@@ -860,16 +952,16 @@ function PaymentModalContent({
               className="text-base font-bold text-stone-900 dark:text-slate-100"
             >
               {target.mode === 'scheduled'
-                ? target.row.status === 'paid'
-                  ? `แก้ไขการชำระ · งวดที่ ${target.row.installmentNumber}`
-                  : `บันทึกการชำระ · งวดที่ ${target.row.installmentNumber}`
+                ? (activeRow ?? target.row).status === 'paid'
+                  ? `แก้ไขการชำระ · งวดที่ ${(activeRow ?? target.row).installmentNumber}`
+                  : `บันทึกการชำระ · งวดที่ ${(activeRow ?? target.row).installmentNumber}`
                 : target.existing
                   ? 'แก้ไขการโปะกลางเดือน'
                   : 'บันทึกการโปะกลางเดือน (Ad-hoc)'}
             </h2>
             <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
               {target.mode === 'scheduled'
-                ? `วันครบกำหนด ${formatThaiDate(target.row.dueDate)} · ค่างวดปกติ ฿${formatThb(tierScheduledPayment)}`
+                ? `วันครบกำหนด ${formatThaiDate((activeRow ?? target.row).dueDate)} · ค่างวดปกติ ฿${formatThb(tierScheduledPayment)}`
                 : 'ระบบจะคำนวณดอกเบี้ยตามจำนวนวันจริงถึงวันที่โปะ และส่วนที่เหลือจะตัดเงินต้น 100% ทันที'}
             </p>
           </div>
@@ -887,34 +979,63 @@ function PaymentModalContent({
           {canSwitchAccount && (
             <div>
               <label className="block text-xs font-semibold text-stone-700 dark:text-slate-300">
-                เลือกบัญชีเงินกู้ที่ต้องการโปะ
+                {target.mode === 'scheduled'
+                  ? 'เลือกบัญชีเงินกู้ที่ต้องการบันทึกค่างวด'
+                  : 'เลือกบัญชีเงินกู้ที่ต้องการโปะ'}
               </label>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {accounts.map((acc) => {
                   const meta = LOAN_ACCOUNT_META[acc.category];
                   const selected = acc.id === activeAccount.id;
+                  const rowForAcc =
+                    target.mode === 'scheduled' ? scheduledRowByAccount[acc.id] ?? null : null;
+                  const isDisabled =
+                    target.mode === 'scheduled' &&
+                    (!rowForAcc || rowForAcc.installmentNumber === null);
                   return (
                     <button
                       key={acc.id}
+                      id={`modal-account-pill-${acc.id}`}
                       type="button"
-                      onClick={() => {
-                        setSelectedAccountId(acc.id);
-                        setBankBalanceInput('');
-                        setErrorMsg(null);
-                      }}
+                      disabled={isDisabled}
+                      aria-pressed={selected}
+                      onClick={() => handleSwitchAccount(acc.id)}
                       className={`btn-interactive inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
                         selected
                           ? meta.pillActiveClass
-                          : 'border border-stone-200 bg-stone-50/80 text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                          : isDisabled
+                            ? 'cursor-not-allowed border border-stone-200/70 bg-stone-100/70 text-stone-400 opacity-65 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-500'
+                            : 'border border-stone-200 bg-stone-50/80 text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                       }`}
                     >
                       <span
                         className="h-2 w-2 rounded-full"
                         style={{
-                          backgroundColor: selected ? '#ffffff' : meta.dotColor,
+                          backgroundColor: selected
+                            ? '#ffffff'
+                            : isDisabled
+                              ? '#a8a29e'
+                              : meta.dotColor,
                         }}
                       />
-                      {acc.name}
+                      <span>{acc.name}</span>
+                      {target.mode === 'scheduled' && (
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                            selected
+                              ? 'bg-white/20 text-white'
+                              : isDisabled
+                                ? 'bg-stone-200/70 text-stone-500 dark:bg-slate-800 dark:text-slate-500'
+                                : rowForAcc?.status === 'overdue'
+                                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300'
+                                  : 'bg-stone-200/70 text-stone-600 dark:bg-slate-700/80 dark:text-slate-300'
+                          }`}
+                        >
+                          {rowForAcc && rowForAcc.installmentNumber !== null
+                            ? `งวด ${rowForAcc.installmentNumber}`
+                            : 'ผ่อนครบแล้ว'}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -1898,8 +2019,9 @@ function PaymentModalContent({
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             <div>
               {target.mode === 'scheduled' &&
-                target.row.status === 'paid' &&
-                target.row.installmentNumber !== null &&
+                activeRow &&
+                activeRow.status === 'paid' &&
+                activeRow.installmentNumber !== null &&
                 (!confirmDestructive ? (
                   <button
                     type="button"
@@ -1914,7 +2036,7 @@ function PaymentModalContent({
                     <button
                       type="button"
                       onClick={() => {
-                        onUnmarkScheduled(activeAccount.id, target.row.installmentNumber!);
+                        onUnmarkScheduled(activeAccount.id, activeRow.installmentNumber!);
                         onClose();
                       }}
                       className="btn-interactive rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"

@@ -645,6 +645,14 @@ export function CondoLoanClient({
     [portfolio.accounts]
   );
 
+  const nextDueRowByAccount = useMemo<Record<string, ScheduleRow | null>>(() => {
+    const map: Record<string, ScheduleRow | null> = {};
+    for (const entry of portfolio.accounts) {
+      map[entry.account.id] = entry.projection.summary.nextDueRow;
+    }
+    return map;
+  }, [portfolio.accounts]);
+
   const hasSubLoans = accounts.length > 1;
 
   const effectiveSelectedAccountId: 'all' | string = useMemo(() => {
@@ -1936,6 +1944,7 @@ export function CondoLoanClient({
         target={modalTarget}
         state={state}
         accounts={accounts}
+        nextDueRowByAccount={nextDueRowByAccount}
         documents={documents}
         todayIso={todayIso}
         onClose={() => setModalTarget(null)}

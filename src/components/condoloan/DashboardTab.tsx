@@ -332,7 +332,9 @@ export function DashboardTab({
                 className="btn-interactive inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#3f7660] to-emerald-700 px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-emerald-900/15 hover:brightness-110 dark:from-emerald-700 dark:to-teal-600"
               >
                 <CheckCircle2 className="h-4 w-4" />
-                บันทึกจ่าย ({nextDueItemsCombined[0].accountName})
+                {nextDueItemsCombined.length > 1
+                  ? 'บันทึกจ่ายค่างวด'
+                  : `บันทึกจ่าย (${nextDueItemsCombined[0].accountName})`}
               </button>
             )}
             <button
