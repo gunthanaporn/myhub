@@ -11,9 +11,15 @@ import type { ParsedBankReceipt, ReceiptScanResult } from '../condoloan/types.ts
  */
 export const MAX_RECEIPT_SCAN_BYTES = Math.round(4.2 * 1024 * 1024);
 
-export const DEFAULT_GEMINI_RECEIPT_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_RECEIPT_MODEL = 'gemini-3.5-flash-lite';
+export const FALLBACK_GEMINI_RECEIPT_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.6-flash',
+  'gemini-3.8-flash',
+  'gemini-helium',
+] as const;
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const GEMINI_TIMEOUT_MS = 25_000;
+const GEMINI_TIMEOUT_MS = 20_000;
 
 export const ALLOWED_SCAN_MIME_TYPES = new Set<string>([
   'image/jpeg',
@@ -384,142 +390,176 @@ export async function scanReceiptWithGeminiVision(
   error?: string;
 }> {
   const apiKey = (options?.apiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
-  const model = (
+  const primaryModel = (
     options?.model ??
     process.env.GEMINI_RECEIPT_MODEL ??
     DEFAULT_GEMINI_RECEIPT_MODEL
   ).trim();
   const fetchFn = options?.fetchImpl ?? fetch;
 
+  const candidateModels: string[] = [];
+  for (const m of [primaryModel, ...FALLBACK_GEMINI_RECEIPT_MODELS]) {
+    if (m && !candidateModels.includes(m)) {
+      candidateModels.push(m);
+    }
+  }
+
   if (!apiKey) {
     return {
       ok: false,
-      model,
+      model: primaryModel,
       error:
         'ยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์ (เพิ่มคีย์ฟรีจาก Google AI Studio ใน Vercel Environment Variables)',
     };
   }
 
   const base64Data = Buffer.from(buffer).toString('base64');
-  const url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
-
-  let response: Response;
-  try {
-    response = await fetchFn(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        contents: [
+  const requestBody = JSON.stringify({
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: GEMINI_RECEIPT_PROMPT },
           {
-            role: 'user',
-            parts: [
-              { text: GEMINI_RECEIPT_PROMPT },
-              {
-                inline_data: {
-                  mime_type: mimeType,
-                  data: base64Data,
-                },
-              },
-            ],
+            inline_data: {
+              mime_type: mimeType,
+              data: base64Data,
+            },
           },
         ],
-        generationConfig: {
-          temperature: 0,
-          responseMimeType: 'application/json',
-          responseSchema: GEMINI_RESPONSE_SCHEMA,
+      },
+    ],
+    generationConfig: {
+      temperature: 0,
+      responseMimeType: 'application/json',
+      responseSchema: GEMINI_RESPONSE_SCHEMA,
+    },
+  });
+
+  let lastError = 'ไม่สามารถอ่านใบเสร็จด้วย Gemini Vision ได้';
+  let lastModel = primaryModel;
+
+  for (let idx = 0; idx < candidateModels.length; idx += 1) {
+    const model = candidateModels[idx];
+    lastModel = model;
+    const hasMoreFallbacks = idx < candidateModels.length - 1;
+    const url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
+
+    let response: Response;
+    try {
+      response = await fetchFn(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
         },
-      }),
-      signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
-    });
-  } catch (err) {
-    const isTimeout = err instanceof Error && err.name === 'TimeoutError';
-    return {
-      ok: false,
-      model,
-      error: isTimeout
-        ? 'การอ่านใบเสร็จด้วย Gemini AI ใช้เวลานานเกินกำหนด กรุณาลองใหม่อีกครั้ง'
-        : 'ไม่สามารถเชื่อมต่อ Gemini Vision API ได้ในขณะนี้',
-    };
-  }
-
-  const payload = (await response.json().catch(() => null)) as {
-    candidates?: Array<{
-      content?: { parts?: Array<{ text?: string }> };
-      finishReason?: string;
-    }>;
-    error?: { message?: string; status?: string };
-  } | null;
-
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
+        body: requestBody,
+        signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+      });
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'TimeoutError';
       return {
         ok: false,
         model,
-        error: 'GEMINI_API_KEY ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึงโมเดล กรุณาตรวจสอบคีย์ใน Vercel',
+        error: isTimeout
+          ? 'การอ่านใบเสร็จด้วย Gemini AI ใช้เวลานานเกินกำหนด กรุณาลองใหม่อีกครั้ง'
+          : 'ไม่สามารถเชื่อมต่อ Gemini Vision API ได้ในขณะนี้',
       };
     }
-    if (response.status === 429) {
+
+    const payload = (await response.json().catch(() => null)) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+        finishReason?: string;
+      }>;
+      error?: { message?: string; status?: string };
+    } | null;
+
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        return {
+          ok: false,
+          model,
+          error: 'GEMINI_API_KEY ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึงโมเดล กรุณาตรวจสอบคีย์ใน Vercel',
+        };
+      }
+      if (
+        hasMoreFallbacks &&
+        (response.status === 404 || response.status === 429 || response.status === 503)
+      ) {
+        const detail = payload?.error?.message
+          ? ` (${payload.error.message.slice(0, 140)})`
+          : '';
+        lastError = `Gemini Vision ไม่สามารถอ่านไฟล์นี้ได้ [HTTP ${response.status}]${detail}`;
+        continue;
+      }
+      if (response.status === 429) {
+        return {
+          ok: false,
+          model,
+          error:
+            'โควตาการเรียกใช้ Gemini API เต็มชั่วคราว กรุณารอสักครู่แล้วลองใหม่ หรือใช้โหมดวางข้อความแทน',
+        };
+      }
+      const detail = payload?.error?.message
+        ? ` (${payload.error.message.slice(0, 140)})`
+        : '';
       return {
         ok: false,
         model,
-        error: 'โควตาการเรียกใช้ Gemini API เต็มชั่วคราว กรุณารอสักครู่แล้วลองใหม่ หรือใช้โหมดวางข้อความแทน',
+        error: `Gemini Vision ไม่สามารถอ่านไฟล์นี้ได้ [HTTP ${response.status}]${detail}`,
       };
     }
-    const detail = payload?.error?.message
-      ? ` (${payload.error.message.slice(0, 140)})`
-      : '';
+
+    const rawText = payload?.candidates?.[0]?.content?.parts
+      ?.map((p) => p.text ?? '')
+      .join('')
+      .trim();
+
+    if (!rawText) {
+      return {
+        ok: false,
+        model,
+        error: 'Gemini Vision ไม่พบข้อมูลใบเสร็จในไฟล์นี้ กรุณาตรวจสอบความคมชัดของรูปภาพ',
+      };
+    }
+
+    const cleanedJsonText = rawText
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(cleanedJsonText);
+    } catch {
+      return {
+        ok: false,
+        model,
+        error: 'ไม่สามารถแปลงผลลัพธ์ JSON จาก Gemini Vision ได้ กรุณาลองสแกนใหม่อีกครั้ง',
+      };
+    }
+
+    const parsed = normalizeGeminiReceiptJson(parsedJson);
+    if (parsed.matchedFieldsCount === 0) {
+      return {
+        ok: false,
+        model,
+        error: 'ไม่พบตัวเลขยอดชำระหรือดอกเบี้ยในภาพใบเสร็จนี้ กรุณาอัปโหลดรูปใบเสร็จชำระค่างวดที่ชัดเจน',
+      };
+    }
+
     return {
-      ok: false,
+      ok: true,
       model,
-      error: `Gemini Vision ไม่สามารถอ่านไฟล์นี้ได้ [HTTP ${response.status}]${detail}`,
-    };
-  }
-
-  const rawText = payload?.candidates?.[0]?.content?.parts
-    ?.map((p) => p.text ?? '')
-    .join('')
-    .trim();
-
-  if (!rawText) {
-    return {
-      ok: false,
-      model,
-      error: 'Gemini Vision ไม่พบข้อมูลใบเสร็จในไฟล์นี้ กรุณาตรวจสอบความคมชัดของรูปภาพ',
-    };
-  }
-
-  const cleanedJsonText = rawText
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(cleanedJsonText);
-  } catch {
-    return {
-      ok: false,
-      model,
-      error: 'ไม่สามารถแปลงผลลัพธ์ JSON จาก Gemini Vision ได้ กรุณาลองสแกนใหม่อีกครั้ง',
-    };
-  }
-
-  const parsed = normalizeGeminiReceiptJson(parsedJson);
-  if (parsed.matchedFieldsCount === 0) {
-    return {
-      ok: false,
-      model,
-      error: 'ไม่พบตัวเลขยอดชำระหรือดอกเบี้ยในภาพใบเสร็จนี้ กรุณาอัปโหลดรูปใบเสร็จชำระค่างวดที่ชัดเจน',
+      parsed,
     };
   }
 
   return {
-    ok: true,
-    model,
-    parsed,
+    ok: false,
+    model: lastModel,
+    error: lastError,
   };
 }
 

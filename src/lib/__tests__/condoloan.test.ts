@@ -1559,5 +1559,60 @@ describe('CondoLoan Hybrid Receipt Scanner (PDF Text + Gemini Vision)', () => {
     assert.equal(imgScan.parsed?.interestPaid, 2_693.3);
     assert.equal(imgScan.parsed?.remainingPrincipal, 1_429_719.41);
     assert.equal(imgScan.parsed?.mathVerified, true);
+
+    // 4. Automatically falls back when a deprecated/unavailable model returns HTTP 404
+    const calledModels: string[] = [];
+    const fallbackFetch: typeof fetch = async (input) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      const match = /\/models\/([^:]+):generateContent/.exec(urlStr);
+      const modelCalled = match ? decodeURIComponent(match[1]) : '';
+      calledModels.push(modelCalled);
+      if (modelCalled === 'gemini-2.5-flash') {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: 'This model models/gemini-2.5-flash is no longer available to new users.',
+            },
+          }),
+          { status: 404, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      totalPaid: 6000,
+                      principalPaid: 3306.7,
+                      interestPaid: 2693.3,
+                      remainingPrincipal: 1429719.41,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const fallbackScan = await scanReceiptFile({
+      buffer: fakePng,
+      mimeType: 'image/png',
+      fileName: 'receipt.png',
+      apiKey: 'test-key',
+      model: 'gemini-2.5-flash',
+      fetchImpl: fallbackFetch,
+    });
+    assert.equal(fallbackScan.ok, true);
+    assert.equal(fallbackScan.method, 'gemini_vision');
+    assert.equal(fallbackScan.model, 'gemini-3.5-flash-lite');
+    assert.deepEqual(calledModels, ['gemini-2.5-flash', 'gemini-3.5-flash-lite']);
+    assert.equal(fallbackScan.parsed?.totalPaid, 6_000);
+    assert.equal(fallbackScan.parsed?.mathVerified, true);
   });
 });
