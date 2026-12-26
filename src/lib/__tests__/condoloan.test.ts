@@ -1615,4 +1615,184 @@ describe('CondoLoan Hybrid Receipt Scanner (PDF Text + Gemini Vision)', () => {
     assert.equal(fallbackScan.parsed?.totalPaid, 6_000);
     assert.equal(fallbackScan.parsed?.mathVerified, true);
   });
+
+  it('detects password-protected PDFs, rejects wrong passwords, and unlocks with the correct password without calling AI', async () => {
+    const { createHash } = await import('node:crypto');
+    const { scanReceiptFile } = await import('../server/receipt-scanner.ts');
+
+    const rc4 = (key: Uint8Array, data: Uint8Array): Uint8Array => {
+      const s = new Uint8Array(256);
+      for (let i = 0; i < 256; i += 1) s[i] = i;
+      let j = 0;
+      for (let i = 0; i < 256; i += 1) {
+        j = (j + s[i] + key[i % key.length]) & 0xff;
+        const tmp = s[i];
+        s[i] = s[j];
+        s[j] = tmp;
+      }
+      const out = new Uint8Array(data.length);
+      let i = 0;
+      j = 0;
+      for (let k = 0; k < data.length; k += 1) {
+        i = (i + 1) & 0xff;
+        j = (j + s[i]) & 0xff;
+        const tmp = s[i];
+        s[i] = s[j];
+        s[j] = tmp;
+        out[k] = data[k] ^ s[(s[i] + s[j]) & 0xff];
+      }
+      return out;
+    };
+
+    const buildEncryptedTextPdf = (lines: string[], userPassword: string): Uint8Array => {
+      const pad = Buffer.from(
+        '28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a',
+        'hex'
+      );
+      const padPw = (pw: string) =>
+        Buffer.concat([Buffer.from(pw, 'latin1'), pad]).subarray(0, 32);
+      const paddedUser = padPw(userPassword);
+      const ownerKey = createHash('md5').update(paddedUser).digest().subarray(0, 5);
+      const oVal = Buffer.from(rc4(ownerKey, paddedUser));
+      const pVal = -4;
+      const pBuf = Buffer.alloc(4);
+      pBuf.writeInt32LE(pVal, 0);
+      const fileId = Buffer.from('0123456789abcdef0123456789abcdef', 'hex');
+      const fileKey = createHash('md5')
+        .update(Buffer.concat([paddedUser, oVal, pBuf, fileId]))
+        .digest()
+        .subarray(0, 5);
+      const uVal = Buffer.from(rc4(fileKey, pad));
+
+      const escapedLines = lines.map((line) =>
+        line.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
+      );
+      const contentPlain = Buffer.from(
+        [
+          'BT',
+          '/F1 11 Tf',
+          '50 760 Td',
+          '16 TL',
+          ...escapedLines.map((l, idx) => (idx === 0 ? `(${l}) Tj` : `T* (${l}) Tj`)),
+          'ET',
+        ].join('\n'),
+        'utf8'
+      );
+      const obj5Key = createHash('md5')
+        .update(Buffer.concat([fileKey, Buffer.from([5, 0, 0, 0, 0])]))
+        .digest()
+        .subarray(0, 10);
+      const contentEnc = Buffer.from(rc4(obj5Key, contentPlain));
+
+      const chunks: Buffer[] = [Buffer.from('%PDF-1.4\n', 'latin1')];
+      const offsets: number[] = [0];
+      let cursor = chunks[0].length;
+      const pushObj = (buf: Buffer) => {
+        offsets.push(cursor);
+        chunks.push(buf);
+        cursor += buf.length;
+      };
+
+      pushObj(Buffer.from('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n', 'latin1'));
+      pushObj(Buffer.from('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n', 'latin1'));
+      pushObj(
+        Buffer.from(
+          '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
+          'latin1'
+        )
+      );
+      pushObj(
+        Buffer.from(
+          '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+          'latin1'
+        )
+      );
+      pushObj(
+        Buffer.concat([
+          Buffer.from(`5 0 obj\n<< /Length ${contentEnc.length} >>\nstream\n`, 'latin1'),
+          contentEnc,
+          Buffer.from('\nendstream\nendobj\n', 'latin1'),
+        ])
+      );
+      pushObj(
+        Buffer.from(
+          `6 0 obj\n<< /Filter /Standard /V 1 /R 2 /P ${pVal} /O <${oVal.toString('hex')}> /U <${uVal.toString('hex')}> >>\nendobj\n`,
+          'latin1'
+        )
+      );
+
+      const xrefOffset = cursor;
+      let trailer = `xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
+      for (let i = 1; i < offsets.length; i += 1) {
+        trailer += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+      }
+      trailer += `trailer\n<< /Size ${offsets.length} /Root 1 0 R /Encrypt 6 0 R /ID [<${fileId.toString('hex')}> <${fileId.toString('hex')}>] >>\nstartxref\n${xrefOffset}\n%%EOF`;
+      chunks.push(Buffer.from(trailer, 'latin1'));
+      return new Uint8Array(Buffer.concat(chunks));
+    };
+
+    const encryptedPdf = buildEncryptedTextPdf(
+      [
+        'Date 2026-12-04',
+        'Principal 3,306.70',
+        'Interest 2,693.30',
+        'Total Paid 6,000.00',
+        'Remaining Balance 1,429,719.41',
+      ],
+      '15082535'
+    );
+
+    let aiCalled = false;
+    const guardFetch: typeof fetch = async () => {
+      aiCalled = true;
+      throw new Error('Should not call AI for locked/unlocked encrypted PDF');
+    };
+
+    // 1. No password -> prompts needsPassword cleanly without calling AI
+    const noPw = await scanReceiptFile({
+      buffer: encryptedPdf,
+      mimeType: 'application/pdf',
+      fileName: 'email-receipt.pdf',
+      apiKey: 'test-key',
+      fetchImpl: guardFetch,
+    });
+    assert.equal(noPw.ok, false);
+    assert.equal(noPw.needsPassword, true);
+    assert.equal(noPw.passwordIncorrect, false);
+    assert.equal(noPw.wasEncryptedPdf, true);
+    assert.equal(aiCalled, false);
+
+    // 2. Wrong password -> prompts passwordIncorrect cleanly
+    const wrongPw = await scanReceiptFile({
+      buffer: encryptedPdf,
+      mimeType: 'application/pdf',
+      fileName: 'email-receipt.pdf',
+      pdfPassword: 'wrong-password',
+      apiKey: 'test-key',
+      fetchImpl: guardFetch,
+    });
+    assert.equal(wrongPw.ok, false);
+    assert.equal(wrongPw.needsPassword, true);
+    assert.equal(wrongPw.passwordIncorrect, true);
+    assert.equal(aiCalled, false);
+
+    // 3. Correct password -> unlocks and parses via free pdf_text without calling AI
+    const unlocked = await scanReceiptFile({
+      buffer: encryptedPdf,
+      mimeType: 'application/pdf',
+      fileName: 'email-receipt.pdf',
+      pdfPassword: '15082535',
+      apiKey: 'test-key',
+      fetchImpl: guardFetch,
+    });
+    assert.equal(unlocked.ok, true);
+    assert.equal(unlocked.method, 'pdf_text');
+    assert.equal(unlocked.wasEncryptedPdf, true);
+    assert.equal(aiCalled, false);
+    assert.equal(unlocked.parsed?.totalPaid, 6_000);
+    assert.equal(unlocked.parsed?.principalPaid, 3_306.7);
+    assert.equal(unlocked.parsed?.interestPaid, 2_693.3);
+    assert.equal(unlocked.parsed?.remainingPrincipal, 1_429_719.41);
+    assert.equal(unlocked.parsed?.mathVerified, true);
+  });
 });

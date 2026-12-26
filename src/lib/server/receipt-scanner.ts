@@ -303,37 +303,97 @@ export function normalizeGeminiReceiptJson(raw: unknown): ParsedBankReceipt {
   };
 }
 
-export async function extractTextFromPdfBuffer(buffer: Uint8Array): Promise<{
+export interface PdfTextExtractionResult {
   text: string;
   totalPages: number;
+  needsPassword?: boolean;
+  passwordIncorrect?: boolean;
+  wasEncrypted?: boolean;
   error?: string;
-}> {
-  try {
-    const { extractText, extractTextItems } = await import('unpdf');
-    try {
-      const structured = await extractTextItems(new Uint8Array(buffer), {
-        pages: [1, 2, 3],
-      });
-      const text = reconstructPdfLinesFromItems(structured.items);
-      if (text.length > 0) {
-        return { text, totalPages: structured.totalPages };
-      }
-    } catch {
-      // Fall back to plain mergePages text extraction below
-    }
+}
 
-    const plain = await extractText(new Uint8Array(buffer), {
-      pages: [1, 2, 3],
-      mergePages: true,
-    });
-    return {
-      text: typeof plain.text === 'string' ? plain.text.trim() : '',
-      totalPages: plain.totalPages,
-    };
+function isPdfPasswordError(err: unknown): {
+  isPasswordError: boolean;
+  incorrect: boolean;
+} {
+  if (!err || typeof err !== 'object') {
+    return { isPasswordError: false, incorrect: false };
+  }
+  const rec = err as { name?: unknown; code?: unknown; message?: unknown };
+  const name = typeof rec.name === 'string' ? rec.name : '';
+  const message = typeof rec.message === 'string' ? rec.message : '';
+  if (name === 'PasswordException' || /password/i.test(message)) {
+    const code = typeof rec.code === 'number' ? rec.code : 0;
+    const incorrect = code === 2 || /incorrect/i.test(message);
+    return { isPasswordError: true, incorrect };
+  }
+  return { isPasswordError: false, incorrect: false };
+}
+
+export function isEncryptedPdfBuffer(buffer: Uint8Array): boolean {
+  // Standard PDF trailer/xref dictionary contains "/Encrypt" when the file is encrypted
+  return Buffer.from(buffer).includes('/Encrypt');
+}
+
+export async function extractTextFromPdfBuffer(
+  buffer: Uint8Array,
+  password?: string
+): Promise<PdfTextExtractionResult> {
+  const looksEncrypted = isEncryptedPdfBuffer(buffer);
+  try {
+    const { extractText, extractTextItems, getDocumentProxy } = await import('unpdf');
+    const pdf = await getDocumentProxy(
+      new Uint8Array(buffer),
+      password ? { password } : undefined
+    );
+
+    try {
+      try {
+        const structured = await extractTextItems(pdf, {
+          pages: [1, 2, 3],
+        });
+        const text = reconstructPdfLinesFromItems(structured.items);
+        if (text.length > 0) {
+          return {
+            text,
+            totalPages: structured.totalPages,
+            wasEncrypted: looksEncrypted,
+          };
+        }
+      } catch {
+        // Fall back to plain mergePages text extraction below
+      }
+
+      const plain = await extractText(pdf, {
+        pages: [1, 2, 3],
+        mergePages: true,
+      });
+      return {
+        text: typeof plain.text === 'string' ? plain.text.trim() : '',
+        totalPages: plain.totalPages,
+        wasEncrypted: looksEncrypted,
+      };
+    } finally {
+      await pdf.loadingTask.destroy().catch(() => undefined);
+    }
   } catch (err) {
+    const pw = isPdfPasswordError(err);
+    if (pw.isPasswordError) {
+      return {
+        text: '',
+        totalPages: 0,
+        needsPassword: true,
+        passwordIncorrect: pw.incorrect,
+        wasEncrypted: true,
+        error: pw.incorrect
+          ? 'รหัสผ่าน PDF ไม่ถูกต้อง กรุณาลองกรอกใหม่อีกครั้ง'
+          : 'ไฟล์ PDF นี้มีการใส่รหัสผ่าน กรุณากรอกรหัสผ่านเพื่อปลดล็อก',
+      };
+    }
     return {
       text: '',
       totalPages: 0,
+      wasEncrypted: looksEncrypted,
       error: err instanceof Error ? err.message : 'ไม่สามารถอ่านชั้นข้อความจากไฟล์ PDF ได้',
     };
   }
@@ -573,6 +633,7 @@ export async function scanReceiptFile(input: {
   mimeType: string;
   fileName?: string;
   preferAi?: boolean;
+  pdfPassword?: string;
   apiKey?: string;
   model?: string;
   fetchImpl?: typeof fetch;
@@ -600,10 +661,26 @@ export async function scanReceiptFile(input: {
   let pdfFallbackParsed: ParsedBankReceipt | null = null;
   let extractedTextPreview: string | undefined;
   let fallbackReason: string | undefined;
+  let pdfWasEncrypted = false;
 
-  // Step 1 (Method 2 — Free PDF text extraction): attempt first for PDFs unless user requested AI Vision explicitly
-  if (mimeType === 'application/pdf' && !input.preferAi) {
-    const pdfResult = await extractTextFromPdfBuffer(input.buffer);
+  // Step 1 (Method 2 — Free PDF text extraction, including password-protected bank e-Receipts)
+  if (mimeType === 'application/pdf' && (!input.preferAi || isEncryptedPdfBuffer(input.buffer))) {
+    const pdfResult = await extractTextFromPdfBuffer(input.buffer, input.pdfPassword);
+    pdfWasEncrypted = Boolean(pdfResult.wasEncrypted);
+
+    if (pdfResult.needsPassword) {
+      return {
+        ok: false,
+        aiVisionConfigured,
+        needsPassword: true,
+        passwordIncorrect: Boolean(pdfResult.passwordIncorrect),
+        wasEncryptedPdf: true,
+        error: pdfResult.passwordIncorrect
+          ? 'รหัสผ่าน PDF ไม่ถูกต้อง กรุณาลองกรอกใหม่อีกครั้ง'
+          : 'ไฟล์ PDF นี้มีการใส่รหัสผ่าน กรุณากรอกรหัสผ่านเปิดไฟล์เพื่อปลดล็อกและอ่านข้อมูล',
+      };
+    }
+
     if (pdfResult.text.length > 0) {
       extractedTextPreview = pdfResult.text.slice(0, 600);
       const parsedPdf = parseBankReceiptText(pdfResult.text);
@@ -614,6 +691,7 @@ export async function scanReceiptFile(input: {
           parsed: parsedPdf,
           extractedTextPreview,
           aiVisionConfigured,
+          ...(pdfWasEncrypted ? { wasEncryptedPdf: true } : {}),
         };
       }
       pdfFallbackParsed = parsedPdf;
@@ -625,7 +703,34 @@ export async function scanReceiptFile(input: {
     }
   }
 
-  // Step 2 (Method 1 — Gemini Vision API): images, scanned PDFs, or explicit AI retry
+  // Gemini Vision API cannot open encrypted PDF bytes directly; return partial text or clear advice instead of HTTP 400
+  if (mimeType === 'application/pdf' && pdfWasEncrypted) {
+    if (pdfFallbackParsed && pdfFallbackParsed.matchedFieldsCount > 0) {
+      return {
+        ok: true,
+        method: 'pdf_text',
+        parsed: {
+          ...pdfFallbackParsed,
+          warnings: [
+            ...pdfFallbackParsed.warnings,
+            'ปลดล็อก PDF เข้ารหัสแล้วแต่อ่านได้บางส่วน กรุณาตรวจสอบตัวเลข หรือแคปหน้าจอใบเสร็จมาอัปโหลดเป็นรูปภาพให้ AI อ่านแทน',
+          ],
+        },
+        extractedTextPreview,
+        aiVisionConfigured,
+        wasEncryptedPdf: true,
+      };
+    }
+    return {
+      ok: false,
+      aiVisionConfigured,
+      wasEncryptedPdf: true,
+      error:
+        'ปลดล็อกไฟล์ PDF สำเร็จแล้ว แต่ไม่พบข้อความตัวเลขที่อ่านได้โดยตรง (อาจเป็นภาพสแกนหรือฟอนต์ไทยเข้ารหัสพิเศษ) แนะนำให้แคปหน้าจอใบเสร็จแล้วอัปโหลดเป็นรูปภาพให้ Gemini AI อ่านครับ',
+    };
+  }
+
+  // Step 2 (Method 1 — Gemini Vision API): images, unencrypted scanned PDFs, or explicit AI retry
   if (!aiVisionConfigured) {
     if (pdfFallbackParsed && pdfFallbackParsed.matchedFieldsCount > 0) {
       return {

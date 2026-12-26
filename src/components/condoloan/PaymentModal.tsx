@@ -10,9 +10,12 @@ import {
   ChevronUp,
   ClipboardPaste,
   Eye,
+  EyeOff,
   FileText,
   ImageUp,
+  KeyRound,
   Loader2,
+  Lock,
   Paperclip,
   ReceiptText,
   RefreshCw,
@@ -20,6 +23,7 @@ import {
   Sparkles,
   Trash2,
   Undo2,
+  Unlock,
   Upload,
   X,
 } from 'lucide-react';
@@ -60,6 +64,23 @@ import {
 const MAX_SCAN_UPLOAD_BYTES = Math.round(4.2 * 1024 * 1024);
 const COMPRESS_IMAGE_THRESHOLD_BYTES = Math.round(2.0 * 1024 * 1024);
 const MAX_SCAN_IMAGE_DIMENSION = 2000;
+const PDF_PASSWORD_STORAGE_KEY = 'myhub:condoloan:pdf-password:v1';
+
+function isPdfFile(file: File): boolean {
+  return (
+    file.type.toLowerCase() === 'application/pdf' ||
+    file.name.toLowerCase().endsWith('.pdf')
+  );
+}
+
+function readSavedPdfPassword(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(PDF_PASSWORD_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
 
 /**
  * Downscales large camera receipt photos (> 2 MB) on the client via Canvas so
@@ -306,6 +327,10 @@ function PaymentModalContent({
   const [scanDragActive, setScanDragActive] = useState(false);
   const [autoAttachScanned, setAutoAttachScanned] = useState(true);
   const [scannedFileAttached, setScannedFileAttached] = useState(false);
+  const [savedPdfPassword, setSavedPdfPassword] = useState<string>(() => readSavedPdfPassword());
+  const [pdfPasswordInput, setPdfPasswordInput] = useState('');
+  const [showPdfPassword, setShowPdfPassword] = useState(false);
+  const [rememberPdfPassword, setRememberPdfPassword] = useState(true);
   const scanFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const parsedTextReceipt = useMemo(
@@ -423,7 +448,29 @@ function PaymentModalContent({
     }
   };
 
-  const runReceiptScan = async (file: File, preferAi = false) => {
+  const handleClearSavedPdfPassword = () => {
+    try {
+      window.localStorage.removeItem(PDF_PASSWORD_STORAGE_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+    setSavedPdfPassword('');
+    setPdfPasswordInput('');
+  };
+
+  const runReceiptScan = async (
+    file: File,
+    options?: { preferAi?: boolean; passwordOverride?: string }
+  ) => {
+    const preferAi = Boolean(options?.preferAi);
+    const manualPassword = options?.passwordOverride;
+    const effectivePassword =
+      manualPassword !== undefined
+        ? manualPassword
+        : isPdfFile(file) && savedPdfPassword
+          ? savedPdfPassword
+          : '';
+
     setScannedFile(file);
     setScannedFileAttached(false);
     setQuickFillApplied(false);
@@ -444,6 +491,7 @@ function PaymentModalContent({
       const fd = new FormData();
       fd.append('file', prepared);
       if (preferAi) fd.append('preferAi', 'true');
+      if (effectivePassword) fd.append('pdfPassword', effectivePassword);
 
       const res = await fetch('/api/condoloan/receipts/scan', {
         method: 'POST',
@@ -458,6 +506,20 @@ function PaymentModalContent({
         });
         return;
       }
+
+      // Persist working PDF password in device-local localStorage ONLY when user explicitly opted in
+      if (data.ok && data.wasEncryptedPdf && manualPassword) {
+        if (rememberPdfPassword) {
+          try {
+            window.localStorage.setItem(PDF_PASSWORD_STORAGE_KEY, manualPassword);
+            setSavedPdfPassword(manualPassword);
+          } catch {
+            // Ignore localStorage quota errors
+          }
+        }
+        setPdfPasswordInput('');
+      }
+
       setScanResult(data);
     } catch (err) {
       setScanResult({
@@ -477,7 +539,8 @@ function PaymentModalContent({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    void runReceiptScan(file, false);
+    setPdfPasswordInput('');
+    void runReceiptScan(file);
   };
 
   const applyParsedReceipt = async (
@@ -951,7 +1014,8 @@ function PaymentModalContent({
                         setScanDragActive(false);
                         const dropped = e.dataTransfer.files?.[0];
                         if (dropped && !scanningReceipt) {
-                          void runReceiptScan(dropped, false);
+                          setPdfPasswordInput('');
+                          void runReceiptScan(dropped);
                         }
                       }}
                       className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-3 py-4 text-center transition ${
@@ -967,7 +1031,7 @@ function PaymentModalContent({
                             กำลังอ่านข้อมูลจากใบเสร็จ...
                           </span>
                           <span className="text-[10px] text-stone-500 dark:text-slate-400">
-                            {scannedFile?.name} (ระบบจะอ่านข้อความ PDF ฟรีก่อน และใช้ Gemini Vision อัตโนมัติสำหรับรูปภาพ)
+                            {scannedFile?.name} (ระบบจะปลดล็อก/อ่านข้อความ PDF ฟรีก่อน และใช้ Gemini Vision อัตโนมัติสำหรับรูปภาพ)
                           </span>
                         </div>
                       ) : (
@@ -982,13 +1046,119 @@ function PaymentModalContent({
                               : 'แตะเพื่อเลือกรูปใบเสร็จ / e-Receipt PDF หรือวางไฟล์ที่นี่'}
                           </p>
                           <p className="mt-0.5 text-[10px] text-stone-500 dark:text-slate-400">
-                            PDF ของธนาคารอ่านข้อความฟรีทันที · รูปภาพ (JPG/PNG/WebP/HEIC) และ PDF สแกนอ่านด้วย Gemini Vision
+                            รองรับ PDF เข้ารหัสจากอีเมล (อ่านฟรี) · รูปภาพ (JPG/PNG/WebP/HEIC) อ่านด้วย Gemini Vision
                           </p>
                         </>
                       )}
                     </div>
 
-                    {scanResult && !scanResult.ok && (
+                    {/* Saved device-local PDF password status strip */}
+                    {savedPdfPassword && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200/70 bg-emerald-50/55 px-2.5 py-1.5 text-[10px] text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <KeyRound className="h-3 w-3 shrink-0" />
+                          จำรหัสผ่าน PDF ไว้ในเครื่องนี้แล้ว (ปลดล็อกอัตโนมัติ · ไม่เก็บบนคลาวด์)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleClearSavedPdfPassword}
+                          className="font-semibold underline hover:text-emerald-950 dark:hover:text-emerald-100"
+                        >
+                          ล้างรหัสที่จำไว้
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Inline Password Prompt for Encrypted Bank e-Receipt PDF */}
+                    {scanResult && !scanResult.ok && scanResult.needsPassword && scannedFile && (
+                      <div className="space-y-2.5 rounded-xl border border-amber-300/90 bg-amber-50/90 p-3 text-xs text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/40 dark:text-amber-100">
+                        <div className="flex items-start gap-2">
+                          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                          <div>
+                            <p className="font-semibold">
+                              {scanResult.passwordIncorrect
+                                ? 'รหัสผ่านเปิดไฟล์ PDF ไม่ถูกต้อง'
+                                : 'ไฟล์ PDF นี้มีการใส่รหัสผ่าน (Encrypted PDF)'}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-amber-800/90 dark:text-amber-300">
+                              {scanResult.passwordIncorrect
+                                ? 'รหัสผ่านที่กรอกหรือที่จำไว้ในเครื่องไม่ตรงกับไฟล์นี้ กรุณากรอกรหัสผ่านใหม่ (เช่น วันเดือนปีเกิด หรือเลขท้ายบัตรตามที่ธนาคารกำหนด)'
+                                : 'กรอกรหัสผ่านเปิดไฟล์ PDF จากอีเมลธนาคาร ระบบจะปลดล็อกในหน่วยความจำชั่วคราวเพื่อดึงตัวเลขลงฟอร์มทันที'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <div className="relative flex-1">
+                            <input
+                              id="modal-pdf-password-input"
+                              type={showPdfPassword ? 'text' : 'password'}
+                              autoComplete="off"
+                              placeholder="กรอกรหัสผ่าน PDF เช่น 15082535"
+                              value={pdfPasswordInput}
+                              onChange={(e) => setPdfPasswordInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  if (pdfPasswordInput.trim() && !scanningReceipt) {
+                                    void runReceiptScan(scannedFile, {
+                                      passwordOverride: pdfPasswordInput.trim(),
+                                    });
+                                  }
+                                }
+                              }}
+                              className="input-smooth w-full rounded-lg border border-amber-300 bg-white py-1.5 pr-8 pl-2.5 text-xs text-stone-900 outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 dark:border-amber-700 dark:bg-slate-950 dark:text-slate-100"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPdfPassword((v) => !v)}
+                              aria-label={showPdfPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                              className="absolute top-1/2 right-2 -translate-y-1/2 text-stone-400 hover:text-stone-700 dark:hover:text-slate-200"
+                            >
+                              {showPdfPassword ? (
+                                <EyeOff className="h-3.5 w-3.5" />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            id="modal-unlock-pdf-btn"
+                            disabled={!pdfPasswordInput.trim() || scanningReceipt}
+                            onClick={() =>
+                              void runReceiptScan(scannedFile, {
+                                passwordOverride: pdfPasswordInput.trim(),
+                              })
+                            }
+                            className="btn-interactive inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-800 disabled:opacity-50 dark:bg-amber-600 dark:hover:bg-amber-500"
+                          >
+                            {scanningReceipt ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Unlock className="h-3.5 w-3.5" />
+                            )}
+                            ปลดล็อกและอ่านใบเสร็จ
+                          </button>
+                        </div>
+
+                        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-amber-900/90 dark:text-amber-200">
+                          <input
+                            type="checkbox"
+                            checked={rememberPdfPassword}
+                            onChange={(e) => setRememberPdfPassword(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-amber-400 accent-amber-700"
+                          />
+                          <span>
+                            จำรหัสผ่าน PDF ไว้ในเครื่องนี้เท่านั้น (ไม่เก็บบนคลาวด์ · เดือนหน้าไม่ต้องกรอกใหม่)
+                          </span>
+                        </label>
+                      </div>
+                    )}
+
+                    {/* Generic Scan Error (non-password errors) */}
+                    {scanResult && !scanResult.ok && !scanResult.needsPassword && (
                       <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/90 p-2.5 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
                         <p className="font-medium">{scanResult.error}</p>
                         {!scanResult.aiVisionConfigured && (
@@ -1024,6 +1194,12 @@ function PaymentModalContent({
                                 ? 'อ่านจาก PDF โดยตรง (ฟรี)'
                                 : 'อ่านด้วย Gemini AI Vision'}
                             </span>
+                            {scanResult.wasEncryptedPdf && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700 ring-1 ring-teal-200/80 dark:bg-teal-950/60 dark:text-teal-300 dark:ring-teal-800/60">
+                                <Unlock className="h-2.5 w-2.5" />
+                                ปลดล็อก PDF แล้ว
+                              </span>
+                            )}
                             <span className="text-[11px] font-semibold text-stone-700 dark:text-slate-300">
                               พบ {scanResult.parsed.matchedFieldsCount} รายการ
                             </span>
@@ -1128,11 +1304,14 @@ function PaymentModalContent({
                             </button>
 
                             {scanResult.method === 'pdf_text' &&
+                              !scanResult.wasEncryptedPdf &&
                               scanResult.aiVisionConfigured &&
                               scannedFile && (
                                 <button
                                   type="button"
-                                  onClick={() => void runReceiptScan(scannedFile, true)}
+                                  onClick={() =>
+                                    void runReceiptScan(scannedFile, { preferAi: true })
+                                  }
                                   className="btn-interactive inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                                 >
                                   <RefreshCw className="h-3 w-3" />

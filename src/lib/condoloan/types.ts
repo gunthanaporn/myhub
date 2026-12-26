@@ -665,6 +665,9 @@ export interface ReceiptScanResult {
   parsed?: ParsedBankReceipt;
   extractedTextPreview?: string;
   aiVisionConfigured: boolean;
+  needsPassword?: boolean;
+  passwordIncorrect?: boolean;
+  wasEncryptedPdf?: boolean;
   fallbackReason?: string;
   error?: string;
 }

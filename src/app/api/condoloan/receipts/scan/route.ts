@@ -91,6 +91,11 @@ export async function POST(request: NextRequest) {
   }
 
   const preferAi = formData.get('preferAi') === 'true';
+  const rawPassword = formData.get('pdfPassword');
+  const pdfPassword =
+    typeof rawPassword === 'string' && rawPassword.length > 0 && rawPassword.length <= 128
+      ? rawPassword
+      : undefined;
   const buffer = new Uint8Array(await file.arrayBuffer());
 
   const result = await scanReceiptFile({
@@ -98,11 +103,12 @@ export async function POST(request: NextRequest) {
     mimeType,
     fileName: file.name,
     preferAi,
+    pdfPassword,
   });
 
   if (!result.ok) {
     return NextResponse.json(result, {
-      status: result.aiVisionConfigured ? 422 : 503,
+      status: result.needsPassword || result.aiVisionConfigured ? 422 : 503,
       headers: NO_STORE,
     });
   }
