@@ -308,12 +308,16 @@ function HousingBenefitModalContent({
       role="dialog"
       aria-modal="true"
       aria-labelledby="housing-benefit-modal-title"
-      className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-3 sm:p-4 backdrop-blur-sm"
+      className="animate-fade-in fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-slate-950/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-modal-enter my-auto flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-stone-200/90 bg-white shadow-2xl shadow-slate-900/25 dark:border-slate-800 dark:bg-slate-900">
+      <div className="animate-sheet-enter flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-b-0 border-stone-200/90 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl shadow-slate-900/25 sm:my-auto sm:rounded-3xl sm:border-b sm:pb-0 dark:border-slate-800 dark:bg-slate-900">
+        <div
+          aria-hidden="true"
+          className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-stone-200 sm:hidden dark:bg-slate-700"
+        />
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-stone-100 px-5 pt-5 pb-4 sm:px-6 dark:border-slate-800">
           <div className="flex items-start gap-3">

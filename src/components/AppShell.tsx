@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { HubApp } from '@/lib/registry';
 import { AppIcon } from './AppIcon';
+import { PrivacyToggle } from './PrivacyToggle';
 import { usePwa } from './PwaProvider';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -24,6 +25,18 @@ interface AppShellProps {
   userEmail: string | null;
   switcherApps: HubApp[];
   children: React.ReactNode;
+}
+
+function getSwitcherSubtitle(app: HubApp): string {
+  if (app.kind === 'internal') {
+    return app.description.trim() || 'แอปใน MyHub';
+  }
+  if (!app.url) return 'ยังไม่ตั้งค่าลิงก์';
+  try {
+    return new URL(app.url).hostname.replace(/^www\./, '');
+  } catch {
+    return app.url;
+  }
 }
 
 export function AppShell({ mode, userEmail, switcherApps, children }: AppShellProps) {
@@ -76,7 +89,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
     { href: '/', label: 'หน้าหลัก', icon: Home },
     { href: '/apps/condo-loan', label: 'ผ่อนคอนโด', icon: Landmark },
     { href: '/apps/notes', label: 'โน้ตด่วน', icon: StickyNote },
-    { href: '/settings', label: 'ตั้งค่า & DB', icon: Settings },
+    { href: '/settings', label: 'ตั้งค่า', icon: Settings },
   ];
 
   const activeSwitcherApps = switcherApps.filter((a) => !a.isArchived);
@@ -96,10 +109,10 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
               href="/"
               className="group flex items-center gap-2.5 shrink-0 font-bold tracking-tight text-slate-900 dark:text-slate-100"
             >
-              <span className="animate-gradient-subtle flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 via-violet-600 to-indigo-500 text-white shadow-md shadow-indigo-500/25 transition-transform duration-200 ease-out group-hover:scale-105 group-active:scale-95">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm transition-transform duration-200 ease-out group-hover:scale-105 group-active:scale-95 dark:bg-slate-100 dark:text-slate-950">
                 <Grid2x2 className="h-4.5 w-4.5 transition-transform duration-300 group-hover:rotate-12" />
               </span>
-              <span className="text-base sm:text-lg bg-gradient-to-r from-slate-900 to-slate-700 bg-clip-text text-transparent dark:from-white dark:to-slate-300">
+              <span className="text-base sm:text-lg tracking-tight text-slate-900 dark:text-slate-50">
                 MyHub
               </span>
             </Link>
@@ -117,13 +130,13 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                     href={item.href}
                     className={`btn-interactive group inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
                       active
-                        ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-800 dark:text-indigo-300 dark:ring-slate-700/80'
+                        ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-800 dark:text-white dark:ring-slate-700/80'
                         : 'text-slate-600 hover:bg-white/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-100'
                     }`}
                   >
                     <Icon
                       className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                        active ? 'text-indigo-600 dark:text-indigo-300' : 'group-hover:scale-110'
+                        active ? 'text-teal-600 dark:text-teal-400' : 'group-hover:scale-110'
                       }`}
                     />
                     {item.label}
@@ -133,13 +146,13 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
             </nav>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {canInstall && (
               <button
                 type="button"
                 onClick={() => void promptInstall()}
                 title="ติดตั้งแอป MyHub"
-                className="btn-interactive inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 text-xs font-semibold text-white shadow-sm shadow-indigo-500/25 hover:brightness-110"
+                className="btn-interactive inline-flex h-9 items-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">ติดตั้งแอป</span>
@@ -155,8 +168,8 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                 aria-label="สลับเว็บแอป"
                 className={`btn-interactive inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold shadow-2xs ${
                   switcherOpen
-                    ? 'border-indigo-300 bg-indigo-50/70 text-indigo-700 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-300'
-                    : 'border-slate-200/90 bg-white/85 text-slate-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700/90 dark:bg-slate-900/85 dark:text-slate-200 dark:hover:border-indigo-500/50'
+                    ? 'border-slate-300 bg-slate-100 text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100'
+                    : 'border-slate-200/90 bg-white/85 text-slate-700 hover:border-slate-300 hover:text-slate-950 dark:border-slate-700/90 dark:bg-slate-900/85 dark:text-slate-200 dark:hover:border-slate-600'
                 }`}
               >
                 <Grid2x2 className="h-4 w-4" />
@@ -170,8 +183,8 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
 
               {switcherOpen && (
                 <div className="animate-popover-enter surface-glass absolute right-0 mt-2 w-72 rounded-2xl border border-slate-200/90 p-2 shadow-2xl shadow-slate-900/15 dark:border-slate-800 dark:shadow-black/50">
-                  <div className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    แอปทั้งหมดใน Hub ({activeSwitcherApps.length})
+                  <div className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-400">
+                    แอปของคุณ ({activeSwitcherApps.length})
                   </div>
                   <div className="space-y-1">
                     {activeSwitcherApps.map((app, idx) => {
@@ -194,9 +207,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                               )}
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              {app.kind === 'internal'
-                                ? app.url
-                                : app.url || 'ยังไม่ตั้งค่า URL'}
+                              {getSwitcherSubtitle(app)}
                             </div>
                           </div>
                         </div>
@@ -244,6 +255,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
               )}
             </div>
 
+            <PrivacyToggle />
             <ThemeToggle />
 
             {mode === 'preview' ? (
@@ -252,7 +264,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                 className="btn-interactive inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/90 px-2.5 text-xs font-semibold text-amber-800 hover:bg-amber-100/80 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300"
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                โหมดพรีวิว
+                ทดลองใช้
               </Link>
             ) : (
               <div className="flex items-center gap-2">
@@ -275,9 +287,33 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
             )}
           </div>
         </div>
+      </header>
 
-        {/* Mobile sub-nav */}
-        <div className="no-scrollbar flex md:hidden items-center gap-1 border-t border-slate-200/60 px-3 py-1.5 dark:border-slate-800/60 overflow-x-auto">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6 sm:py-8 print:max-w-none print:p-0">
+        <div key={pathname} className="animate-page-enter print:animate-none">
+          {children}
+        </div>
+      </main>
+
+      <footer className="print:hidden border-t border-slate-200/60 pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-[calc(1rem+env(safe-area-inset-bottom))] dark:border-slate-800/60">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 text-xs text-slate-400 sm:px-6 dark:text-slate-500">
+          <span>MyHub · พื้นที่จัดการส่วนตัว</span>
+          <Link
+            href="/settings"
+            className="transition-colors hover:text-slate-700 dark:hover:text-slate-300"
+          >
+            ตั้งค่า &amp; สถานะระบบ
+          </Link>
+        </div>
+      </footer>
+
+      {/* Mobile PWA Bottom Navigation Bar */}
+      <nav
+        id="myhub-mobile-bottom-nav"
+        aria-label="เมนูหลักบนมือถือ"
+        className="surface-glass print:hidden fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/85 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.12)] md:hidden dark:border-slate-800/90 dark:shadow-[0_-10px_28px_-12px_rgba(0,0,0,0.65)]"
+      >
+        <div className="mx-auto grid max-w-md grid-cols-4 px-2 py-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active =
@@ -288,29 +324,28 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
               <Link
                 key={item.href}
                 href={item.href}
-                className={`btn-interactive inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                aria-current={active ? 'page' : undefined}
+                className={`btn-interactive flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[11px] font-semibold transition-colors ${
                   active
-                    ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/70 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/30'
-                    : 'text-slate-600 hover:bg-slate-100/80 dark:text-slate-400 dark:hover:bg-slate-800/60'
+                    ? 'text-slate-900 dark:text-white'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                {item.label}
+                <span
+                  className={`flex h-7 w-12 items-center justify-center rounded-full transition-colors ${
+                    active
+                      ? 'bg-slate-900 text-white shadow-xs dark:bg-slate-100 dark:text-slate-950'
+                      : 'bg-transparent'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </span>
+                <span className="truncate">{item.label}</span>
               </Link>
             );
           })}
         </div>
-      </header>
-
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8 print:max-w-none print:p-0">
-        <div key={pathname} className="animate-page-enter print:animate-none">
-          {children}
-        </div>
-      </main>
-
-      <footer className="print:hidden border-t border-slate-200/60 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-center text-xs text-slate-500/90 dark:border-slate-800/60 dark:text-slate-400">
-        MyHub · 1 Supabase Project · Multi-Schema Architecture (`hub`, `gunkey`, `subtrack`, `condoloan`, ...)
-      </footer>
+      </nav>
     </div>
   );
 }

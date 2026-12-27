@@ -85,10 +85,10 @@ export async function fetchHubWidgetBundle(userId: string | null): Promise<HubWi
   if (!isSupabaseConfigured() || !userId) {
     return {
       generatedAt,
-      gunkey: emptyGunkey('preview', 'โหมดพรีวิว — ตั้งค่า Supabase เพื่อดึงข้อมูลจริงจาก schema gunkey'),
-      subtrack: emptySubtrack('preview', 'โหมดพรีวิว — ตั้งค่า Supabase เพื่อดึงข้อมูลจริงจาก schema subtrack'),
-      notes: emptyNotes('preview', 'บันทึกถูกเก็บในเบราว์เซอร์ชั่วคราว'),
-      condoLoan: emptyCondoLoan('preview', 'เก็บข้อมูลในเบราว์เซอร์อัตโนมัติ (LocalStorage)'),
+      gunkey: emptyGunkey('preview', 'เชื่อมต่อบัญชีเพื่อดึงสรุปผู้เช่า บิลค่าเช่า และงานแจ้งซ่อมแบบอัตโนมัติ'),
+      subtrack: emptySubtrack('preview', 'เชื่อมต่อบัญชีเพื่อดึงยอดค่าสมาชิกต่อเดือนและรอบตัดบิลถัดไป'),
+      notes: emptyNotes('preview', 'เริ่มจดโน้ตด่วนได้ทันที'),
+      condoLoan: emptyCondoLoan('preview', 'เปิดใช้งานเพื่อเริ่มติดตามยอดผ่อนคอนโด'),
     };
   }
 

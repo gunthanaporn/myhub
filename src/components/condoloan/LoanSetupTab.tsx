@@ -45,6 +45,7 @@ import type {
   SubLoanAccount,
   SubLoanCategory,
 } from '@/lib/condoloan/types';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Reveal } from '@/components/ui/MotionPrimitives';
 import { formatThb, LOAN_ACCOUNT_META } from './formatters';
 
@@ -118,6 +119,11 @@ export function LoanSetupTab({
 }: LoanSetupTabProps) {
   const [formDirty, setFormDirty] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [pendingLeaveConfirm, setPendingLeaveConfirm] = useState<{
+    title: string;
+    description: string;
+    onProceed: () => void;
+  } | null>(null);
   const [backupNotice, setBackupNotice] = useState<{
     type: 'ok' | 'error';
     text: string;
@@ -138,22 +144,32 @@ export function LoanSetupTab({
   const handleSwitchAccount = (nextId: string) => {
     if (nextId === effectiveEditingId) return;
     if (formDirty) {
-      const leave = window.confirm(
-        'คุณมีการแก้ไขในบัญชีนี้ที่ยังไม่ได้บันทึก ต้องการสลับบัญชีโดยไม่บันทึกใช่ไหม?'
-      );
-      if (!leave) return;
-      handleDirtyForward(false);
+      setPendingLeaveConfirm({
+        title: 'ยังไม่ได้บันทึกการแก้ไขบัญชีนี้',
+        description:
+          'คุณมีการแก้ไขในบัญชีนี้ที่ยังไม่ได้บันทึก ต้องการสลับบัญชีโดยไม่บันทึกใช่ไหม?',
+        onProceed: () => {
+          handleDirtyForward(false);
+          onSelectEditingAccount(nextId);
+        },
+      });
+      return;
     }
     onSelectEditingAccount(nextId);
   };
 
   const handleAddSubLoanSafe = (category: SubLoanCategory) => {
     if (formDirty) {
-      const leave = window.confirm(
-        'คุณมีการแก้ไขที่ยังไม่ได้บันทึก ต้องการเพิ่มบัญชีใหม่โดยไม่บันทึกการแก้ไขก่อนหน้าใช่ไหม?'
-      );
-      if (!leave) return;
-      handleDirtyForward(false);
+      setPendingLeaveConfirm({
+        title: 'ยังไม่ได้บันทึกการแก้ไขก่อนหน้า',
+        description:
+          'คุณมีการแก้ไขที่ยังไม่ได้บันทึก ต้องการเพิ่มบัญชีใหม่โดยไม่บันทึกการแก้ไขก่อนหน้าใช่ไหม?',
+        onProceed: () => {
+          handleDirtyForward(false);
+          onAddSubLoan(category);
+        },
+      });
+      return;
     }
     onAddSubLoan(category);
   };
@@ -406,6 +422,21 @@ export function LoanSetupTab({
           </div>
         </section>
       </Reveal>
+
+      <ConfirmDialog
+        open={Boolean(pendingLeaveConfirm)}
+        title={pendingLeaveConfirm?.title ?? ''}
+        description={pendingLeaveConfirm?.description}
+        confirmLabel="ดำเนินการต่อโดยไม่บันทึก"
+        cancelLabel="อยู่หน้านี้ต่อ"
+        tone="warning"
+        onCancel={() => setPendingLeaveConfirm(null)}
+        onConfirm={() => {
+          const proceed = pendingLeaveConfirm?.onProceed;
+          setPendingLeaveConfirm(null);
+          proceed?.();
+        }}
+      />
     </div>
   );
 }

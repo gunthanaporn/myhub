@@ -79,7 +79,9 @@ import {
 import { PaymentTrackerTab } from './PaymentTrackerTab';
 import { SimulatorTab } from './SimulatorTab';
 import { SyncConflictModal, type SyncConflictInfo } from './SyncConflictModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { FloatingToast } from '@/components/ui/MotionPrimitives';
+import { ScrollStrip } from '@/components/ui/ScrollStrip';
 
 export type CondoLoanTab =
   | 'dashboard'
@@ -210,6 +212,11 @@ export function CondoLoanClient({
   const [cloudRevision, setCloudRevision] = useState<number | null>(initialRevision);
   const [syncConflict, setSyncConflict] = useState<SyncConflictInfo | null>(null);
   const [resolvingConflict, setResolvingConflict] = useState(false);
+  const [pendingLeaveConfirm, setPendingLeaveConfirm] = useState<{
+    title: string;
+    description: string;
+    onProceed: () => void;
+  } | null>(null);
 
   const [docPreview, setDocPreview] = useState<{
     doc: CondoDocument | null;
@@ -741,11 +748,17 @@ export function CondoLoanClient({
     (nextTab: CondoLoanTab) => {
       if (nextTab === activeTab) return;
       if (activeTab === 'setup' && setupDirty) {
-        const leave = window.confirm(
-          'คุณมีการแก้ไขในหน้าตั้งค่าสินเชื่อที่ยังไม่ได้บันทึก ต้องการออกจากหน้านี้โดยไม่บันทึกใช่ไหม?'
-        );
-        if (!leave) return;
-        setSetupDirty(false);
+        setPendingLeaveConfirm({
+          title: 'ยังไม่ได้บันทึกการตั้งค่าสินเชื่อ',
+          description:
+            'คุณมีการแก้ไขในหน้าตั้งค่าสินเชื่อที่ยังไม่ได้บันทึก ต้องการออกจากหน้านี้โดยไม่บันทึกใช่ไหม?',
+          onProceed: () => {
+            setSetupDirty(false);
+            setActiveTab(nextTab);
+            updateUrlParams(nextTab, effectiveSelectedAccountId);
+          },
+        });
+        return;
       }
       setActiveTab(nextTab);
       updateUrlParams(nextTab, effectiveSelectedAccountId);
@@ -756,11 +769,20 @@ export function CondoLoanClient({
   const handleSelectAccount = useCallback(
     (nextAccountId: 'all' | string) => {
       if (activeTab === 'setup' && setupDirty) {
-        const leave = window.confirm(
-          'คุณมีการแก้ไขในหน้าตั้งค่าสินเชื่อที่ยังไม่ได้บันทึก ต้องการสลับบัญชีโดยไม่บันทึกใช่ไหม?'
-        );
-        if (!leave) return;
-        setSetupDirty(false);
+        setPendingLeaveConfirm({
+          title: 'ยังไม่ได้บันทึกการตั้งค่าสินเชื่อ',
+          description:
+            'คุณมีการแก้ไขในหน้าตั้งค่าสินเชื่อที่ยังไม่ได้บันทึก ต้องการสลับบัญชีโดยไม่บันทึกใช่ไหม?',
+          onProceed: () => {
+            setSetupDirty(false);
+            setSelectedAccountId(nextAccountId);
+            if (nextAccountId !== 'all') {
+              setSetupEditingAccountId(nextAccountId);
+            }
+            updateUrlParams(activeTab, nextAccountId);
+          },
+        });
+        return;
       }
       setSelectedAccountId(nextAccountId);
       if (nextAccountId !== 'all') {
@@ -1717,10 +1739,11 @@ export function CondoLoanClient({
 
       {/* Multi-Account Switcher Bar (shown whenever decoration / insurance accounts exist) */}
       {hasSubLoans && (
-        <div
+        <ScrollStrip
           role="region"
-          aria-label="เลือกบัญชีเงินกู้"
-          className="print:hidden surface-card-warm no-scrollbar flex items-center gap-1.5 overflow-x-auto rounded-2xl p-1.5"
+          ariaLabel="เลือกบัญชีเงินกู้"
+          className="print:hidden surface-card-warm rounded-2xl p-1.5"
+          innerClassName="flex items-center gap-1.5"
         >
           <button
             type="button"
@@ -1735,7 +1758,7 @@ export function CondoLoanClient({
             <Layers className="h-3.5 w-3.5" />
             รวมทุกบัญชี ({accounts.length})
             <span
-              className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${
+              className={`privacy-sensitive rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${
                 effectiveSelectedAccountId === 'all'
                   ? 'bg-white/15 text-white dark:bg-slate-900/15 dark:text-slate-900'
                   : 'bg-stone-200/70 text-stone-600 dark:bg-slate-800 dark:text-slate-400'
@@ -1769,7 +1792,7 @@ export function CondoLoanClient({
                 )}
                 <span>{account.name}</span>
                 <span
-                  className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${
+                  className={`privacy-sensitive rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${
                     active
                       ? 'bg-white/20 text-white'
                       : 'bg-stone-100 text-stone-500 dark:bg-slate-800 dark:text-slate-400'
@@ -1780,13 +1803,15 @@ export function CondoLoanClient({
               </button>
             );
           })}
-        </div>
+        </ScrollStrip>
       )}
 
-      {/* Navigation Tabs */}
-      <nav
-        aria-label="เมนู CondoLoan Tracker"
-        className="print:hidden surface-card-warm no-scrollbar flex items-center gap-1.5 overflow-x-auto rounded-2xl p-1.5"
+      {/* Navigation Tabs with dynamic scroll-fade edges */}
+      <ScrollStrip
+        as="nav"
+        ariaLabel="เมนู CondoLoan Tracker"
+        className="print:hidden surface-card-warm rounded-2xl p-1.5"
+        innerClassName="flex items-center gap-1.5"
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -1829,7 +1854,7 @@ export function CondoLoanClient({
             </button>
           );
         })}
-      </nav>
+      </ScrollStrip>
 
       {/* Active Tab View with Smooth Transition */}
       <div key={`${activeTab}-${effectiveSelectedAccountId}`} className="animate-tab-enter">
@@ -1988,6 +2013,22 @@ export function CondoLoanClient({
           setDocPreview({ doc: null, url: null, loading: false, error: null })
         }
         onDelete={(doc) => void handleDeleteDocument(doc)}
+      />
+
+      {/* Unsaved Setup Changes Confirmation */}
+      <ConfirmDialog
+        open={Boolean(pendingLeaveConfirm)}
+        title={pendingLeaveConfirm?.title ?? ''}
+        description={pendingLeaveConfirm?.description}
+        confirmLabel="ออกโดยไม่บันทึก"
+        cancelLabel="อยู่หน้านี้ต่อ"
+        tone="warning"
+        onCancel={() => setPendingLeaveConfirm(null)}
+        onConfirm={() => {
+          const proceed = pendingLeaveConfirm?.onProceed;
+          setPendingLeaveConfirm(null);
+          proceed?.();
+        }}
       />
     </div>
   );

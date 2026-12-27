@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Noto_Sans_Thai, Plus_Jakarta_Sans } from 'next/font/google';
+import { PrivacyProvider } from '@/components/PrivacyProvider';
 import { PwaProvider } from '@/components/PwaProvider';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import './globals.css';
@@ -51,7 +52,7 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
 };
 
-const themeInitScript = `(function(){try{var t=localStorage.getItem('myhub-theme');var d=t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');else document.documentElement.classList.remove('dark');}catch(e){}})();`;
+const clientInitScript = `(function(){try{var t=localStorage.getItem('myhub-theme');var d=t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');else document.documentElement.classList.remove('dark');if(localStorage.getItem('myhub-privacy')==='hidden')document.documentElement.dataset.privacy='hidden';}catch(e){}})();`;
 
 export default function RootLayout({
   children,
@@ -61,11 +62,13 @@ export default function RootLayout({
   return (
     <html lang="th" suppressHydrationWarning className={`${notoThai.variable} ${jakarta.variable}`}>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script dangerouslySetInnerHTML={{ __html: clientInitScript }} />
       </head>
       <body className="min-h-screen antialiased">
         <ThemeProvider>
-          <PwaProvider>{children}</PwaProvider>
+          <PrivacyProvider>
+            <PwaProvider>{children}</PwaProvider>
+          </PrivacyProvider>
         </ThemeProvider>
       </body>
     </html>

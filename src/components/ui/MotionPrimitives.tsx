@@ -31,6 +31,7 @@ interface AnimatedNumberProps {
   suffix?: string;
   duration?: number;
   className?: string;
+  sensitive?: boolean;
   format?: (val: number) => string;
 }
 
@@ -45,12 +46,15 @@ export function AnimatedNumber({
   suffix = '',
   duration = 380,
   className,
+  sensitive,
   format,
 }: AnimatedNumberProps) {
   const safeTarget = Number.isFinite(value) ? value : 0;
   const reducedMotion = usePrefersReducedMotion();
   const [displayValue, setDisplayValue] = useState(safeTarget);
   const prevTargetRef = useRef<number | null>(null);
+  const isSensitive =
+    sensitive ?? (prefix.includes('฿') || suffix.includes('บาท'));
 
   useEffect(() => {
     if (reducedMotion || typeof window === 'undefined') {
@@ -95,8 +99,16 @@ export function AnimatedNumber({
         maximumFractionDigits: decimals,
       }).format(displayValue);
 
+  const classes = [
+    'tabular-nums',
+    isSensitive ? 'privacy-sensitive' : '',
+    className ?? '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <span className={className ? `tabular-nums ${className}` : 'tabular-nums'}>
+    <span className={classes}>
       {prefix}
       {formatted}
       {suffix}
@@ -208,7 +220,7 @@ export function FloatingToast({
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 flex justify-center sm:inset-x-auto sm:right-6 sm:bottom-6 sm:justify-end"
+      className="pointer-events-none fixed inset-x-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-50 flex justify-center md:inset-x-auto md:right-6 md:bottom-6 md:justify-end"
     >
       <div
         className={`animate-toast-enter pointer-events-auto flex max-w-md items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs font-semibold shadow-xl shadow-slate-900/12 backdrop-blur-xl dark:shadow-black/50 ${toneStyle}`}

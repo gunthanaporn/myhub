@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Download,
   ExternalLink,
@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { formatThaiDate } from '@/lib/condoloan/dates';
 import type { CondoDocument } from '@/lib/condoloan/types';
 import { DOCUMENT_CATEGORY_META, formatFileSize } from './formatters';
@@ -30,14 +31,16 @@ export function DocumentPreviewModal({
   onClose,
   onDelete,
 }: DocumentPreviewModalProps) {
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
   useEffect(() => {
     if (!doc) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !confirmDeleteOpen) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [doc, onClose]);
+  }, [doc, onClose, confirmDeleteOpen]);
 
   if (!doc) return null;
 
@@ -50,12 +53,17 @@ export function DocumentPreviewModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="doc-preview-title"
-      className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/65 p-4 backdrop-blur-sm"
+      className="animate-fade-in fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-slate-950/65 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !confirmDeleteOpen) onClose();
       }}
     >
-      <div className="animate-modal-enter my-auto flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-stone-200/90 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="animate-sheet-enter flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl border border-b-0 border-stone-200/90 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:my-auto sm:rounded-3xl sm:border-b sm:pb-0 dark:border-slate-800 dark:bg-slate-900">
+        <div
+          aria-hidden="true"
+          className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-stone-200 sm:hidden dark:bg-slate-700"
+        />
+
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-stone-100 px-5 py-4 dark:border-slate-800">
           <div className="min-w-0">
@@ -106,12 +114,7 @@ export function DocumentPreviewModal({
             {onDelete && (
               <button
                 type="button"
-                onClick={() => {
-                  if (window.confirm(`ต้องการลบเอกสาร "${doc.title}" ใช่ไหม?`)) {
-                    onDelete(doc);
-                    onClose();
-                  }
-                }}
+                onClick={() => setConfirmDeleteOpen(true)}
                 aria-label="ลบเอกสาร"
                 className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
               >
@@ -165,6 +168,21 @@ export function DocumentPreviewModal({
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title="ลบเอกสารนี้?"
+        description={`ต้องการลบเอกสาร "${doc.title}" ออกจากคลังเอกสารใช่ไหม?`}
+        confirmLabel="ลบเอกสาร"
+        cancelLabel="ยกเลิก"
+        tone="danger"
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => {
+          setConfirmDeleteOpen(false);
+          onDelete?.(doc);
+          onClose();
+        }}
+      />
     </div>
   );
 }

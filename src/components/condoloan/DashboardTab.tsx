@@ -302,7 +302,7 @@ export function DashboardTab({
                 className="text-3xl font-bold tracking-tight text-stone-900 sm:text-4xl dark:text-slate-50"
               />
               <span className="text-sm text-stone-500 tabular-nums dark:text-slate-400">
-                จากวงเงินรวม ฿{formatThb(summary.initialLoanAmount)}
+                จากวงเงินรวม <span className="privacy-sensitive">฿{formatThb(summary.initialLoanAmount)}</span>
               </span>
             </div>
           </div>
@@ -385,18 +385,18 @@ export function DashboardTab({
           </div>
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500 tabular-nums dark:text-slate-400">
             <span>
-              ตัดเงินต้นไปแล้ว ฿{formatThb(summary.totalPrincipalPaid, 2)} (คงเหลือ{' '}
+              ตัดเงินต้นไปแล้ว <span className="privacy-sensitive">฿{formatThb(summary.totalPrincipalPaid, 2)}</span> (คงเหลือ{' '}
               {formatPercent(100 - summary.payoffProgressPercent, 1)})
             </span>
             <span>
               {isCombinedView ? (
                 <>
-                  ค่างวดรวมทุกบัญชี ฿{formatThb(portfolio.summary.totalScheduledMonthlyPayment)}/เดือน ·{' '}
+                  ค่างวดรวมทุกบัญชี <span className="privacy-sensitive">฿{formatThb(portfolio.summary.totalScheduledMonthlyPayment)}</span>/เดือน ·{' '}
                   {portfolio.summary.activeAccountsCount}/{portfolio.summary.totalAccountsCount} บัญชีที่กำลังผ่อน
                 </>
               ) : (
                 <>
-                  ค่างวดขั้นต่ำ ฿{formatThb(currentAccount!.config.scheduledPayment)}/เดือน · ครบกำหนดทุกวันที่{' '}
+                  ค่างวดขั้นต่ำ <span className="privacy-sensitive">฿{formatThb(currentAccount!.config.scheduledPayment)}</span>/เดือน · ครบกำหนดทุกวันที่{' '}
                   {currentAccount!.config.dueDay}
                 </>
               )}
@@ -504,10 +504,10 @@ export function DashboardTab({
                   </div>
 
                   <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
-                    <span className="text-lg font-bold text-stone-900 dark:text-slate-50">
+                    <span className="privacy-sensitive text-lg font-bold text-stone-900 dark:text-slate-50">
                       ฿{formatThb(accProj.summary.remainingPrincipal, 0)}
                     </span>
-                    <span className="text-[11px] text-stone-500 dark:text-slate-400">
+                    <span className="privacy-sensitive text-[11px] text-stone-500 dark:text-slate-400">
                       / ฿{formatThb(accProj.summary.initialLoanAmount)}
                     </span>
                   </div>
@@ -526,9 +526,9 @@ export function DashboardTab({
                   </div>
 
                   <div className="mt-2.5 flex items-center justify-between text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
-                    <span>ค่างวด ฿{formatThb(account.config.scheduledPayment)}/ด.</span>
+                    <span>ค่างวด <span className="privacy-sensitive">฿{formatThb(account.config.scheduledPayment)}</span>/ด.</span>
                     <span>
-                      ดอก ฿{formatThb(accProj.summary.dailyInterestNow, 2)}/วัน
+                      ดอก <span className="privacy-sensitive">฿{formatThb(accProj.summary.dailyInterestNow, 2)}</span>/วัน
                     </span>
                   </div>
                 </button>
@@ -603,7 +603,7 @@ export function DashboardTab({
                   ))}
                 </select>
               ) : (
-                <span className="rounded-lg bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-600 dark:bg-slate-800 dark:text-slate-300">
+                <span className="shrink-0 whitespace-nowrap rounded-lg bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-600 dark:bg-slate-800 dark:text-slate-300">
                   พ.ศ. {activeTaxSummary.year + 543}
                 </span>
               )}
@@ -647,10 +647,14 @@ export function DashboardTab({
               <p className="mt-1.5 text-[11px] text-stone-500 tabular-nums dark:text-slate-400">
                 {activeTaxSummary.remainingTaxAllowance <= 0
                   ? 'ใช้สิทธิ์ลดหย่อนเต็ม ฿100,000 แล้ว'
-                  : `เหลือสิทธิ์อีก ฿${formatThb(activeTaxSummary.remainingTaxAllowance)} (${taxProgressPercent}%)`}
+                  : (
+                    <>
+                      เหลือสิทธิ์อีก <span className="privacy-sensitive">฿{formatThb(activeTaxSummary.remainingTaxAllowance)}</span> ({taxProgressPercent}%)
+                    </>
+                  )}
                 {excludedSubLoanInterestForYear > 0 && (
                   <span className="block text-[10px] text-stone-400 dark:text-slate-500">
-                    ไม่รวมดอกเบี้ยตกแต่ง/ประกัน ฿{formatThb(excludedSubLoanInterestForYear)}
+                    ไม่รวมดอกเบี้ยตกแต่ง/ประกัน <span className="privacy-sensitive">฿{formatThb(excludedSubLoanInterestForYear)}</span>
                   </span>
                 )}
               </p>
@@ -677,11 +681,11 @@ export function DashboardTab({
           <div className="mt-2 space-y-1 text-[11px] tabular-nums">
             <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400">
               <span>ตัดเงินต้น ({principalShareOfPaid}%)</span>
-              <span className="font-semibold">฿{formatThb(summary.totalPrincipalPaid)}</span>
+              <span className="privacy-sensitive font-semibold">฿{formatThb(summary.totalPrincipalPaid)}</span>
             </div>
             <div className="flex items-center justify-between text-amber-700 dark:text-amber-400">
               <span>จ่ายดอกเบี้ย ({100 - principalShareOfPaid}%)</span>
-              <span className="font-semibold">฿{formatThb(summary.totalInterestPaid)}</span>
+              <span className="privacy-sensitive font-semibold">฿{formatThb(summary.totalInterestPaid)}</span>
             </div>
           </div>
         </article>
@@ -703,7 +707,7 @@ export function DashboardTab({
             <AnimatedNumber value={summary.estimatedInterestSaved} prefix="฿" />
           </div>
           <p className="mt-1.5 text-xs text-stone-500 tabular-nums dark:text-slate-400">
-            โปะสะสม ฿{formatThb(summary.totalExtraPaid)} · ย่นเวลาได้{' '}
+            โปะสะสม <span className="privacy-sensitive">฿{formatThb(summary.totalExtraPaid)}</span> · ย่นเวลาได้{' '}
             <span className="font-semibold text-stone-700 dark:text-slate-200">
               {formatMonthsToThaiDuration(summary.monthsSaved)}
             </span>
@@ -788,7 +792,7 @@ export function DashboardTab({
                 <p className="mt-1 text-xs leading-relaxed text-stone-600 dark:text-slate-300">
                   {refinanceCountdownText} · เงินต้น{isCombinedView ? 'รวมทุกบัญชี' : ''}ที่คาดว่าจะคงเหลือ ณ งวดที่{' '}
                   {summary.refinance.milestoneMonths}:{' '}
-                  <strong className="tabular-nums text-stone-900 dark:text-slate-100">
+                  <strong className="privacy-sensitive tabular-nums text-stone-900 dark:text-slate-100">
                     ฿{formatThb(summary.refinance.projectedBalanceAtMilestone)}
                   </strong>
                 </p>
@@ -853,11 +857,11 @@ export function DashboardTab({
             <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-stone-500 dark:text-slate-400">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-500" />
-                แผนผ่อนปกติ (ดอกเบี้ยรวม ฿{formatThb(summary.baselineTotalInterest)})
+                แผนผ่อนปกติ (ดอกเบี้ยรวม <span className="privacy-sensitive">฿{formatThb(summary.baselineTotalInterest)}</span>)
               </span>
               <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
                 <span className="h-0.5 w-4 rounded-full bg-[#3f7660] dark:bg-emerald-400" />
-                แผนปัจจุบัน (ดอกเบี้ยรวม ฿{formatThb(summary.actualProjectedTotalInterest)})
+                แผนปัจจุบัน (ดอกเบี้ยรวม <span className="privacy-sensitive">฿{formatThb(summary.actualProjectedTotalInterest)}</span>)
               </span>
             </div>
 
@@ -971,34 +975,38 @@ export function DashboardTab({
                       <div className="text-[11px] font-medium text-stone-500 dark:text-slate-400">
                         รวมค่างวดรอบถัดไป ({nextDueItemsCombined.length} บัญชี)
                       </div>
-                      <div className="mt-1 text-2xl font-bold tabular-nums text-stone-900 dark:text-slate-50">
+                      <div className="privacy-sensitive mt-1 text-2xl font-bold tabular-nums text-stone-900 dark:text-slate-50">
                         ฿{formatThb(totalCombinedNextDue, 2)}
                       </div>
                       {benefitEvaluation.summary.enabled &&
                         benefitEvaluation.summary.referenceMonthlyBenefit > 0 && (
                           <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 border-t border-stone-200/70 pt-1.5 text-[11px] tabular-nums dark:border-slate-700/70">
                             <span className="text-teal-700 dark:text-teal-300">
-                              สวัสดิการ ธ.ก.ส. -
-                              {formatBaht(
-                                Math.min(
-                                  benefitEvaluation.summary.referenceMonthlyBenefit,
-                                  totalCombinedNextDue
-                                )
-                              )}
+                              สวัสดิการ ธ.ก.ส.{' '}
+                              <span className="privacy-sensitive">
+                                -{formatBaht(
+                                  Math.min(
+                                    benefitEvaluation.summary.referenceMonthlyBenefit,
+                                    totalCombinedNextDue
+                                  )
+                                )}
+                              </span>
                             </span>
                             <span className="font-semibold text-stone-800 dark:text-slate-100">
                               จ่ายเองสุทธิ{' '}
-                              {formatBaht(
-                                Math.max(
-                                  0,
-                                  totalCombinedNextDue -
-                                    Math.min(
-                                      benefitEvaluation.summary.referenceMonthlyBenefit,
-                                      totalCombinedNextDue
-                                    )
-                                ),
-                                2
-                              )}
+                              <span className="privacy-sensitive">
+                                {formatBaht(
+                                  Math.max(
+                                    0,
+                                    totalCombinedNextDue -
+                                      Math.min(
+                                        benefitEvaluation.summary.referenceMonthlyBenefit,
+                                        totalCombinedNextDue
+                                      )
+                                  ),
+                                  2
+                                )}
+                              </span>
                             </span>
                           </div>
                         )}
@@ -1025,7 +1033,7 @@ export function DashboardTab({
                               <div className="mt-0.5 text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
                                 งวด {item.row.installmentNumber} ·{' '}
                                 {formatThaiDate(item.row.dueDate)} ·{' '}
-                                <strong className="text-stone-700 dark:text-slate-200">
+                                <strong className="privacy-sensitive text-stone-700 dark:text-slate-200">
                                   ฿{formatThb(item.row.totalPaid)}
                                 </strong>
                               </div>
@@ -1056,7 +1064,7 @@ export function DashboardTab({
                           onClick={() => setConfirmBatchPay(true)}
                           className="btn-interactive w-full rounded-xl bg-gradient-to-r from-[#3f7660] to-emerald-700 px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-emerald-900/15 hover:brightness-110 dark:from-emerald-700 dark:to-teal-600"
                         >
-                          บันทึกจ่ายครบทุกบัญชีตามค่างวด (฿{formatThb(totalCombinedNextDue)})
+                          บันทึกจ่ายครบทุกบัญชีตามค่างวด (<span className="privacy-sensitive">฿{formatThb(totalCombinedNextDue)}</span>)
                         </button>
                       ) : (
                         <div className="animate-fade-in flex items-center gap-2">
@@ -1110,7 +1118,7 @@ export function DashboardTab({
                         {summary.nextDueRow.status === 'overdue' ? 'เลยกำหนด' : 'รอชำระ'}
                       </span>
                     </div>
-                    <div className="mt-2 text-2xl font-bold tabular-nums text-stone-900 dark:text-slate-50">
+                    <div className="privacy-sensitive mt-2 text-2xl font-bold tabular-nums text-stone-900 dark:text-slate-50">
                       ฿{formatThb(summary.nextDueRow.totalPaid, 2)}
                     </div>
                     <div className="mt-1 text-xs text-stone-500 dark:text-slate-400">
@@ -1127,13 +1135,13 @@ export function DashboardTab({
                     </div>
                     <div className="flex items-center justify-between text-amber-700 dark:text-amber-400">
                       <span>คาดการณ์ตัดดอกเบี้ย</span>
-                      <span className="font-semibold">
+                      <span className="privacy-sensitive font-semibold">
                         ฿{formatThb(summary.nextDueRow.interestPaid, 2)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-[#3f7660] dark:text-emerald-400">
                       <span>คาดการณ์ตัดเงินต้น</span>
-                      <span className="font-semibold">
+                      <span className="privacy-sensitive font-semibold">
                         ฿{formatThb(summary.nextDueRow.principalPaid, 2)}
                       </span>
                     </div>
@@ -1147,13 +1155,13 @@ export function DashboardTab({
                         <div className="mt-2 space-y-1 rounded-xl border border-teal-200/70 bg-teal-50/55 px-3 py-2 text-[11px] dark:border-teal-900/60 dark:bg-teal-950/30">
                           <div className="flex items-center justify-between text-teal-800 dark:text-teal-300">
                             <span>สวัสดิการ ธ.ก.ส. งวดนี้</span>
-                            <span className="font-bold">
+                            <span className="privacy-sensitive font-bold">
                               -{formatBaht(nextRowBenefit.benefitAmount, 2)}
                             </span>
                           </div>
                           <div className="flex items-center justify-between font-semibold text-stone-900 dark:text-slate-100">
                             <span>จ่ายเองสุทธิ (Out-of-Pocket)</span>
-                            <span>{formatBaht(nextRowBenefit.netOutOfPocket, 2)}</span>
+                            <span className="privacy-sensitive">{formatBaht(nextRowBenefit.netOutOfPocket, 2)}</span>
                           </div>
                         </div>
                       );

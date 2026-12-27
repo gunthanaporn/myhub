@@ -52,6 +52,7 @@ import type {
   ReceiptScanResult,
   ScheduleRow,
 } from '@/lib/condoloan/types';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import {
   DOCUMENT_CATEGORY_META,
   formatBaht,
@@ -331,6 +332,8 @@ function PaymentModalContent({
   });
 
   const [reconcileMode, setReconcileMode] = useState<'interest' | 'balance'>('interest');
+  const [pendingDeleteDoc, setPendingDeleteDoc] = useState<CondoDocument | null>(null);
+  const [deletingDoc, setDeletingDoc] = useState(false);
 
   const [actualInterestInput, setActualInterestInput] = useState(() => {
     if (target.mode === 'scheduled') {
@@ -467,11 +470,11 @@ function PaymentModalContent({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !pendingDeleteDoc) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, pendingDeleteDoc]);
 
   const uploadPaymentFile = async (
     file: File,
@@ -928,12 +931,16 @@ function PaymentModalContent({
       role="dialog"
       aria-modal="true"
       aria-labelledby="payment-modal-title"
-      className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-sm"
+      className="animate-fade-in fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-slate-950/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !pendingDeleteDoc) onClose();
       }}
     >
-      <div className="animate-modal-enter my-auto w-full max-w-lg rounded-3xl border border-stone-200/90 bg-white p-5 sm:p-6 shadow-2xl shadow-slate-900/25 dark:border-slate-800 dark:bg-slate-900">
+      <div className="animate-sheet-enter max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-b-0 border-stone-200/90 bg-white px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl shadow-slate-900/25 sm:my-auto sm:max-h-none sm:rounded-3xl sm:border-b sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+        <div
+          aria-hidden="true"
+          className="mx-auto mb-3 h-1 w-10 rounded-full bg-stone-200 sm:hidden dark:bg-slate-700"
+        />
         <div className="flex items-start justify-between gap-3">
           <div>
             {accounts.length > 1 && (
@@ -1987,11 +1994,7 @@ function PaymentModalContent({
                             <button
                               type="button"
                               aria-label={`ลบไฟล์ ${doc.title}`}
-                              onClick={() => {
-                                if (window.confirm(`ต้องการลบไฟล์ "${doc.title}" ใช่ไหม?`)) {
-                                  void onDeleteDocument(doc);
-                                }
-                              }}
+                              onClick={() => setPendingDeleteDoc(doc)}
                               className="inline-flex h-6 w-6 items-center justify-center rounded-md text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
                             >
                               <Trash2 className="h-3 w-3" />
@@ -2105,6 +2108,33 @@ function PaymentModalContent({
           </div>
         </form>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteDoc)}
+        title="ลบไฟล์แนบนี้?"
+        description={
+          pendingDeleteDoc
+            ? `ต้องการลบไฟล์ "${pendingDeleteDoc.title}" ออกจากรายการชำระและคลังเอกสารใช่ไหม?`
+            : undefined
+        }
+        confirmLabel="ลบไฟล์"
+        cancelLabel="ยกเลิก"
+        tone="danger"
+        busy={deletingDoc}
+        onCancel={() => setPendingDeleteDoc(null)}
+        onConfirm={() => {
+          const docToDelete = pendingDeleteDoc;
+          if (!docToDelete || !onDeleteDocument) {
+            setPendingDeleteDoc(null);
+            return;
+          }
+          setDeletingDoc(true);
+          void onDeleteDocument(docToDelete).finally(() => {
+            setDeletingDoc(false);
+            setPendingDeleteDoc(null);
+          });
+        }}
+      />
     </div>
   );
 }

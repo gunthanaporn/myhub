@@ -311,7 +311,7 @@ export function HousingBenefitSummaryCard({
                   {b.enabled ? (
                     <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-teal-800 ring-1 ring-teal-200/80 dark:bg-teal-950/60 dark:text-teal-300 dark:ring-teal-800/70">
                       <Sparkles className="h-3 w-3" />
-                      อัตราปัจจุบัน {formatBaht(b.currentMonthlyRate)}/เดือน
+                      อัตราปัจจุบัน <span className="privacy-sensitive">{formatBaht(b.currentMonthlyRate)}</span>/เดือน
                     </span>
                   ) : (
                     <span className="inline-flex rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-semibold text-stone-500 dark:bg-slate-800 dark:text-slate-400">
@@ -320,7 +320,7 @@ export function HousingBenefitSummaryCard({
                   )}
                   {b.enabled && b.nextScheduledRateEntry && (
                     <span className="inline-flex rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-sky-800 ring-1 ring-sky-200/70 dark:bg-sky-950/50 dark:text-sky-300 dark:ring-sky-800/60">
-                      ปรับเป็น {formatBaht(b.nextScheduledRateEntry.monthlyAmount)} ตั้งแต่{' '}
+                      ปรับเป็น <span className="privacy-sensitive">{formatBaht(b.nextScheduledRateEntry.monthlyAmount)}</span> ตั้งแต่{' '}
                       {formatThaiMonthYearFromYm(b.nextScheduledRateEntry.effectiveMonth)}
                     </span>
                   )}
@@ -382,7 +382,7 @@ export function HousingBenefitSummaryCard({
                 <AnimatedNumber value={b.netOutOfPocket} suffix=" บาท" />
               </div>
               <div className="mt-2 text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
-                จากยอดผ่อนรวม {formatBaht(b.totalLoanPaid)} ({formatPercent(outOfPocketPercent, 1)})
+                จากยอดผ่อนรวม <span className="privacy-sensitive">{formatBaht(b.totalLoanPaid)}</span> ({formatPercent(outOfPocketPercent, 1)})
               </div>
             </article>
 
@@ -401,11 +401,11 @@ export function HousingBenefitSummaryCard({
               </div>
               <div className="mt-2 space-y-0.5 text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
                 <div>
-                  รับในปีนี้ {b.ytdMonthsCount} งวด · เรต {formatBaht(b.currentMonthlyRate)}/ด.
+                  รับในปีนี้ {b.ytdMonthsCount} งวด · เรต <span className="privacy-sensitive">{formatBaht(b.currentMonthlyRate)}</span>/ด.
                 </div>
                 <div className="font-medium text-teal-700 dark:text-teal-300">
                   ช่วยผ่อนต่อเดือน {formatPercent(b.monthlyCoveragePercent, 1)} (จ่ายเอง{' '}
-                  {formatBaht(b.referenceMonthlyOutOfPocket)}/ด.)
+                  <span className="privacy-sensitive">{formatBaht(b.referenceMonthlyOutOfPocket)}</span>/ด.)
                 </div>
               </div>
             </article>
@@ -428,7 +428,7 @@ export function HousingBenefitSummaryCard({
                 </div>
                 <div>
                   ตลอดสัญญา:{' '}
-                  <strong className="font-semibold text-stone-800 dark:text-slate-200">
+                  <strong className="privacy-sensitive font-semibold text-stone-800 dark:text-slate-200">
                     {formatBaht(b.projectedLifetimeBenefit)}
                   </strong>{' '}
                   ({formatPercent(b.projectedLifetimeCoveragePercent, 1)})
@@ -443,12 +443,12 @@ export function HousingBenefitSummaryCard({
               <span className="inline-flex items-center gap-1.5 font-semibold text-teal-700 dark:text-teal-300">
                 <span className="h-2 w-2 rounded-full bg-teal-600 dark:bg-teal-400" />
                 สวัสดิการ ธ.ก.ส. ช่วยผ่อนสะสม {formatPercent(b.cumulativeCoveragePercent, 1)} (
-                {formatBaht(b.cumulativeBenefit)})
+                <span className="privacy-sensitive">{formatBaht(b.cumulativeBenefit)}</span>)
               </span>
               <span className="inline-flex items-center gap-1.5 font-semibold text-stone-600 dark:text-slate-300">
                 <span className="h-2 w-2 rounded-full bg-slate-500 dark:bg-slate-400" />
                 จ่ายเองสุทธิ {formatPercent(outOfPocketPercent, 1)} (
-                {formatBaht(b.netOutOfPocket)})
+                <span className="privacy-sensitive">{formatBaht(b.netOutOfPocket)}</span>)
               </span>
             </div>
             <div
@@ -481,7 +481,10 @@ export function HousingBenefitSummaryCard({
                 สวัสดิการลดเฉพาะภาระเงินสดที่ต้องจ่ายเอง ไม่เปลี่ยนแปลงยอดเงินต้น ดอกเบี้ย หรือยอดหนี้คงเหลือของธนาคาร
               </span>
               <span className="tabular-nums font-medium text-stone-600 dark:text-slate-300">
-                คาดการณ์จ่ายเองตลอดสัญญา: {formatBaht(b.projectedLifetimeOutOfPocket)}
+                คาดการณ์จ่ายเองตลอดสัญญา:{' '}
+                <span className="privacy-sensitive">
+                  {formatBaht(b.projectedLifetimeOutOfPocket)}
+                </span>
               </span>
             </div>
           </div>
