@@ -9,46 +9,34 @@ interface PrivacyContextValue {
 }
 
 const PrivacyContext = createContext<PrivacyContextValue>({
-  isPrivate: false,
+  isPrivate: true,
   togglePrivacy: () => {},
   setPrivacy: () => {},
 });
 
-const STORAGE_KEY = 'myhub-privacy';
-
+/**
+ * Always starts with financial amounts hidden (blurred) on every fresh open or reload.
+ * Unblurring only lasts for the current in-memory browsing session.
+ */
 export function PrivacyProvider({ children }: { children: React.ReactNode }) {
-  const [isPrivate, setIsPrivate] = useState(false);
+  const [isPrivate, setIsPrivate] = useState(true);
 
   useEffect(() => {
-    const initialHidden = document.documentElement.dataset.privacy === 'hidden';
-    const id = window.requestAnimationFrame(() => setIsPrivate(initialHidden));
-    return () => window.cancelAnimationFrame(id);
-  }, []);
+    document.documentElement.dataset.privacy = isPrivate ? 'hidden' : 'visible';
+  }, [isPrivate]);
 
-  const applyPrivacy = useCallback((hidden: boolean) => {
+  const setPrivacy = useCallback((hidden: boolean) => {
+    setIsPrivate(hidden);
     document.documentElement.dataset.privacy = hidden ? 'hidden' : 'visible';
-    try {
-      localStorage.setItem(STORAGE_KEY, hidden ? 'hidden' : 'visible');
-    } catch {
-      // Ignore storage quota / privacy mode errors
-    }
   }, []);
-
-  const setPrivacy = useCallback(
-    (hidden: boolean) => {
-      setIsPrivate(hidden);
-      applyPrivacy(hidden);
-    },
-    [applyPrivacy]
-  );
 
   const togglePrivacy = useCallback(() => {
     setIsPrivate((prev) => {
       const next = !prev;
-      applyPrivacy(next);
+      document.documentElement.dataset.privacy = next ? 'hidden' : 'visible';
       return next;
     });
-  }, [applyPrivacy]);
+  }, []);
 
   return (
     <PrivacyContext.Provider value={{ isPrivate, togglePrivacy, setPrivacy }}>

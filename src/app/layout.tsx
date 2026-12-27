@@ -52,7 +52,7 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
 };
 
-const clientInitScript = `(function(){try{var t=localStorage.getItem('myhub-theme');var d=t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');else document.documentElement.classList.remove('dark');if(localStorage.getItem('myhub-privacy')==='hidden')document.documentElement.dataset.privacy='hidden';}catch(e){}})();`;
+const themeInitScript = `(function(){try{var t=localStorage.getItem('myhub-theme');var d=t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');else document.documentElement.classList.remove('dark');}catch(e){}})();`;
 
 export default function RootLayout({
   children,
@@ -60,9 +60,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="th" suppressHydrationWarning className={`${notoThai.variable} ${jakarta.variable}`}>
+    <html
+      lang="th"
+      data-privacy="hidden"
+      suppressHydrationWarning
+      className={`${notoThai.variable} ${jakarta.variable}`}
+    >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: clientInitScript }} />
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className="min-h-screen antialiased">
         <ThemeProvider>
