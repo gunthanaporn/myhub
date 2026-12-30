@@ -119,11 +119,11 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
             : 'border-slate-200/65 dark:border-slate-800/65'
         }`}
       >
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-4 sm:px-6">
-          <div className="flex items-center gap-2 lg:gap-3 min-w-0">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-3 sm:px-5 lg:px-6">
+          <div className="flex shrink-0 items-center gap-2 lg:gap-3.5">
             <Link
               href="/"
-              className="group flex items-center gap-2.5 shrink-0 whitespace-nowrap font-bold tracking-tight text-slate-900 dark:text-slate-100"
+              className="group flex items-center gap-2 shrink-0 whitespace-nowrap font-bold tracking-tight text-slate-900 dark:text-slate-100"
             >
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm transition-transform duration-200 ease-out group-hover:scale-105 group-active:scale-95 dark:bg-slate-100 dark:text-slate-950">
                 <Grid2x2 className="h-4.5 w-4.5 transition-transform duration-300 group-hover:rotate-12" />
@@ -133,7 +133,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
               </span>
             </Link>
 
-            <nav className="hidden md:flex shrink-0 items-center gap-1 ml-2 lg:ml-3 rounded-2xl border border-slate-200/60 bg-slate-100/60 p-1 dark:border-slate-800/70 dark:bg-slate-900/60">
+            <nav className="hidden md:flex shrink-0 items-center gap-0.5 lg:gap-1 rounded-2xl border border-slate-200/60 bg-slate-100/60 p-1 dark:border-slate-800/70 dark:bg-slate-900/60">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active =
@@ -144,7 +144,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`btn-interactive group inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-2.5 lg:px-3 py-1.5 text-xs font-semibold ${
+                    className={`btn-interactive group inline-flex shrink-0 whitespace-nowrap items-center gap-1 lg:gap-1.5 rounded-xl px-2 lg:px-2.5 py-1.5 text-xs font-semibold ${
                       active
                         ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-800 dark:text-white dark:ring-slate-700/80'
                         : 'text-slate-600 hover:bg-white/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-100'
@@ -162,17 +162,16 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
             </nav>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1 lg:gap-1.5">
             {canInstall && (
               <button
                 type="button"
                 onClick={() => void promptInstall()}
                 aria-label={tr('ติดตั้งแอป MyHub', 'Install MyHub app', '安装 MyHub 应用')}
                 title={tr('ติดตั้งแอป MyHub', 'Install MyHub app', '安装 MyHub 应用')}
-                className="btn-interactive inline-flex h-9 w-9 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-0 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 2xl:w-auto 2xl:px-3 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                className="btn-interactive inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
               >
                 <Download className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden 2xl:inline">{tr('ติดตั้งแอป', 'Install', '安装应用')}</span>
               </button>
             )}
 
@@ -184,7 +183,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                 aria-expanded={switcherOpen}
                 aria-label={tr('สลับเว็บแอป', 'Switch web app', '切换应用')}
                 title={tr('สลับแอป', 'Apps', '应用')}
-                className={`btn-interactive inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold shadow-2xs ${
+                className={`btn-interactive inline-flex h-9 w-9 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-xl border px-0 text-xs font-semibold shadow-2xs lg:w-auto lg:px-2.5 ${
                   switcherOpen
                     ? 'border-slate-300 bg-slate-100 text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100'
                     : 'border-slate-200/90 bg-white/85 text-slate-700 hover:border-slate-300 hover:text-slate-950 dark:border-slate-700/90 dark:bg-slate-900/85 dark:text-slate-200 dark:hover:border-slate-600'
@@ -290,11 +289,11 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                 {tr('ทดลองใช้', 'Preview', '预览')}
               </Link>
             ) : (
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 items-center gap-1 lg:gap-1.5">
                 {userEmail && (
                   <span
                     title={userEmail}
-                    className="hidden xl:inline max-w-[140px] truncate rounded-lg bg-slate-100/80 px-2.5 py-1 text-[11px] font-medium text-slate-500 dark:bg-slate-800/70 dark:text-slate-400"
+                    className="hidden xl:inline max-w-[124px] truncate rounded-lg bg-slate-100/80 px-2.5 py-1 text-[11px] font-medium text-slate-500 dark:bg-slate-800/70 dark:text-slate-400"
                   >
                     {userEmail}
                   </span>
@@ -305,7 +304,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                   disabled={signingOut}
                   aria-label={tr('ออกจากระบบ', 'Sign out', '退出登录')}
                   title={tr('ออกจากระบบ', 'Sign out', '退出登录')}
-                  className="btn-interactive inline-flex h-9 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/85 px-2.5 text-xs font-semibold text-slate-600 shadow-2xs hover:border-rose-300 hover:bg-rose-50/70 hover:text-rose-600 disabled:opacity-50 dark:border-slate-700/90 dark:bg-slate-900/85 dark:text-slate-300 dark:hover:border-rose-500/50 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                  className="btn-interactive inline-flex h-9 w-9 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/85 px-0 text-xs font-semibold text-slate-600 shadow-2xs hover:border-rose-300 hover:bg-rose-50/70 hover:text-rose-600 disabled:opacity-50 lg:w-auto lg:px-2.5 dark:border-slate-700/90 dark:bg-slate-900/85 dark:text-slate-300 dark:hover:border-rose-500/50 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
                 >
                   <LogOut className="h-4 w-4 shrink-0" />
                   <span className="hidden lg:inline">{tr('ออก', 'Sign out', '退出')}</span>
