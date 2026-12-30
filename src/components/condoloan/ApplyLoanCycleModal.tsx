@@ -8,13 +8,15 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
+import { useLanguage } from '@/components/LanguageProvider';
 import { formatThaiDate } from '@/lib/condoloan/dates';
 import type {
   ApplyLoanCycleInput,
   LoanAccountDescriptor,
   LoanCycleActionType,
 } from '@/lib/condoloan/types';
-import { formatThb, LOAN_ACCOUNT_META } from './formatters';
+import { localizeKnownDefaultLabel } from '@/lib/i18n/messages/condoloan';
+import { formatThb, getLoanAccountMeta } from './formatters';
 
 export interface ApplyLoanCycleDraft {
   actionType: LoanCycleActionType;
@@ -60,6 +62,7 @@ function ApplyLoanCycleModalContent({
   onClose,
   onConfirm,
 }: Omit<ApplyLoanCycleModalProps, 'draft'> & { draft: ApplyLoanCycleDraft }) {
+  const { locale, tr } = useLanguage();
   const isRefinance = draft.actionType === 'refinance';
 
   const [selectedIds, setSelectedIds] = useState<string[]>([draft.primaryAccountId]);
@@ -101,6 +104,7 @@ function ApplyLoanCycleModalContent({
   const parsedAtMonth = Math.max(1, Math.round(Number(atMonthInput) || draft.atMonth));
   const parsedPromoMonths = Math.max(1, Math.round(Number(promoMonthsInput) || 36));
   const parsedFee = Math.max(0, Number(upfrontFeeInput) || 0);
+  const accountMetaMap = getLoanAccountMeta(locale);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,34 +119,76 @@ function ApplyLoanCycleModalContent({
       newPaymentInput.trim() === '' ? null : Number(newPaymentInput);
 
     if (selectedIds.length === 0) {
-      setErrorMsg('กรุณาเลือกบัญชีอย่างน้อย 1 บัญชี');
+      setErrorMsg(
+        tr(
+          'กรุณาเลือกบัญชีอย่างน้อย 1 บัญชี',
+          'Please select at least 1 loan account.',
+          '请至少选择 1 个贷款账户。'
+        )
+      );
       return;
     }
     if (!Number.isFinite(atMonth) || atMonth < 1 || atMonth > 600) {
-      setErrorMsg('งวดที่เริ่มเปลี่ยนอัตราดอกเบี้ยต้องอยู่ระหว่าง 1–600');
+      setErrorMsg(
+        tr(
+          'งวดที่เริ่มเปลี่ยนอัตราดอกเบี้ยต้องอยู่ระหว่าง 1–600',
+          'Effective installment must be between 1 and 600.',
+          '变更生效期数必须在 1–600 之间。'
+        )
+      );
       return;
     }
     if (!Number.isFinite(promoRate) || promoRate < 0 || promoRate > 30) {
-      setErrorMsg('อัตราดอกเบี้ยโปรใหม่ต้องอยู่ระหว่าง 0% – 30%');
+      setErrorMsg(
+        tr(
+          'อัตราดอกเบี้ยโปรใหม่ต้องอยู่ระหว่าง 0% – 30%',
+          'New promo interest rate must be between 0% and 30%.',
+          '新优惠利率必须在 0% – 30% 之间。'
+        )
+      );
       return;
     }
     if (!Number.isFinite(promoMonths) || promoMonths < 1 || promoMonths > 600) {
-      setErrorMsg('ระยะเวลาโปรใหม่ต้องอยู่ระหว่าง 1–600 เดือน');
+      setErrorMsg(
+        tr(
+          'ระยะเวลาโปรใหม่ต้องอยู่ระหว่าง 1–600 เดือน',
+          'Promo duration must be between 1 and 600 months.',
+          '新优惠期限必须在 1–600 个月之间。'
+        )
+      );
       return;
     }
     if (!Number.isFinite(postRate) || postRate < 0 || postRate > 30) {
-      setErrorMsg('อัตราดอกเบี้ยหลังหมดโปรต้องอยู่ระหว่าง 0% – 30%');
+      setErrorMsg(
+        tr(
+          'อัตราดอกเบี้ยหลังหมดโปรต้องอยู่ระหว่าง 0% – 30%',
+          'Post-promo interest rate must be between 0% and 30%.',
+          '优惠期后利率必须在 0% – 30% 之间。'
+        )
+      );
       return;
     }
     if (!Number.isFinite(upfrontFee) || upfrontFee < 0) {
-      setErrorMsg('ค่าใช้จ่ายดำเนินการต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป');
+      setErrorMsg(
+        tr(
+          'ค่าใช้จ่ายดำเนินการต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป',
+          'Upfront fee must be 0 THB or higher.',
+          '手续费必须为 0 泰铢或以上。'
+        )
+      );
       return;
     }
     if (
       newSched !== null &&
       (!Number.isFinite(newSched) || newSched < 100 || newSched > 50_000_000)
     ) {
-      setErrorMsg('ค่างวดรายเดือนใหม่ไม่ถูกต้อง (หรือเว้นว่างไว้หากใช้ค่างวดเดิม)');
+      setErrorMsg(
+        tr(
+          'ค่างวดรายเดือนใหม่ไม่ถูกต้อง (หรือเว้นว่างไว้หากใช้ค่างวดเดิม)',
+          'New monthly payment is invalid (leave blank to keep existing payment).',
+          '新月供金额无效（若沿用原月供请留空）。'
+        )
+      );
       return;
     }
 
@@ -191,12 +237,23 @@ function ApplyLoanCycleModalContent({
                 className="text-base font-bold text-stone-900 dark:text-slate-100"
               >
                 {isRefinance
-                  ? 'บันทึกการทำ Refinance จริง (ย้ายธนาคาร)'
-                  : 'บันทึกการทำ Retention จริง (ขอลดดอกเบี้ยธนาคารเดิม)'}
+                  ? tr(
+                      'บันทึกการทำ Refinance จริง (ย้ายธนาคาร)',
+                      'Apply Refinance (Switch Lender)',
+                      '记录实际转贷（Refinance 换银行）'
+                    )
+                  : tr(
+                      'บันทึกการทำ Retention จริง (ขอลดดอกเบี้ยธนาคารเดิม)',
+                      'Apply Retention (Rate Reduction)',
+                      '记录实际续约降息（Retention 原银行）'
+                    )}
               </h2>
               <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
-                มีผลตั้งแต่งวดที่ {parsedAtMonth + 1} · ยอดเงินต้นคาดการณ์ ฿
-                {formatThb(draft.balanceAtRefinance)} ({formatThaiDate(draft.refinanceDate)})
+                {tr(
+                  `มีผลตั้งแต่งวดที่ ${parsedAtMonth + 1} · ยอดเงินต้นคาดการณ์ ฿${formatThb(draft.balanceAtRefinance, 0, locale)} (${formatThaiDate(draft.refinanceDate, locale)})`,
+                  `Effective from installment #${parsedAtMonth + 1} · Est. principal ฿${formatThb(draft.balanceAtRefinance, 0, locale)} (${formatThaiDate(draft.refinanceDate, locale)})`,
+                  `自第 ${parsedAtMonth + 1} 期生效 · 预计剩余本金 ฿${formatThb(draft.balanceAtRefinance, 0, locale)}（${formatThaiDate(draft.refinanceDate, locale)}）`
+                )}
               </p>
             </div>
           </div>
@@ -204,7 +261,7 @@ function ApplyLoanCycleModalContent({
           <button
             type="button"
             onClick={onClose}
-            aria-label="ปิดหน้าต่าง"
+            aria-label={tr('ปิดหน้าต่าง', 'Close dialog', '关闭窗口')}
             className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           >
             <X className="h-4 w-4" />
@@ -216,11 +273,15 @@ function ApplyLoanCycleModalContent({
           {accounts.length > 1 && (
             <div>
               <label className="block text-xs font-semibold text-stone-700 dark:text-slate-300">
-                บัญชีที่จะอัปเดตตารางดอกเบี้ยรอบใหม่
+                {tr(
+                  'บัญชีที่จะอัปเดตตารางดอกเบี้ยรอบใหม่',
+                  'Accounts to update with the new rate schedule',
+                  '需要更新新利率方案的账户'
+                )}
               </label>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {accounts.map((acc) => {
-                  const meta = LOAN_ACCOUNT_META[acc.category];
+                  const meta = accountMetaMap[acc.category];
                   const checked = selectedIds.includes(acc.id);
                   return (
                     <button
@@ -237,7 +298,7 @@ function ApplyLoanCycleModalContent({
                         className="h-2 w-2 rounded-full"
                         style={{ backgroundColor: checked ? '#ffffff' : meta.dotColor }}
                       />
-                      {acc.name}
+                      {localizeKnownDefaultLabel(acc.name, locale)}
                     </button>
                   );
                 })}
@@ -251,7 +312,9 @@ function ApplyLoanCycleModalContent({
                 htmlFor="apply-cycle-bank"
                 className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
               >
-                {isRefinance ? 'ชื่อธนาคารใหม่ (ไม่บังคับ)' : 'ชื่อธนาคารเดิม (ไม่บังคับ)'}
+                {isRefinance
+                  ? tr('ชื่อธนาคารใหม่ (ไม่บังคับ)', 'New Bank Name (Optional)', '新银行名称（选填）')
+                  : tr('ชื่อธนาคารเดิม (ไม่บังคับ)', 'Current Bank Name (Optional)', '原银行名称（选填）')}
               </label>
               <input
                 id="apply-cycle-bank"
@@ -259,8 +322,8 @@ function ApplyLoanCycleModalContent({
                 maxLength={80}
                 placeholder={
                   isRefinance
-                    ? 'เช่น ธอส., กรุงศรี, กรุงไทย, กสิกรไทย'
-                    : 'เช่น ธนาคารเดิม (Retention รอบที่ 2)'
+                    ? tr('เช่น ธอส., กรุงศรี, กรุงไทย, กสิกรไทย', 'e.g. GHB, Krungsri, Krungthai, KBank', '例如：GHB、Krungsri、Krungthai、KBank')
+                    : tr('เช่น ธนาคารเดิม (Retention รอบที่ 2)', 'e.g. Current Bank (Retention #2)', '例如：原银行（第2轮续约）')
                 }
                 value={bankName}
                 onChange={(e) => setBankName(e.target.value)}
@@ -273,7 +336,7 @@ function ApplyLoanCycleModalContent({
                 htmlFor="apply-cycle-at-month"
                 className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
               >
-                เริ่มมีผลหลังจบงวดที่
+                {tr('เริ่มมีผลหลังจบงวดที่', 'Effective After Installment #', '于第几期结束后生效')}
               </label>
               <input
                 id="apply-cycle-at-month"
@@ -286,7 +349,11 @@ function ApplyLoanCycleModalContent({
                 className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
               <p className="mt-0.5 text-[11px] text-stone-400">
-                อัตราดอกเบี้ยใหม่เริ่มงวดที่ {parsedAtMonth + 1}
+                {tr(
+                  `อัตราดอกเบี้ยใหม่เริ่มงวดที่ ${parsedAtMonth + 1}`,
+                  `New rate begins at installment #${parsedAtMonth + 1}`,
+                  `新利率将于第 ${parsedAtMonth + 1} 期起生效`
+                )}
               </p>
             </div>
 
@@ -295,7 +362,7 @@ function ApplyLoanCycleModalContent({
                 htmlFor="apply-cycle-promo-months"
                 className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
               >
-                ระยะเวลาโปรใหม่ (เดือน)
+                {tr('ระยะเวลาโปรใหม่ (เดือน)', 'Promo Period (months)', '新优惠期限（月）')}
               </label>
               <input
                 id="apply-cycle-promo-months"
@@ -308,7 +375,11 @@ function ApplyLoanCycleModalContent({
                 className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
               <p className="mt-0.5 text-[11px] text-stone-400">
-                ตั้งแจ้งเตือน Refinance รอบถัดไป ณ งวดที่ {parsedAtMonth + parsedPromoMonths}
+                {tr(
+                  `ตั้งแจ้งเตือน Refinance รอบถัดไป ณ งวดที่ ${parsedAtMonth + parsedPromoMonths}`,
+                  `Next refinance reminder set at installment #${parsedAtMonth + parsedPromoMonths}`,
+                  `下次转贷提醒将设在第 ${parsedAtMonth + parsedPromoMonths} 期`
+                )}
               </p>
             </div>
 
@@ -317,7 +388,7 @@ function ApplyLoanCycleModalContent({
                 htmlFor="apply-cycle-promo-rate"
                 className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
               >
-                ดอกเบี้ยโปรใหม่ (%/ปี)
+                {tr('ดอกเบี้ยโปรใหม่ (%/ปี)', 'New Promo Rate (%/yr)', '新优惠利率（%/年）')}
               </label>
               <input
                 id="apply-cycle-promo-rate"
@@ -337,7 +408,7 @@ function ApplyLoanCycleModalContent({
                 htmlFor="apply-cycle-post-rate"
                 className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
               >
-                ดอกเบี้ยหลังหมดโปร (%/ปี)
+                {tr('ดอกเบี้ยหลังหมดโปร (%/ปี)', 'Post-Promo Rate (%/yr)', '优惠期后利率（%/年）')}
               </label>
               <input
                 id="apply-cycle-post-rate"
@@ -357,7 +428,7 @@ function ApplyLoanCycleModalContent({
                 htmlFor="apply-cycle-fee"
                 className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
               >
-                ค่าใช้จ่ายดำเนินการรวม (บาท)
+                {tr('ค่าใช้จ่ายดำเนินการรวม (บาท)', 'Total Upfront Fee (THB)', '总手续费（泰铢）')}
               </label>
               <input
                 id="apply-cycle-fee"
@@ -375,14 +446,14 @@ function ApplyLoanCycleModalContent({
                 htmlFor="apply-cycle-new-payment"
                 className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
               >
-                ค่างวดใหม่รายเดือน (ไม่บังคับ)
+                {tr('ค่างวดใหม่รายเดือน (ไม่บังคับ)', 'New Monthly Payment (Optional)', '新月供金额（选填）')}
               </label>
               <input
                 id="apply-cycle-new-payment"
                 type="number"
                 step="100"
                 min={100}
-                placeholder="เว้นว่าง = ใช้ค่างวดเดิม"
+                placeholder={tr('เว้นว่าง = ใช้ค่างวดเดิม', 'Blank = keep current', '留空 = 沿用原月供')}
                 value={newPaymentInput}
                 onChange={(e) => setNewPaymentInput(e.target.value)}
                 className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -399,7 +470,17 @@ function ApplyLoanCycleModalContent({
                 className="h-4 w-4 rounded border-stone-300 accent-[#3f7660]"
               />
               <span className="text-stone-700 dark:text-slate-200">
-                บันทึกค่าดำเนินการ <strong>฿{formatThb(parsedFee)}</strong> ลงแท็บ &ldquo;ค่าใช้จ่ายคอนโด&rdquo; อัตโนมัติ
+                {tr(
+                  'บันทึกค่าดำเนินการ ',
+                  'Auto-log fee of ',
+                  '自动将手续费 '
+                )}
+                <strong>฿{formatThb(parsedFee, 0, locale)}</strong>
+                {tr(
+                  ' ลงแท็บ “ค่าใช้จ่ายคอนโด” อัตโนมัติ',
+                  ' into the Expenses tab',
+                  ' 记入“公寓支出”标签页'
+                )}
               </span>
             </label>
           )}
@@ -411,12 +492,24 @@ function ApplyLoanCycleModalContent({
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
                 <div>
                   <div className="font-bold text-indigo-950 dark:text-indigo-200">
-                    Checklist เวนคืนประกัน MRTA ก่อนย้ายธนาคาร
+                    {tr(
+                      'Checklist เวนคืนประกัน MRTA ก่อนย้ายธนาคาร',
+                      'MRTA Policy Surrender Refund Checklist',
+                      '转贷前 MRTA 保险退保核对清单'
+                    )}
                   </div>
                   <p className="mt-0.5 text-[11px] leading-relaxed text-indigo-800/90 dark:text-indigo-300/90">
                     {mrtaAccounts.length > 0
-                      ? `พบข้อมูล "${mrtaAccounts.map((a) => a.name).join(', ')}" ในระบบ — หากปิดบัญชีหรือ Refinance ก่อนครบอายุกรมธรรม์ สามารถติดต่อธนาคารเดิมเพื่อขอคืนเงินค่าเวนคืนประกัน MRTA ส่วนที่เหลือได้`
-                      : 'หากเคยทำประกันชีวิตคุ้มครองสินเชื่อ (MRTA) กับธนาคารเดิม สามารถขอเวนคืนกรมธรรม์เพื่อรับเบี้ยประกันส่วนที่เหลือคืนได้เมื่อปิดยอดย้ายธนาคาร'}
+                      ? tr(
+                          `พบข้อมูล "${mrtaAccounts.map((a) => localizeKnownDefaultLabel(a.name, locale)).join(', ')}" ในระบบ — หากปิดบัญชีหรือ Refinance ก่อนครบอายุกรมธรรม์ สามารถติดต่อธนาคารเดิมเพื่อขอคืนเงินค่าเวนคืนประกัน MRTA ส่วนที่เหลือได้`,
+                          `Found "${mrtaAccounts.map((a) => localizeKnownDefaultLabel(a.name, locale)).join(', ')}" — if closing or refinancing before the policy matures, contact your current bank to request the remaining MRTA surrender refund.`,
+                          `检测到账户“${mrtaAccounts.map((a) => localizeKnownDefaultLabel(a.name, locale)).join('、')}”——如在保单到期前结清或转贷，可联系原银行申请退还剩余 MRTA 保费。`
+                        )
+                      : tr(
+                          'หากเคยทำประกันชีวิตคุ้มครองสินเชื่อ (MRTA) กับธนาคารเดิม สามารถขอเวนคืนกรมธรรม์เพื่อรับเบี้ยประกันส่วนที่เหลือคืนได้เมื่อปิดยอดย้ายธนาคาร',
+                          'If you purchased MRTA credit-life insurance with your current bank, you can surrender the policy for a prorated refund upon refinancing.',
+                          '若您在原银行购买了 MRTA 房贷寿险，转贷结清后可申请退保以取回未到期保费。'
+                        )}
                   </p>
                   <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-indigo-900 dark:text-indigo-200">
                     <input
@@ -425,7 +518,11 @@ function ApplyLoanCycleModalContent({
                       onChange={(e) => setMrtaRefundChecked(e.target.checked)}
                       className="h-3.5 w-3.5 rounded border-indigo-300 accent-indigo-600"
                     />
-                    ตรวจสอบ/ยื่นเรื่องขอเวนคืนประกัน MRTA กับธนาคารเดิมเรียบร้อยแล้ว
+                    {tr(
+                      'ตรวจสอบ/ยื่นเรื่องขอเวนคืนประกัน MRTA กับธนาคารเดิมเรียบร้อยแล้ว',
+                      'Checked / submitted MRTA surrender refund request with previous bank',
+                      '已向原银行核实或提交 MRTA 退保申请'
+                    )}
                   </label>
                 </div>
               </div>
@@ -437,13 +534,17 @@ function ApplyLoanCycleModalContent({
               htmlFor="apply-cycle-note"
               className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
             >
-              หมายเหตุเพิ่มเติม (ไม่บังคับ)
+              {tr('หมายเหตุเพิ่มเติม (ไม่บังคับ)', 'Notes (Optional)', '备注（选填）')}
             </label>
             <input
               id="apply-cycle-note"
               type="text"
               maxLength={300}
-              placeholder="เช่น ฟรีค่าประเมิน, จดจำนอง 1%, แถมประกันอัคคีภัย"
+              placeholder={tr(
+                'เช่น ฟรีค่าประเมิน, จดจำนอง 1%, แถมประกันอัคคีภัย',
+                'e.g. Free appraisal, 1% mortgage reg., free fire insurance',
+                '例如：免评估费、1% 抵押登记费、赠送火灾保险'
+              )}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -453,8 +554,11 @@ function ApplyLoanCycleModalContent({
           <div className="flex items-start gap-2 rounded-xl bg-stone-50 px-3 py-2.5 text-[11px] text-stone-600 dark:bg-slate-800/60 dark:text-slate-300">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-stone-400" />
             <span>
-              ประวัติการชำระงวดที่ 1–{parsedAtMonth} จะถูกเก็บไว้ครบถ้วนเหมือนเดิม ระบบจะอัปเดตตารางดอกเบี้ยตั้งแต่งวดที่{' '}
-              {parsedAtMonth + 1} เป็นต้นไป และเลื่อนการนับถอยหลัง Refinance รอบถัดไปให้อัตโนมัติ
+              {tr(
+                `ประวัติการชำระงวดที่ 1–${parsedAtMonth} จะถูกเก็บไว้ครบถ้วนเหมือนเดิม ระบบจะอัปเดตตารางดอกเบี้ยตั้งแต่งวดที่ ${parsedAtMonth + 1} เป็นต้นไป และเลื่อนการนับถอยหลัง Refinance รอบถัดไปให้อัตโนมัติ`,
+                `Payment history for installments #1–${parsedAtMonth} is preserved intact. New rates apply from installment #${parsedAtMonth + 1} onward, and your next Refinance countdown updates automatically.`,
+                `第 1–${parsedAtMonth} 期的历史还款记录将完整保留。新利率自第 ${parsedAtMonth + 1} 期起生效，下次转贷倒计时也将自动更新。`
+              )}
             </span>
           </div>
 
@@ -470,7 +574,7 @@ function ApplyLoanCycleModalContent({
               onClick={onClose}
               className="btn-interactive rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              ยกเลิก
+              {tr('ยกเลิก', 'Cancel', '取消')}
             </button>
             <button
               type="submit"
@@ -478,7 +582,7 @@ function ApplyLoanCycleModalContent({
               className="btn-interactive inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#3f7660] to-[#2e624d] px-4 py-2 text-xs font-semibold text-white shadow-md shadow-emerald-900/15 hover:brightness-105 dark:from-emerald-600 dark:to-teal-600"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
-              ยืนยันบันทึกและอัปเดตสัญญา
+              {tr('ยืนยันบันทึกและอัปเดตสัญญา', 'Confirm & Update Schedule', '确认保存并更新方案')}
             </button>
           </div>
         </form>

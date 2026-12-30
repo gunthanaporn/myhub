@@ -1,3 +1,5 @@
+import type { Locale } from '../i18n/types.ts';
+
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MS_PER_DAY = 86_400_000;
 
@@ -30,6 +32,94 @@ export const THAI_FULL_MONTHS = [
   'พฤศจิกายน',
   'ธันวาคม',
 ] as const;
+
+export const EN_SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+export const EN_FULL_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+export const ZH_SHORT_MONTHS = [
+  '1月',
+  '2月',
+  '3月',
+  '4月',
+  '5月',
+  '6月',
+  '7月',
+  '8月',
+  '9月',
+  '10月',
+  '11月',
+  '12月',
+] as const;
+
+export const ZH_FULL_MONTHS = [
+  '1月',
+  '2月',
+  '3月',
+  '4月',
+  '5月',
+  '6月',
+  '7月',
+  '8月',
+  '9月',
+  '10月',
+  '11月',
+  '12月',
+] as const;
+
+export function getShortMonths(locale: Locale = 'th'): readonly string[] {
+  if (locale === 'en') return EN_SHORT_MONTHS;
+  if (locale === 'zh') return ZH_SHORT_MONTHS;
+  return THAI_SHORT_MONTHS;
+}
+
+export function getFullMonths(locale: Locale = 'th'): readonly string[] {
+  if (locale === 'en') return EN_FULL_MONTHS;
+  if (locale === 'zh') return ZH_FULL_MONTHS;
+  return THAI_FULL_MONTHS;
+}
+
+export function formatDisplayYear(ceYear: number, locale: Locale = 'th'): number {
+  return locale === 'th' ? ceYear + 543 : ceYear;
+}
+
+export function formatDisplayYearLabel(ceYear: number, locale: Locale = 'th'): string {
+  if (locale === 'en') return String(ceYear);
+  if (locale === 'zh') return `${ceYear}年`;
+  return `พ.ศ. ${ceYear + 543}`;
+}
+
+export function formatDisplayShortYearLabel(ceYear: number, locale: Locale = 'th'): string {
+  if (locale === 'en') return String(ceYear);
+  if (locale === 'zh') return `${ceYear}年`;
+  return `พ.ศ. ${String(ceYear + 543).slice(-2)}`;
+}
 
 export function isValidIsoDate(str: string): boolean {
   if (typeof str !== 'string') return false;
@@ -155,16 +245,28 @@ export function getBangkokTodayIso(now?: Date): string {
   }).format(now ?? new Date());
 }
 
-export function formatThaiDate(iso: string | null): string {
+export function formatThaiDate(iso: string | null, locale: Locale = 'th'): string {
   if (!iso || !isValidIsoDate(iso)) return '-';
   const { year, month, day } = getIsoParts(iso);
+  if (locale === 'en') {
+    return `${day} ${EN_SHORT_MONTHS[month - 1]} ${year}`;
+  }
+  if (locale === 'zh') {
+    return `${year}年${month}月${day}日`;
+  }
   const beYear = year + 543;
   return `${day} ${THAI_SHORT_MONTHS[month - 1]} ${beYear}`;
 }
 
-export function formatThaiMonthYear(iso: string): string {
+export function formatThaiMonthYear(iso: string, locale: Locale = 'th'): string {
   if (!isValidIsoDate(iso)) return '-';
   const { year, month } = getIsoParts(iso);
+  if (locale === 'en') {
+    return `${EN_SHORT_MONTHS[month - 1]} ${year}`;
+  }
+  if (locale === 'zh') {
+    return `${year}年${month}月`;
+  }
   const beYear = year + 543;
   return `${THAI_SHORT_MONTHS[month - 1]} ${beYear}`;
 }
@@ -188,42 +290,101 @@ export function parseYearMonth(ym: string): { year: number; month: number } | nu
   return { year, month };
 }
 
-export function formatThaiMonthYearFromYm(ym: string | null | undefined): string {
+export function formatThaiMonthYearFromYm(
+  ym: string | null | undefined,
+  locale: Locale = 'th'
+): string {
   if (!ym) return '-';
   const parsed = parseYearMonth(ym);
   if (!parsed) return '-';
+  if (locale === 'en') {
+    return `${EN_SHORT_MONTHS[parsed.month - 1]} ${parsed.year}`;
+  }
+  if (locale === 'zh') {
+    return `${parsed.year}年${parsed.month}月`;
+  }
   return `${THAI_SHORT_MONTHS[parsed.month - 1]} ${parsed.year + 543}`;
 }
 
-export function formatThaiFullMonthYearFromYm(ym: string | null | undefined): string {
+export function formatThaiFullMonthYearFromYm(
+  ym: string | null | undefined,
+  locale: Locale = 'th'
+): string {
   if (!ym) return '-';
   const parsed = parseYearMonth(ym);
   if (!parsed) return '-';
+  if (locale === 'en') {
+    return `${EN_FULL_MONTHS[parsed.month - 1]} ${parsed.year}`;
+  }
+  if (locale === 'zh') {
+    return `${parsed.year}年${parsed.month}月`;
+  }
   return `${THAI_FULL_MONTHS[parsed.month - 1]} ${parsed.year + 543}`;
 }
 
-export function formatThaiShortYear(iso: string): string {
+export function formatThaiShortYear(iso: string, locale: Locale = 'th'): string {
   if (!isValidIsoDate(iso)) return '-';
   const { year } = getIsoParts(iso);
+  if (locale === 'en' || locale === 'zh') {
+    return `${String(year).slice(-2)}`;
+  }
   return `${String(year + 543).slice(-2)}`;
 }
 
-export function formatMonthsToThaiDuration(totalMonths: number): string {
+export function formatMonthsToThaiDuration(
+  totalMonths: number,
+  locale: Locale = 'th'
+): string {
   const safe = Math.max(0, Math.round(totalMonths));
   const years = Math.floor(safe / 12);
   const months = safe % 12;
+  if (locale === 'en') {
+    const yLabel = `${years} yr${years === 1 ? '' : 's'}`;
+    const mLabel = `${months} mo${months === 1 ? '' : 's'}`;
+    if (years > 0 && months > 0) return `${yLabel} ${mLabel}`;
+    if (years > 0) return yLabel;
+    return mLabel;
+  }
+  if (locale === 'zh') {
+    if (years > 0 && months > 0) return `${years}年${months}个月`;
+    if (years > 0) return `${years}年`;
+    return `${months}个月`;
+  }
   if (years > 0 && months > 0) return `${years} ปี ${months} เดือน`;
   if (years > 0) return `${years} ปี`;
   return `${months} เดือน`;
 }
 
-export function formatMilestoneLabel(milestoneMonths: number): string {
+export function formatMilestoneLabel(
+  milestoneMonths: number,
+  locale: Locale = 'th'
+): string {
   const safe = Math.max(1, Math.round(milestoneMonths));
-  if (safe % 12 === 0) {
-    return `${safe / 12} ปี`;
+  const years = Math.floor(safe / 12);
+  const months = safe % 12;
+  if (locale === 'en') {
+    if (months === 0) return `${years} yr${years === 1 ? '' : 's'}`;
+    if (years > 0) {
+      return `${years} yr${years === 1 ? '' : 's'} ${months} mo${months === 1 ? '' : 's'}`;
+    }
+    return `${safe} mo${safe === 1 ? '' : 's'}`;
   }
-  if (safe > 12) {
-    return `${Math.floor(safe / 12)} ปี ${safe % 12} เดือน`;
+  if (locale === 'zh') {
+    if (months === 0) return `${years}年`;
+    if (years > 0) return `${years}年${months}个月`;
+    return `${safe}个月`;
+  }
+  if (months === 0) {
+    return `${years} ปี`;
+  }
+  if (years > 0) {
+    return `${years} ปี ${months} เดือน`;
   }
   return `${safe} เดือน`;
 }
+
+export const formatLocaleDate = formatThaiDate;
+export const formatLocaleMonthYear = formatThaiMonthYear;
+export const formatLocaleMonthYearFromYm = formatThaiMonthYearFromYm;
+export const formatLocaleFullMonthYearFromYm = formatThaiFullMonthYearFromYm;
+export const formatMonthsDuration = formatMonthsToThaiDuration;

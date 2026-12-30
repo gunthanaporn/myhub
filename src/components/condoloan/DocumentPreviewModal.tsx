@@ -9,10 +9,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useLanguage } from '@/components/LanguageProvider';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { formatThaiDate } from '@/lib/condoloan/dates';
 import type { CondoDocument } from '@/lib/condoloan/types';
-import { DOCUMENT_CATEGORY_META, formatFileSize } from './formatters';
+import { formatFileSize, getDocumentCategoryMeta } from './formatters';
 
 interface DocumentPreviewModalProps {
   doc: CondoDocument | null;
@@ -31,6 +32,7 @@ export function DocumentPreviewModal({
   onClose,
   onDelete,
 }: DocumentPreviewModalProps) {
+  const { locale, tr } = useLanguage();
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   useEffect(() => {
@@ -46,7 +48,7 @@ export function DocumentPreviewModal({
 
   const isPdf = doc.mimeType === 'application/pdf' || doc.fileName.toLowerCase().endsWith('.pdf');
   const isImage = doc.mimeType.startsWith('image/');
-  const meta = DOCUMENT_CATEGORY_META[doc.category];
+  const meta = getDocumentCategoryMeta(locale)[doc.category];
 
   return (
     <div
@@ -74,7 +76,7 @@ export function DocumentPreviewModal({
                 {meta.shortLabel}
               </span>
               <span className="text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
-                {formatThaiDate(doc.documentDate)} · {formatFileSize(doc.fileSize)}
+                {formatThaiDate(doc.documentDate, locale)} · {formatFileSize(doc.fileSize)}
               </span>
             </div>
             <h2
@@ -99,7 +101,9 @@ export function DocumentPreviewModal({
                   className="btn-interactive inline-flex items-center gap-1 rounded-xl border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">เปิดแท็บใหม่</span>
+                  <span className="hidden sm:inline">
+                    {tr('เปิดแท็บใหม่', 'Open in new tab', '在新标签页打开')}
+                  </span>
                 </a>
                 <a
                   href={url}
@@ -107,7 +111,9 @@ export function DocumentPreviewModal({
                   className="btn-interactive inline-flex items-center gap-1 rounded-xl bg-[#3f7660] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#346451] dark:bg-emerald-700"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">ดาวน์โหลด</span>
+                  <span className="hidden sm:inline">
+                    {tr('ดาวน์โหลด', 'Download', '下载')}
+                  </span>
                 </a>
               </>
             )}
@@ -115,7 +121,7 @@ export function DocumentPreviewModal({
               <button
                 type="button"
                 onClick={() => setConfirmDeleteOpen(true)}
-                aria-label="ลบเอกสาร"
+                aria-label={tr('ลบเอกสาร', 'Delete document', '删除文档')}
                 className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
               >
                 <Trash2 className="h-4 w-4" />
@@ -124,7 +130,7 @@ export function DocumentPreviewModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="ปิดหน้าต่าง"
+              aria-label={tr('ปิดหน้าต่าง', 'Close dialog', '关闭窗口')}
               className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl text-stone-400 hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             >
               <X className="h-4 w-4" />
@@ -137,12 +143,18 @@ export function DocumentPreviewModal({
           {loading ? (
             <div className="flex min-h-[360px] flex-col items-center justify-center gap-2 text-xs text-stone-500 dark:text-slate-400">
               <Loader2 className="h-6 w-6 animate-spin text-[#3f7660]" />
-              กำลังโหลดไฟล์เอกสารอย่างปลอดภัย...
+              {tr(
+                'กำลังโหลดไฟล์เอกสารอย่างปลอดภัย...',
+                'Loading document securely...',
+                '正在安全加载文档...'
+              )}
             </div>
           ) : error ? (
             <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 rounded-2xl bg-rose-50/80 p-6 text-center text-xs text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">
               <FileText className="h-8 w-8 opacity-75" />
-              <div className="font-semibold">ไม่สามารถแสดงไฟล์นี้ได้</div>
+              <div className="font-semibold">
+                {tr('ไม่สามารถแสดงไฟล์นี้ได้', 'Unable to preview this file', '无法预览此文件')}
+              </div>
               <p className="max-w-md text-[11px]">{error}</p>
             </div>
           ) : url && isImage ? (
@@ -163,7 +175,13 @@ export function DocumentPreviewModal({
           ) : (
             <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 text-center text-xs text-stone-500 dark:text-slate-400">
               <FileText className="h-10 w-10 opacity-60" />
-              <p>ไฟล์ชนิดนี้ไม่สามารถพรีวิวในหน้าต่างนี้ได้ กรุณากดดาวน์โหลดหรือเปิดในแท็บใหม่</p>
+              <p>
+                {tr(
+                  'ไฟล์ชนิดนี้ไม่สามารถพรีวิวในหน้าต่างนี้ได้ กรุณากดดาวน์โหลดหรือเปิดในแท็บใหม่',
+                  'This file type cannot be previewed inline. Please download it or open in a new tab.',
+                  '此文件类型无法在此窗口中预览，请下载或在新标签页中打开。'
+                )}
+              </p>
             </div>
           )}
         </div>
@@ -171,10 +189,14 @@ export function DocumentPreviewModal({
 
       <ConfirmDialog
         open={confirmDeleteOpen}
-        title="ลบเอกสารนี้?"
-        description={`ต้องการลบเอกสาร "${doc.title}" ออกจากคลังเอกสารใช่ไหม?`}
-        confirmLabel="ลบเอกสาร"
-        cancelLabel="ยกเลิก"
+        title={tr('ลบเอกสารนี้?', 'Delete this document?', '删除此文档？')}
+        description={tr(
+          `ต้องการลบเอกสาร "${doc.title}" ออกจากคลังเอกสารใช่ไหม?`,
+          `Remove "${doc.title}" from the Documents Vault?`,
+          `确定要从文档库中删除“${doc.title}”吗？`
+        )}
+        confirmLabel={tr('ลบเอกสาร', 'Delete Document', '删除文档')}
+        cancelLabel={tr('ยกเลิก', 'Cancel', '取消')}
         tone="danger"
         onCancel={() => setConfirmDeleteOpen(false)}
         onConfirm={() => {

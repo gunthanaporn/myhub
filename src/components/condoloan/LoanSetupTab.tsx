@@ -26,7 +26,9 @@ import {
   calculateSuggestedMonthlyPayment,
   MAIN_LOAN_ACCOUNT_ID,
 } from '@/lib/condoloan/engine';
-import { RATE_PRESETS, SUB_LOAN_RATE_PRESETS } from '@/lib/condoloan/mock-data';
+import { useLanguage } from '@/components/LanguageProvider';
+import { getRatePresets, getSubLoanRatePresets } from '@/lib/condoloan/mock-data';
+import { localizeKnownDefaultLabel } from '@/lib/i18n/messages/condoloan';
 import {
   MAX_LOAN_AMOUNT,
   MAX_SCHEDULED_PAYMENT,
@@ -47,7 +49,7 @@ import type {
 } from '@/lib/condoloan/types';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Reveal } from '@/components/ui/MotionPrimitives';
-import { formatThb, LOAN_ACCOUNT_META } from './formatters';
+import { formatThb, getLoanAccountMeta } from './formatters';
 
 interface LoanSetupTabProps {
   config: LoanConfig;
@@ -117,6 +119,8 @@ export function LoanSetupTab({
   onRestoreJsonBackup,
   onResetMockData,
 }: LoanSetupTabProps) {
+  const { locale, tr } = useLanguage();
+  const accountMetaMap = getLoanAccountMeta(locale);
   const [formDirty, setFormDirty] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [pendingLeaveConfirm, setPendingLeaveConfirm] = useState<{
@@ -145,9 +149,12 @@ export function LoanSetupTab({
     if (nextId === effectiveEditingId) return;
     if (formDirty) {
       setPendingLeaveConfirm({
-        title: 'ยังไม่ได้บันทึกการแก้ไขบัญชีนี้',
-        description:
+        title: tr('ยังไม่ได้บันทึกการแก้ไขบัญชีนี้', 'Unsaved Account Changes', '当前账户更改尚未保存'),
+        description: tr(
           'คุณมีการแก้ไขในบัญชีนี้ที่ยังไม่ได้บันทึก ต้องการสลับบัญชีโดยไม่บันทึกใช่ไหม?',
+          'You have unsaved changes on this account. Switch accounts without saving?',
+          '当前账户有未保存的更改，确定要切换账户而不保存吗？'
+        ),
         onProceed: () => {
           handleDirtyForward(false);
           onSelectEditingAccount(nextId);
@@ -161,9 +168,12 @@ export function LoanSetupTab({
   const handleAddSubLoanSafe = (category: SubLoanCategory) => {
     if (formDirty) {
       setPendingLeaveConfirm({
-        title: 'ยังไม่ได้บันทึกการแก้ไขก่อนหน้า',
-        description:
+        title: tr('ยังไม่ได้บันทึกการแก้ไขก่อนหน้า', 'Unsaved Previous Changes', '先前更改尚未保存'),
+        description: tr(
           'คุณมีการแก้ไขที่ยังไม่ได้บันทึก ต้องการเพิ่มบัญชีใหม่โดยไม่บันทึกการแก้ไขก่อนหน้าใช่ไหม?',
+          'You have unsaved changes. Add a new account without saving your previous edits?',
+          '您有未保存的更改，确定要不保存并直接添加新账户吗？'
+        ),
         onProceed: () => {
           handleDirtyForward(false);
           onAddSubLoan(category);
@@ -187,7 +197,7 @@ export function LoanSetupTab({
     } catch {
       setBackupNotice({
         type: 'error',
-        text: 'ไม่สามารถอ่านไฟล์ JSON ที่เลือกได้',
+        text: tr('ไม่สามารถอ่านไฟล์ JSON ที่เลือกได้', 'Unable to read the selected JSON file.', '无法读取所选 JSON 文件。'),
       });
     } finally {
       e.target.value = '';
@@ -203,10 +213,10 @@ export function LoanSetupTab({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
-              จัดการบัญชีเงินกู้คอนโด ({1 + subLoans.length} บัญชี)
+              {tr(`จัดการบัญชีเงินกู้คอนโด (${1 + subLoans.length} บัญชี)`, `Manage Condo Loan Accounts (${1 + subLoans.length})`, `管理公寓贷款账户（${1 + subLoans.length} 个）`)}
             </h2>
             <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
-              แยกบัญชีเงินกู้หลัก เงินกู้ตกแต่งเพิ่มเติม และเงินกู้ซื้อประกัน (MRTA) เพื่อตั้งวงเงิน ดอกเบี้ย และค่างวดแยกตามสัญญาจริงของธนาคาร
+              {tr('แยกบัญชีเงินกู้หลัก เงินกู้ตกแต่งเพิ่มเติม และเงินกู้ซื้อประกัน (MRTA) เพื่อตั้งวงเงิน ดอกเบี้ย และค่างวดแยกตามสัญญาจริงของธนาคาร', 'Separate your main loan, decoration loan, and MRTA insurance loan to match each bank contract.', '分开管理主房贷、装修贷款和 MRTA 保险贷款，独立设置额度、利率与月供。')}
             </p>
           </div>
           {canAddMoreSubLoans && (
@@ -218,7 +228,7 @@ export function LoanSetupTab({
                 className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/85 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100/80 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-300"
               >
                 <Paintbrush className="h-3.5 w-3.5" />
-                + เพิ่มเงินกู้ตกแต่งเพิ่ม
+                {tr('+ เพิ่มเงินกู้ตกแต่งเพิ่ม', '+ Decoration Loan', '+ 添加装修贷款')}
               </button>
               <button
                 type="button"
@@ -227,7 +237,7 @@ export function LoanSetupTab({
                 className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-indigo-200/90 bg-indigo-50/85 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100/80 dark:border-indigo-800/60 dark:bg-indigo-950/50 dark:text-indigo-300"
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
-                + เพิ่มเงินกู้ซื้อประกัน (MRTA)
+                {tr('+ เพิ่มเงินกู้ซื้อประกัน (MRTA)', '+ MRTA Insurance Loan', '+ 添加 MRTA 保险贷')}
               </button>
             </div>
           )}
@@ -248,23 +258,23 @@ export function LoanSetupTab({
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-900 dark:text-slate-100">
                 <AccountIcon category="main" className="h-3.5 w-3.5 text-[#3f7660] dark:text-emerald-400" />
-                สินเชื่อคอนโดหลัก
+                {tr('สินเชื่อคอนโดหลัก', 'Main Condo Loan', '主房贷账户')}
               </span>
               <span className="rounded-full bg-emerald-100/90 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300">
-                บัญชีหลัก
+                {tr('บัญชีหลัก', 'Primary', '主账户')}
               </span>
             </div>
             <div className="mt-2 flex items-baseline justify-between text-xs tabular-nums text-stone-600 dark:text-slate-300">
               <span className="font-semibold text-stone-900 dark:text-slate-100">
                 ฿{formatThb(config.initialLoanAmount)}
               </span>
-              <span>฿{formatThb(config.scheduledPayment)}/ด.</span>
+              <span>฿{formatThb(config.scheduledPayment, 0, locale)}{tr('/ด.', '/mo', '/月')}</span>
             </div>
           </button>
 
           {/* Sub-loan Account Cards */}
           {subLoans.map((sub) => {
-            const meta = LOAN_ACCOUNT_META[sub.category];
+            const meta = accountMetaMap[sub.category];
             const isEditing = effectiveEditingId === sub.id;
             return (
               <button
@@ -285,7 +295,7 @@ export function LoanSetupTab({
                       category={sub.category}
                       className={`h-3.5 w-3.5 shrink-0 ${meta.accentTextClass}`}
                     />
-                    <span className="truncate">{sub.name}</span>
+                    <span className="truncate">{localizeKnownDefaultLabel(sub.name, locale)}</span>
                   </span>
                   <span
                     className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}
@@ -297,7 +307,7 @@ export function LoanSetupTab({
                   <span className="font-semibold text-stone-900 dark:text-slate-100">
                     ฿{formatThb(sub.config.initialLoanAmount)}
                   </span>
-                  <span>฿{formatThb(sub.config.scheduledPayment)}/ด.</span>
+                  <span>฿{formatThb(sub.config.scheduledPayment, 0, locale)}{tr('/ด.', '/mo', '/月')}</span>
                 </div>
               </button>
             );
@@ -321,10 +331,10 @@ export function LoanSetupTab({
       <Reveal delay={70}>
         <section className="surface-card-warm rounded-2xl p-5 sm:p-6">
           <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
-            ส่งออกข้อมูล / สำรองและกู้คืน (Export &amp; Backup)
+            {tr('ส่งออกข้อมูล / สำรองและกู้คืน (Export & Backup)', 'Export, Backup & Restore', '导出、备份与恢复')}
           </h2>
           <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
-            ไฟล์ CSV รองรับภาษาไทยเปิดใน Excel ได้ทันที และไฟล์ JSON สำรองข้อมูลครบทุกบัญชี (คอนโดหลัก + ตกแต่งเพิ่ม + ประกัน MRTA + สวัสดิการ ธ.ก.ส.)
+            {tr('ไฟล์ CSV รองรับภาษาไทยเปิดใน Excel ได้ทันที และไฟล์ JSON สำรองข้อมูลครบทุกบัญชี (คอนโดหลัก + ตกแต่งเพิ่ม + ประกัน MRTA + สวัสดิการ ธ.ก.ส.)', 'UTF-8 CSV files open cleanly in Excel, and JSON backups include all accounts and BAAC housing benefit settings.', 'CSV 文件采用 UTF-8 编码可直接用 Excel 打开；JSON 备份涵盖全部账户及 BAAC 购房补贴设置。')}
           </p>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -334,7 +344,7 @@ export function LoanSetupTab({
               className="btn-interactive hover-lift flex items-center justify-center gap-2 rounded-xl border border-stone-200/90 bg-stone-50/75 px-4 py-3 text-xs font-semibold text-stone-700 hover:border-emerald-300/80 hover:bg-white dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <FileSpreadsheet className="h-4 w-4 text-[#3f7660] dark:text-emerald-400" />
-              ส่งออกตารางผ่อน (CSV)
+              {tr('ส่งออกตารางผ่อน (CSV)', 'Export Schedule (CSV)', '导出还款计划（CSV）')}
             </button>
 
             <button
@@ -343,7 +353,7 @@ export function LoanSetupTab({
               className="btn-interactive hover-lift flex items-center justify-center gap-2 rounded-xl border border-stone-200/90 bg-stone-50/75 px-4 py-3 text-xs font-semibold text-stone-700 hover:border-sky-300/80 hover:bg-white dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <Download className="h-4 w-4 text-sky-700 dark:text-sky-400" />
-              ส่งออกค่าใช้จ่าย (CSV)
+              {tr('ส่งออกค่าใช้จ่าย (CSV)', 'Export Expenses (CSV)', '导出支出记录（CSV）')}
             </button>
 
             <button
@@ -352,7 +362,7 @@ export function LoanSetupTab({
               className="btn-interactive hover-lift flex items-center justify-center gap-2 rounded-xl border border-stone-200/90 bg-stone-50/75 px-4 py-3 text-xs font-semibold text-stone-700 hover:border-amber-300/80 hover:bg-white dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <FileJson className="h-4 w-4 text-amber-700 dark:text-amber-400" />
-              สำรองข้อมูล (JSON)
+              {tr('สำรองข้อมูล (JSON)', 'Backup (JSON)', '备份数据（JSON）')}
             </button>
 
             <button
@@ -361,7 +371,7 @@ export function LoanSetupTab({
               className="btn-interactive hover-lift flex items-center justify-center gap-2 rounded-xl border border-stone-200/90 bg-stone-50/75 px-4 py-3 text-xs font-semibold text-stone-700 hover:border-stone-300 hover:bg-white dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <Upload className="h-4 w-4 text-stone-600 dark:text-slate-300" />
-              กู้คืนข้อมูล (JSON)
+              {tr('กู้คืนข้อมูล (JSON)', 'Restore (JSON)', '恢复数据（JSON）')}
             </button>
             <input
               ref={fileInputRef}
@@ -386,7 +396,7 @@ export function LoanSetupTab({
 
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4 dark:border-slate-800">
             <span className="text-xs text-stone-500 dark:text-slate-400">
-              ต้องการเริ่มทดลองใหม่ด้วยข้อมูลตัวอย่างเริ่มต้น (วงเงิน 2,000,000 บาท)?
+              {tr('ต้องการเริ่มทดลองใหม่ด้วยข้อมูลตัวอย่างเริ่มต้น (วงเงิน 2,000,000 บาท)?', 'Start over with default demo data (฿2,000,000 loan)?', '是否重置为默认演示数据（贷款总额 2,000,000 泰铢）？')}
             </span>
 
             {!confirmReset ? (
@@ -396,7 +406,7 @@ export function LoanSetupTab({
                 className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                รีเซ็ตเป็นข้อมูลตัวอย่าง
+                {tr('รีเซ็ตเป็นข้อมูลตัวอย่าง', 'Reset Demo Data', '重置为演示数据')}
               </button>
             ) : (
               <div className="animate-fade-in flex items-center gap-2">
@@ -408,14 +418,14 @@ export function LoanSetupTab({
                   }}
                   className="btn-interactive rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
                 >
-                  ยืนยันรีเซ็ตข้อมูล
+                  {tr('ยืนยันรีเซ็ตข้อมูล', 'Confirm Reset', '确认重置')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmReset(false)}
                   className="btn-interactive rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  ยกเลิก
+                  {tr('ยกเลิก', 'Cancel', '取消')}
                 </button>
               </div>
             )}
@@ -427,8 +437,8 @@ export function LoanSetupTab({
         open={Boolean(pendingLeaveConfirm)}
         title={pendingLeaveConfirm?.title ?? ''}
         description={pendingLeaveConfirm?.description}
-        confirmLabel="ดำเนินการต่อโดยไม่บันทึก"
-        cancelLabel="อยู่หน้านี้ต่อ"
+        confirmLabel={tr('ดำเนินการต่อโดยไม่บันทึก', 'Continue Without Saving', '不保存并继续')}
+        cancelLabel={tr('อยู่หน้านี้ต่อ', 'Stay Here', '留在此页')}
         tone="warning"
         onCancel={() => setPendingLeaveConfirm(null)}
         onConfirm={() => {
@@ -460,6 +470,8 @@ function AccountConfigEditor({
   onSaveSubLoan,
   onDeleteSubLoan,
 }: AccountConfigEditorProps) {
+  const { locale, tr } = useLanguage();
+  const accountMetaMap = getLoanAccountMeta(locale);
   const isSubLoan = Boolean(subLoan);
   const minAmount = isSubLoan ? MIN_SUB_LOAN_AMOUNT : MIN_LOAN_AMOUNT;
   const minPayment = isSubLoan ? MIN_SUB_LOAN_PAYMENT : MIN_SCHEDULED_PAYMENT;
@@ -576,9 +588,11 @@ function AccountConfigEditor({
   }, [initialLoanAmount, termYears, tierDrafts, minAmount]);
 
   const availablePresets = useMemo(() => {
-    if (!isSubLoan) return RATE_PRESETS;
-    return [...SUB_LOAN_RATE_PRESETS[subCategory], ...RATE_PRESETS];
-  }, [isSubLoan, subCategory]);
+    const mainPresets = getRatePresets(locale);
+    if (!isSubLoan) return mainPresets;
+    const subPresets = getSubLoanRatePresets(locale);
+    return [...subPresets[subCategory], ...mainPresets];
+  }, [isSubLoan, subCategory, locale]);
 
   const applyPreset = (tiers: InterestRateTier[]) => {
     setTierDrafts(
@@ -609,7 +623,7 @@ function AccountConfigEditor({
         ...updated,
         {
           id: `tier-${Date.now()}`,
-          label: `ช่วงที่ ${updated.length + 1}`,
+          label: tr(`ช่วงที่ ${updated.length + 1}`, `Tier ${updated.length + 1}`, `第${updated.length + 1}阶段`),
           fromMonth: String(nextFrom),
           toMonth: '',
           annualRate: isSubLoan ? '6.0' : '5.0',
@@ -637,35 +651,35 @@ function AccountConfigEditor({
     const trimmedFirstDue = firstDueDate.trim();
 
     if (!isSubLoan && !condoName.trim()) {
-      setErrorMsg('กรุณาระบุชื่อโครงการคอนโด');
+      setErrorMsg(tr('กรุณาระบุชื่อโครงการคอนโด', 'Please enter your condo name.', '请输入公寓项目名称。'));
       return;
     }
     if (isSubLoan && !accountName.trim()) {
-      setErrorMsg('กรุณาระบุชื่อบัญชีเงินกู้');
+      setErrorMsg(tr('กรุณาระบุชื่อบัญชีเงินกู้', 'Please enter the account name.', '请输入贷款账户名称。'));
       return;
     }
     if (!Number.isFinite(loanAmt) || loanAmt < minAmount || loanAmt > MAX_LOAN_AMOUNT) {
       setErrorMsg(
-        `วงเงินกู้เริ่มต้นต้องอยู่ระหว่าง ฿${formatThb(minAmount)} – ฿${formatThb(MAX_LOAN_AMOUNT)}`
+        tr(`วงเงินกู้เริ่มต้นต้องอยู่ระหว่าง ฿${formatThb(minAmount, 0, locale)} – ฿${formatThb(MAX_LOAN_AMOUNT, 0, locale)}`, `Initial loan amount must be between ฿${formatThb(minAmount, 0, locale)} and ฿${formatThb(MAX_LOAN_AMOUNT, 0, locale)}.`, `初始贷款金额必须在 ฿${formatThb(minAmount, 0, locale)} 至 ฿${formatThb(MAX_LOAN_AMOUNT, 0, locale)} 之间。`)
       );
       return;
     }
     if (!isValidIsoDate(startDate)) {
-      setErrorMsg('กรุณาเลือกวันที่เริ่มกู้ให้ถูกต้อง');
+      setErrorMsg(tr('กรุณาเลือกวันที่เริ่มกู้ให้ถูกต้อง', 'Please enter a valid start date.', '请选择有效的起贷日期。'));
       return;
     }
     if (trimmedFirstDue) {
       if (!isValidIsoDate(trimmedFirstDue)) {
-        setErrorMsg('รูปแบบวันครบกำหนดงวดแรกไม่ถูกต้อง');
+        setErrorMsg(tr('รูปแบบวันครบกำหนดงวดแรกไม่ถูกต้อง', 'Invalid first due date format.', '首期还款日格式无效。'));
         return;
       }
       if (trimmedFirstDue < startDate) {
-        setErrorMsg('วันครบกำหนดงวดแรกต้องไม่ก่อนวันที่เริ่มกู้');
+        setErrorMsg(tr('วันครบกำหนดงวดแรกต้องไม่ก่อนวันที่เริ่มกู้', 'First due date cannot precede start date.', '首期还款日不能早于起贷日期。'));
         return;
       }
     }
     if (!Number.isFinite(years) || years < 1 || years > 50) {
-      setErrorMsg('ระยะเวลากู้ต้องอยู่ระหว่าง 1–50 ปี');
+      setErrorMsg(tr('ระยะเวลากู้ต้องอยู่ระหว่าง 1–50 ปี', 'Loan term must be between 1 and 50 years.', '贷款期限必须在 1–50 年之间。'));
       return;
     }
     if (
@@ -674,16 +688,16 @@ function AccountConfigEditor({
       payment > MAX_SCHEDULED_PAYMENT
     ) {
       setErrorMsg(
-        `ค่างวดขั้นต่ำรายเดือนต้องอยู่ระหว่าง ฿${formatThb(minPayment)} – ฿${formatThb(MAX_SCHEDULED_PAYMENT)}`
+        tr(`ค่างวดขั้นต่ำรายเดือนต้องอยู่ระหว่าง ฿${formatThb(minPayment, 0, locale)} – ฿${formatThb(MAX_SCHEDULED_PAYMENT, 0, locale)}`, `Minimum monthly payment must be between ฿${formatThb(minPayment, 0, locale)} and ฿${formatThb(MAX_SCHEDULED_PAYMENT, 0, locale)}.`, `最低月供必须在 ฿${formatThb(minPayment, 0, locale)} 至 ฿${formatThb(MAX_SCHEDULED_PAYMENT, 0, locale)} 之间。`)
       );
       return;
     }
     if (!Number.isFinite(day) || day < 1 || day > 31) {
-      setErrorMsg('วันครบกำหนดชำระต้องอยู่ระหว่างวันที่ 1–31');
+      setErrorMsg(tr('วันครบกำหนดชำระต้องอยู่ระหว่างวันที่ 1–31', 'Due day must be between 1 and 31.', '每月还款日必须在 1–31 之间。'));
       return;
     }
     if (!Number.isFinite(refiM) || refiM < 1 || refiM > 600) {
-      setErrorMsg('ระยะเวลาแจ้งเตือน Refinance ต้องอยู่ระหว่าง 1–600 เดือน');
+      setErrorMsg(tr('ระยะเวลาแจ้งเตือน Refinance ต้องอยู่ระหว่าง 1–600 เดือน', 'Refinance milestone must be between 1 and 600 months.', '转贷提醒周期必须在 1–600 个月之间。'));
       return;
     }
 
@@ -691,7 +705,7 @@ function AccountConfigEditor({
     for (let i = 0; i < tierDrafts.length; i += 1) {
       const d = tierDrafts[i];
       if (d.fromMonth.trim() === '' || d.annualRate.trim() === '') {
-        setErrorMsg(`กรุณากรอกงวดเริ่มต้นและอัตราดอกเบี้ยของ "${d.label || `ช่วงที่ ${i + 1}`}"`);
+        setErrorMsg(tr(`กรุณากรอกงวดเริ่มต้นและอัตราดอกเบี้ยของ "${d.label || `ช่วงที่ ${i + 1}`}"`, `Please fill start month and rate for "${d.label || `Tier ${i + 1}`}".`, `请填写“${d.label || `第${i + 1}阶段`}”的起始期数与利率。`));
         return;
       }
       const parsedFrom = Number(d.fromMonth);
@@ -704,7 +718,7 @@ function AccountConfigEditor({
         d.scheduledPayment.trim() !== '' &&
         (parsedTierSched === null || !Number.isFinite(parsedTierSched) || parsedTierSched <= 0)
       ) {
-        setErrorMsg(`ค่างวดเฉพาะช่วงของ "${d.label || `ช่วงที่ ${i + 1}`}" ไม่ถูกต้อง`);
+        setErrorMsg(tr(`ค่างวดเฉพาะช่วงของ "${d.label || `ช่วงที่ ${i + 1}`}" ไม่ถูกต้อง`, `Invalid tier payment for "${d.label || `Tier ${i + 1}`}".`, `“${d.label || `第${i + 1}阶段`}”的阶段月供无效。`));
         return;
       }
 
@@ -720,9 +734,10 @@ function AccountConfigEditor({
 
     const validation = validateRateSchedule(parsedTiers, {
       minScheduledPayment: minPayment,
+      locale,
     });
     if (!validation.ok) {
-      setErrorMsg(validation.error ?? 'ตารางอัตราดอกเบี้ยไม่ถูกต้อง');
+      setErrorMsg(validation.error ?? tr('ตารางอัตราดอกเบี้ยไม่ถูกต้อง', 'Invalid rate schedule.', '利率表无效。'));
       return;
     }
 
@@ -748,16 +763,16 @@ function AccountConfigEditor({
         config: nextConfig,
       });
       setTierDrafts(toTierDrafts(validation.sortedTiers));
-      setSavedNotice(`บันทึกข้อมูลบัญชี "${accountName.trim()}" และคำนวณตารางผ่อนใหม่แล้ว`);
+      setSavedNotice(tr(`บันทึกข้อมูลบัญชี "${accountName.trim()}" และคำนวณตารางผ่อนใหม่แล้ว`, `Saved "${accountName.trim()}" and recalculated schedule.`, `已保存“${accountName.trim()}”并重新计算还款表。`));
     } else {
       onSaveMain(nextConfig);
       setTierDrafts(toTierDrafts(validation.sortedTiers));
-      setSavedNotice('บันทึกการตั้งค่าสินเชื่อหลักและคำนวณตารางผ่อนใหม่เรียบร้อยแล้ว');
+      setSavedNotice(tr('บันทึกการตั้งค่าสินเชื่อหลักและคำนวณตารางผ่อนใหม่เรียบร้อยแล้ว', 'Saved main loan settings and recalculated schedule.', '已保存主房贷设置并重新计算还款表。'));
     }
   };
 
   const activeCategory: LoanAccountCategory = subLoan ? subCategory : 'main';
-  const activeMeta = LOAN_ACCOUNT_META[activeCategory];
+  const activeMeta = accountMetaMap[activeCategory];
 
   return (
     <form onSubmit={handleSave} className="space-y-6">
@@ -774,17 +789,17 @@ function AccountConfigEditor({
               </span>
               <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
                 {isSubLoan
-                  ? `ตั้งค่าสัญญา · ${accountName || activeMeta.label}`
-                  : 'ข้อมูลสัญญาและเงื่อนไขสินเชื่อคอนโดหลัก'}
+                  ? tr(`ตั้งค่าสัญญา · ${accountName || activeMeta.label}`, `Account Setup · ${accountName || activeMeta.label}`, `账户设置 · ${accountName || activeMeta.label}`)
+                  : tr('ข้อมูลสัญญาและเงื่อนไขสินเชื่อคอนโดหลัก', 'Main Condo Loan Terms & Settings', '主房贷合同与参数设置')}
               </h2>
             </div>
             <p className="mt-1 text-xs text-stone-500 dark:text-slate-400">
-              ปรับข้อมูลได้ตลอดเวลา ระบบจะคำนวณดอกเบี้ยลดต้นลดดอกรายวันใหม่ทั้งตารางให้อัตโนมัติ
+              {tr('ปรับข้อมูลได้ตลอดเวลา ระบบจะคำนวณดอกเบี้ยลดต้นลดดอกรายวันใหม่ทั้งตารางให้อัตโนมัติ', 'Edit anytime — the daily reducing-balance schedule recalculates automatically.', '随时可调整参数，系统将自动按日递减重新计算完整还款计划。')}
             </p>
           </div>
           {isDirty && (
             <span className="animate-fade-in rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-              มีการแก้ไขที่ยังไม่บันทึก
+              {tr('มีการแก้ไขที่ยังไม่บันทึก', 'Unsaved changes', '有未保存更改')}
             </span>
           )}
         </div>
@@ -796,7 +811,7 @@ function AccountConfigEditor({
                 htmlFor="setup-condo-name"
                 className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
               >
-                ชื่อโครงการคอนโด / เลขห้อง
+                {tr('ชื่อโครงการคอนโด / เลขห้อง', 'Condo Project / Unit Name', '公寓项目名称 / 房号')}
               </label>
               <input
                 id="setup-condo-name"
@@ -815,7 +830,7 @@ function AccountConfigEditor({
                   htmlFor="setup-sub-name"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  ชื่อบัญชีเงินกู้ย่อย
+                  {tr('ชื่อบัญชีเงินกู้ย่อย', 'Sub-Loan Account Name', '子贷款账户名称')}
                 </label>
                 <input
                   id="setup-sub-name"
@@ -833,7 +848,7 @@ function AccountConfigEditor({
                   htmlFor="setup-sub-category"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  ประเภทบัญชีเงินกู้
+                  {tr('ประเภทบัญชีเงินกู้', 'Account Type', '账户类型')}
                 </label>
                 <select
                   id="setup-sub-category"
@@ -841,8 +856,8 @@ function AccountConfigEditor({
                   onChange={(e) => setSubCategory(e.target.value as SubLoanCategory)}
                   className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
-                  <option value="decoration">สินเชื่อตกแต่งเพิ่มเติม</option>
-                  <option value="insurance">สินเชื่อซื้อประกัน (MRTA)</option>
+                  <option value="decoration">{tr('สินเชื่อตกแต่งเพิ่มเติม', 'Decoration Loan', '装修贷款')}</option>
+                  <option value="insurance">{tr('สินเชื่อซื้อประกัน (MRTA)', 'MRTA Insurance Loan', 'MRTA 保险贷款')}</option>
                 </select>
               </div>
             </>
@@ -853,7 +868,7 @@ function AccountConfigEditor({
               htmlFor="setup-loan-amount"
               className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
             >
-              วงเงินกู้เริ่มต้น (บาท)
+              {tr('วงเงินกู้เริ่มต้น (บาท)', 'Initial Loan Amount (THB)', '初始贷款金额（泰铢）')}
             </label>
             <input
               id="setup-loan-amount"
@@ -873,7 +888,7 @@ function AccountConfigEditor({
               htmlFor="setup-start-date"
               className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
             >
-              วันที่เริ่มกู้ / วันทำสัญญา
+              {tr('วันที่เริ่มกู้ / วันทำสัญญา', 'Start / Contract Date', '起贷 / 合同日期')}
             </label>
             <input
               id="setup-start-date"
@@ -890,7 +905,7 @@ function AccountConfigEditor({
               htmlFor="setup-term-years"
               className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
             >
-              ระยะเวลากู้ (ปี) · {Math.max(1, Math.round(Number(termYears) || 0)) * 12} งวด
+              {tr(`ระยะเวลากู้ (ปี) · ${Math.max(1, Math.round(Number(termYears) || 0)) * 12} งวด`, `Loan Term (years) · ${Math.max(1, Math.round(Number(termYears) || 0)) * 12} mo`, `贷款期限（年）· ${Math.max(1, Math.round(Number(termYears) || 0)) * 12} 期`)}
             </label>
             <input
               id="setup-term-years"
@@ -909,7 +924,7 @@ function AccountConfigEditor({
               htmlFor="setup-scheduled-payment"
               className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
             >
-              ค่างวดขั้นต่ำรายเดือน (บาท)
+              {tr('ค่างวดขั้นต่ำรายเดือน (บาท)', 'Min Monthly Payment (THB)', '最低月供（泰铢）')}
             </label>
             <input
               id="setup-scheduled-payment"
@@ -930,12 +945,12 @@ function AccountConfigEditor({
                     setScheduledPayment(String(pmtSuggestions.postPmt.roundedUp100))
                   }
                   className="btn-interactive inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2 py-0.5 font-medium text-[#3f7660] hover:bg-emerald-100/70 dark:border-emerald-800/60 dark:bg-emerald-950/50 dark:text-emerald-300"
-                  title={`คำนวณ PMT ที่อัตราดอกเบี้ยลอยตัว ${pmtSuggestions.postRate}%`}
+                  title={tr(`คำนวณ PMT ที่อัตราดอกเบี้ยลอยตัว ${pmtSuggestions.postRate}%`, `Calculate PMT at post-promo rate ${pmtSuggestions.postRate}%`, `按后续利率 ${pmtSuggestions.postRate}% 计算 PMT`)}
                 >
                   <Calculator className="h-3 w-3" />
-                  แนะนำ PMT: ฿{formatThb(pmtSuggestions.postPmt.roundedUp100)}
+                  {tr('แนะนำ PMT:', 'Suggested PMT:', '建议 PMT：')} ฿{formatThb(pmtSuggestions.postPmt.roundedUp100, 0, locale)}
                 </button>
-                <span className="text-[10px]">(ที่เรต {pmtSuggestions.postRate}%)</span>
+                <span className="text-[10px]">({tr(`ที่เรต ${pmtSuggestions.postRate}%`, `at ${pmtSuggestions.postRate}%`, `利率 ${pmtSuggestions.postRate}%`)})</span>
               </div>
             )}
           </div>
@@ -945,7 +960,7 @@ function AccountConfigEditor({
               htmlFor="setup-due-day"
               className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
             >
-              วันครบกำหนดชำระทุกเดือน (1–31)
+              {tr('วันครบกำหนดชำระทุกเดือน (1–31)', 'Monthly Due Day (1–31)', '每月还款日（1–31）')}
             </label>
             <input
               id="setup-due-day"
@@ -964,7 +979,7 @@ function AccountConfigEditor({
               htmlFor="setup-first-due-date"
               className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
             >
-              วันครบกำหนดงวดแรก (ไม่บังคับ)
+              {tr('วันครบกำหนดงวดแรก (ไม่บังคับ)', 'First Due Date (Optional)', '首期还款日（选填）')}
             </label>
             <input
               id="setup-first-due-date"
@@ -977,8 +992,8 @@ function AccountConfigEditor({
             <div className="mt-1 flex items-center justify-between text-[11px] text-stone-400 dark:text-slate-500">
               <span>
                 {previewFirstDue
-                  ? `งวดที่ 1: ${formatThaiDate(previewFirstDue)}`
-                  : 'เว้นว่างเพื่อคำนวณอัตโนมัติ'}
+                  ? tr(`งวดที่ 1: ${formatThaiDate(previewFirstDue, locale)}`, `1st due: ${formatThaiDate(previewFirstDue, locale)}`, `第1期：${formatThaiDate(previewFirstDue, locale)}`)
+                  : tr('เว้นว่างเพื่อคำนวณอัตโนมัติ', 'Blank = auto-calculate', '留空则自动计算')}
               </span>
               {firstDueDate && (
                 <button
@@ -986,7 +1001,7 @@ function AccountConfigEditor({
                   onClick={() => setFirstDueDate('')}
                   className="underline transition hover:text-stone-700 dark:hover:text-slate-300"
                 >
-                  อัตโนมัติ
+                  {tr('อัตโนมัติ', 'Auto', '自动')}
                 </button>
               )}
             </div>
@@ -997,8 +1012,8 @@ function AccountConfigEditor({
               htmlFor="setup-refinance-months"
               className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
             >
-              ครบกำหนด Refinance / Retention (เดือน) ·{' '}
-              {formatMilestoneLabel(Math.max(1, Math.round(Number(refinanceMonths) || 36)))}
+              {tr('ครบกำหนด Refinance / Retention (เดือน)', 'Refinance / Retention Milestone (mo)', '转贷 / 续约降息周期（月）')} ·{' '}
+              {formatMilestoneLabel(Math.max(1, Math.round(Number(refinanceMonths) || 36)), locale)}
             </label>
             <input
               id="setup-refinance-months"
@@ -1022,7 +1037,7 @@ function AccountConfigEditor({
                       : 'bg-stone-100 text-stone-600 hover:bg-stone-200 dark:bg-slate-800 dark:text-slate-300'
                   }`}
                 >
-                  {m / 12} ปี
+                  {tr(`${m / 12} ปี`, `${m / 12} yr`, `${m / 12} 年`)}
                 </button>
               ))}
             </div>
@@ -1033,7 +1048,7 @@ function AccountConfigEditor({
               htmlFor="setup-day-count"
               className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
             >
-              ฐานจำนวนวันคิดดอกเบี้ยต่อปี (สูตรธนาคาร)
+              {tr('ฐานจำนวนวันคิดดอกเบี้ยต่อปี (สูตรธนาคาร)', 'Day-Count Basis (Bank Formula)', '年计息天数基准')}
             </label>
             <select
               id="setup-day-count"
@@ -1043,8 +1058,8 @@ function AccountConfigEditor({
               }
               className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             >
-              <option value="365">365 วันคงที่ทุกปี (Actual/365 — มาตรฐานส่วนใหญ่)</option>
-              <option value="actual">365 / 366 วันตามปีอธิกสุรทิน (Actual/Actual — เช่น ธอส./กรุงไทย)</option>
+              <option value="365">{tr('365 วันคงที่ทุกปี (Actual/365 — มาตรฐานส่วนใหญ่)', 'Fixed 365 days/yr (Actual/365 — standard)', '固定每年 365 天（Actual/365 — 常规标准）')}</option>
+              <option value="actual">{tr('365 / 366 วันตามปีอธิกสุรทิน (Actual/Actual — เช่น ธอส./กรุงไทย)', '365 / 366 leap-year days (Actual/Actual — e.g. GHB/KTB)', '按闰年 365/366 天计息（Actual/Actual）')}</option>
             </select>
           </div>
 
@@ -1059,10 +1074,10 @@ function AccountConfigEditor({
                 />
                 <span>
                   <strong className="text-stone-800 dark:text-slate-200">
-                    นับดอกเบี้ยบัญชีนี้เข้าสิทธิ์ลดหย่อนภาษีดอกเบี้ยบ้าน (สูงสุด ฿100,000/ปี)
+                    {tr('นับดอกเบี้ยบัญชีนี้เข้าสิทธิ์ลดหย่อนภาษีดอกเบี้ยบ้าน (สูงสุด ฿100,000/ปี)', 'Include interest in Thai mortgage tax deduction (up to ฿100,000/yr)', '计入房贷利息个税抵扣额度（最高 ฿100,000/年）')}
                   </strong>
                   <span className="mt-0.5 block text-[11px] text-stone-500 dark:text-slate-400">
-                    โดยทั่วไปตามหลักเกณฑ์กรมสรรพากร ดอกเบี้ยเงินกู้ตกแต่งและกู้ซื้อประกัน (MRTA) ไม่สามารถนำมาลดหย่อนภาษีดอกเบี้ยบ้านได้ (ค่าเริ่มต้นจึงปิดไว้)
+                    {tr('โดยทั่วไปตามหลักเกณฑ์กรมสรรพากร ดอกเบี้ยเงินกู้ตกแต่งและกู้ซื้อประกัน (MRTA) ไม่สามารถนำมาลดหย่อนภาษีดอกเบี้ยบ้านได้ (ค่าเริ่มต้นจึงปิดไว้)', 'Under Thai Revenue Department rules, decoration and MRTA loan interest is typically not tax-deductible (unchecked by default).', '依据泰国税务局规定，装修贷与 MRTA 保险贷利息通常不可抵扣个税（默认关闭）。')}
                   </span>
                 </span>
               </label>
@@ -1077,10 +1092,10 @@ function AccountConfigEditor({
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
-                ตารางอัตราดอกเบี้ย &amp; ค่างวดขั้นบันได
+                {tr('ตารางอัตราดอกเบี้ย & ค่างวดขั้นบันได', 'Tiered Interest Rate & Payment Schedule', '阶梯利率与阶段月供计划')}
               </h2>
               <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
-                รองรับดอกเบี้ยขั้นบันไดและค่างวดขั้นบันไดของธนาคารไทย (เว้นช่องค่างวดช่วงไว้หากใช้ค่างวดปกติเท่ากันทุกช่วง)
+                {tr('รองรับดอกเบี้ยขั้นบันไดและค่างวดขั้นบันไดของธนาคารไทย (เว้นช่องค่างวดช่วงไว้หากใช้ค่างวดปกติเท่ากันทุกช่วง)', 'Supports stepped rates and payments (leave tier payment blank to use the default monthly payment).', '支持阶梯利率与阶段月供（阶段月供留空即沿用常规月供）。')}
               </p>
             </div>
 
@@ -1090,14 +1105,14 @@ function AccountConfigEditor({
               className="btn-interactive inline-flex items-center gap-1.5 self-start rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <Plus className="h-3.5 w-3.5" />
-              เพิ่มช่วงดอกเบี้ย
+              {tr('เพิ่มช่วงดอกเบี้ย', 'Add Rate Tier', '添加利率阶段')}
             </button>
           </div>
 
           {/* Quick Thai Bank Presets */}
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-medium text-stone-400 dark:text-slate-500">
-              รูปแบบแนะนำ:
+              {tr('รูปแบบแนะนำ:', 'Presets:', '推荐模板：')}
             </span>
             {availablePresets.map((preset) => (
               <button
@@ -1120,7 +1135,7 @@ function AccountConfigEditor({
               >
                 <div className="sm:col-span-3">
                   <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
-                    ชื่อช่วงดอกเบี้ย
+                    {tr('ชื่อช่วงดอกเบี้ย', 'Tier Label', '阶段名称')}
                   </label>
                   <input
                     type="text"
@@ -1132,7 +1147,7 @@ function AccountConfigEditor({
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
-                    ตั้งแต่งวดที่
+                    {tr('ตั้งแต่งวดที่', 'From Mo.', '起始期数')}
                   </label>
                   <input
                     type="number"
@@ -1144,12 +1159,12 @@ function AccountConfigEditor({
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
-                    ถึงงวด (ว่าง=จบ)
+                    {tr('ถึงงวด (ว่าง=จบ)', 'To Mo. (blank=end)', '结束期数（空=至末期）')}
                   </label>
                   <input
                     type="number"
                     min={1}
-                    placeholder="จนจบสัญญา"
+                    placeholder={tr('จนจบสัญญา', 'End of term', '至合同结束')}
                     value={tier.toMonth}
                     onChange={(e) => updateTier(idx, { toMonth: e.target.value })}
                     className="input-smooth mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
@@ -1157,7 +1172,7 @@ function AccountConfigEditor({
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
-                    ดอกเบี้ย (%/ปี)
+                    {tr('ดอกเบี้ย (%/ปี)', 'Rate (%/yr)', '利率（%/年）')}
                   </label>
                   <input
                     type="number"
@@ -1171,13 +1186,13 @@ function AccountConfigEditor({
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-[11px] font-medium text-stone-500 dark:text-slate-400">
-                    ค่างวดช่วงนี้ (฿)
+                    {tr('ค่างวดช่วงนี้ (฿)', 'Tier Pmt (฿)', '阶段月供（฿）')}
                   </label>
                   <input
                     type="number"
                     step="100"
                     min={minPayment}
-                    placeholder="ใช้ค่าปกติ"
+                    placeholder={tr('ใช้ค่าปกติ', 'Default', '沿用常规')}
                     value={tier.scheduledPayment}
                     onChange={(e) => updateTier(idx, { scheduledPayment: e.target.value })}
                     className="input-smooth mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
@@ -1188,7 +1203,7 @@ function AccountConfigEditor({
                     type="button"
                     disabled={tierDrafts.length <= 1}
                     onClick={() => removeTier(idx)}
-                    aria-label="ลบช่วงดอกเบี้ย"
+                    aria-label={tr('ลบช่วงดอกเบี้ย', 'Remove rate tier', '删除利率阶段')}
                     className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 dark:hover:bg-rose-950/50"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -1221,7 +1236,7 @@ function AccountConfigEditor({
                     className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    ลบบัญชีนี้
+                    {tr('ลบบัญชีนี้', 'Delete Account', '删除此账户')}
                   </button>
                 ) : (
                   <div className="animate-fade-in flex items-center gap-2">
@@ -1233,14 +1248,14 @@ function AccountConfigEditor({
                       }}
                       className="btn-interactive rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700"
                     >
-                      ยืนยันลบบัญชี &ldquo;{subLoan.name}&rdquo;
+                      {tr(`ยืนยันลบบัญชี “${subLoan.name}”`, `Confirm Delete “${subLoan.name}”`, `确认删除“${subLoan.name}”`)}
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteSub(false)}
                       className="btn-interactive rounded-xl border border-stone-200 px-3 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
-                      ยกเลิก
+                      {tr('ยกเลิก', 'Cancel', '取消')}
                     </button>
                   </div>
                 ))}
@@ -1252,7 +1267,7 @@ function AccountConfigEditor({
               className="btn-interactive inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#3f7660] to-[#2e624d] px-5 py-2.5 text-xs font-semibold text-white shadow-md shadow-emerald-900/15 hover:brightness-105 dark:from-emerald-600 dark:to-teal-600"
             >
               <Save className="h-4 w-4" />
-              บันทึกการตั้งค่าและคำนวณใหม่
+              {tr('บันทึกการตั้งค่าและคำนวณใหม่', 'Save Settings & Recalculate', '保存设置并重新计算')}
             </button>
           </div>
         </section>

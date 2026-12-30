@@ -2,6 +2,7 @@
 
 import React, { useEffect, useId, useRef } from 'react';
 import { AlertTriangle, Trash2, X } from 'lucide-react';
+import { useLanguage } from '@/components/LanguageProvider';
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -23,13 +24,16 @@ export function ConfirmDialog({
   open,
   title,
   description,
-  confirmLabel = 'ยืนยัน',
-  cancelLabel = 'ยกเลิก',
+  confirmLabel,
+  cancelLabel,
   tone = 'danger',
   busy = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const { tr } = useLanguage();
+  const effectiveConfirmLabel = confirmLabel ?? tr('ยืนยัน', 'Confirm', '确认');
+  const effectiveCancelLabel = cancelLabel ?? tr('ยกเลิก', 'Cancel', '取消');
   const titleId = useId();
   const descId = useId();
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -116,7 +120,7 @@ export function ConfirmDialog({
             type="button"
             disabled={busy}
             onClick={onCancel}
-            aria-label="ปิดหน้าต่าง"
+            aria-label={tr('ปิดหน้าต่าง', 'Close dialog', '关闭对话框')}
             className="btn-interactive -mr-1 -mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           >
             <X className="h-4 w-4" />
@@ -131,7 +135,7 @@ export function ConfirmDialog({
             onClick={onCancel}
             className="btn-interactive inline-flex h-10 items-center justify-center rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:h-9 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
-            {cancelLabel}
+            {effectiveCancelLabel}
           </button>
           <button
             type="button"
@@ -139,7 +143,9 @@ export function ConfirmDialog({
             onClick={onConfirm}
             className={`btn-interactive inline-flex h-10 items-center justify-center rounded-xl px-4 text-xs font-semibold disabled:opacity-50 sm:h-9 ${confirmBtnClass}`}
           >
-            {busy ? 'กำลังดำเนินการ...' : confirmLabel}
+            {busy
+              ? tr('กำลังดำเนินการ...', 'Processing...', '处理中...')
+              : effectiveConfirmLabel}
           </button>
         </div>
       </div>

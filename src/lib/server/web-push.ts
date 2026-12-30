@@ -1,4 +1,5 @@
 import * as webpush from 'web-push';
+import { trLocale, type Locale } from '../i18n/types.ts';
 
 export interface VapidConfig {
   publicKey: string;
@@ -60,13 +61,19 @@ function ensureVapidInitialized(): VapidConfig | null {
 
 export async function sendWebPushNotification(
   target: WebPushTarget,
-  payload: PushPayload
+  payload: PushPayload,
+  locale: Locale = 'th'
 ): Promise<WebPushDeliveryResult> {
   if (!ensureVapidInitialized()) {
     return {
       ok: false,
       gone: false,
-      error: 'ยังไม่ได้ตั้งค่า NEXT_PUBLIC_VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY',
+      error: trLocale(
+        locale,
+        'ยังไม่ได้ตั้งค่า NEXT_PUBLIC_VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY',
+        'NEXT_PUBLIC_VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY are not configured.',
+        '尚未配置 NEXT_PUBLIC_VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY。'
+      ),
     };
   }
 
@@ -98,7 +105,9 @@ export async function sendWebPushNotification(
         : undefined;
     const gone = statusCode === 404 || statusCode === 410;
     const message =
-      err instanceof Error ? err.message : 'ส่งการแจ้งเตือนไม่สำเร็จ';
+      err instanceof Error
+        ? err.message
+        : trLocale(locale, 'ส่งการแจ้งเตือนไม่สำเร็จ', 'Failed to send push notification.', '推送通知发送失败。');
     return {
       ok: false,
       gone,

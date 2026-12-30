@@ -1,3 +1,4 @@
+import { trLocale, type Locale } from '../i18n/types.ts';
 import { evaluateHousingBenefit } from './benefit.ts';
 import { getBangkokTodayIso, getIsoParts } from './dates.ts';
 import {
@@ -324,6 +325,7 @@ function evaluatePayoffVsInvestComparison(input: {
   strategy: PayoffStrategyId;
   marginalTaxRatePercent: number;
   expectedInvestmentReturnPercent: number;
+  locale?: Locale;
 }): PayoffVsInvestComparison {
   const {
     planId,
@@ -336,6 +338,7 @@ function evaluatePayoffVsInvestComparison(input: {
     strategy,
     marginalTaxRatePercent,
     expectedInvestmentReturnPercent,
+    locale = 'th',
   } = input;
 
   const startYear = getIsoParts(todayIso).year;
@@ -349,7 +352,8 @@ function evaluatePayoffVsInvestComparison(input: {
       strategy,
       rolloverFreedPayment: true,
     },
-    todayIso
+    todayIso,
+    locale
   );
 
   const taxRefundCurrent = calculateFutureTaxRefund(
@@ -389,9 +393,24 @@ function evaluatePayoffVsInvestComparison(input: {
       horizonMonths: 0,
       expectedInvestmentReturnPercent,
       breakEvenInvestmentReturnPercent: 0,
-      payoff100: emptyPath('payoff_100', 'โปะหนี้ 100%', planRun, taxRefundPlan),
-      hybrid5050: emptyPath('hybrid_50_50', 'ผสม 50 / 50', hybridRun, taxRefundHybrid),
-      invest100: emptyPath('invest_100', 'ลงทุน 100%', currentRun, taxRefundCurrent),
+      payoff100: emptyPath(
+        'payoff_100',
+        trLocale(locale, 'โปะหนี้ 100%', '100% Payoff', '100% 提前还款'),
+        planRun,
+        taxRefundPlan
+      ),
+      hybrid5050: emptyPath(
+        'hybrid_50_50',
+        trLocale(locale, 'ผสม 50 / 50', '50/50 Hybrid', '50/50 均衡分配'),
+        hybridRun,
+        taxRefundHybrid
+      ),
+      invest100: emptyPath(
+        'invest_100',
+        trLocale(locale, 'ลงทุน 100%', '100% Invest', '100% 投资'),
+        currentRun,
+        taxRefundCurrent
+      ),
       wealthWinner: 'payoff_100',
       netAdvantagePayoffVsInvest: 0,
       chartSeries: [],
@@ -440,7 +459,7 @@ function evaluatePayoffVsInvestComparison(input: {
       chartSeries.push({
         yearOffset: 0,
         year: firstFutureYear,
-        label: 'เริ่ม',
+        label: trLocale(locale, 'เริ่ม', 'Start', '开始'),
         payoff100NetWealth: initWealth,
         hybrid5050NetWealth: initWealth,
         invest100NetWealth: initWealth,
@@ -481,7 +500,7 @@ function evaluatePayoffVsInvestComparison(input: {
           chartSeries.push({
             yearOffset: Math.round(((i + 1) / 12) * 10) / 10,
             year: yr,
-            label: `ปีที่ ${yearOffset}`,
+            label: trLocale(locale, `ปีที่ ${yearOffset}`, `Year ${yearOffset}`, `第${yearOffset}年`),
             payoff100NetWealth: Math.round(pPayoff + refPayoff - payoffDebt),
             hybrid5050NetWealth: Math.round(pHybrid + refHybrid - hybridDebt),
             invest100NetWealth: Math.round(pInvest + refInvest - investDebt),
@@ -543,7 +562,7 @@ function evaluatePayoffVsInvestComparison(input: {
 
   const payoff100: PayoffVsInvestPathResult = {
     id: 'payoff_100',
-    label: 'โปะหนี้ 100%',
+    label: trLocale(locale, 'โปะหนี้ 100%', '100% Payoff', '100% 提前还款'),
     endingInvestmentPortfolio: expectedOut.payoff100Portfolio,
     totalFutureInterestPaid: planRun.futureInterest,
     totalFutureTaxRefund: taxRefundPlan,
@@ -553,7 +572,7 @@ function evaluatePayoffVsInvestComparison(input: {
   };
   const hybrid5050: PayoffVsInvestPathResult = {
     id: 'hybrid_50_50',
-    label: 'ผสม 50 / 50',
+    label: trLocale(locale, 'ผสม 50 / 50', '50/50 Hybrid', '50/50 均衡分配'),
     endingInvestmentPortfolio: expectedOut.hybrid5050Portfolio,
     totalFutureInterestPaid: hybridRun.futureInterest,
     totalFutureTaxRefund: taxRefundHybrid,
@@ -563,7 +582,7 @@ function evaluatePayoffVsInvestComparison(input: {
   };
   const invest100: PayoffVsInvestPathResult = {
     id: 'invest_100',
-    label: 'ลงทุน 100%',
+    label: trLocale(locale, 'ลงทุน 100%', '100% Invest', '100% 投资'),
     endingInvestmentPortfolio: expectedOut.invest100Portfolio,
     totalFutureInterestPaid: currentRun.futureInterest,
     totalFutureTaxRefund: taxRefundCurrent,
@@ -617,19 +636,21 @@ function getNextRateStepUp(
 export function evaluatePayoffAdvisor(
   state: CondoLoanState,
   rawProfile: FinancialProfile,
-  todayIso?: string
+  todayIso?: string,
+  locale: Locale = 'th'
 ): PayoffAdvisorAnalysis {
   const today = todayIso ?? getBangkokTodayIso();
   const startYear = getIsoParts(today).year;
   const profile = normalizeFinancialProfile(rawProfile) ?? createDefaultFinancialProfile();
 
-  const portfolio = calculatePortfolioProjection(state, today);
+  const portfolio = calculatePortfolioProjection(state, today, locale);
   const benefitEval = evaluateHousingBenefit({
     state,
     rows: portfolio.rows,
     summary: portfolio.summary,
     selectedAccountId: 'all',
     todayIso: today,
+    locale,
   });
 
   const activeEntries = portfolio.accounts.filter(
@@ -744,7 +765,8 @@ export function evaluatePayoffAdvisor(
       strategy: 'none',
       rolloverFreedPayment: false,
     },
-    today
+    today,
+    locale
   );
 
   // Tax optimization summary
@@ -961,7 +983,8 @@ export function evaluatePayoffAdvisor(
         strategy,
         rolloverFreedPayment: true,
       },
-      today
+      today,
+      locale
     );
 
     const grossInterestSavedVsCurrent = round2(
@@ -994,6 +1017,7 @@ export function evaluatePayoffAdvisor(
       strategy,
       marginalTaxRatePercent,
       expectedInvestmentReturnPercent: profile.expectedInvestmentReturnPercent,
+      locale,
     });
 
     return {
@@ -1034,24 +1058,54 @@ export function evaluatePayoffAdvisor(
   const scenarios: PayoffScenarioSummary[] = [
     buildScenario({
       id: 'conservative',
-      title: 'แผนอุ่นใจ (Conservative)',
-      tagline: 'เน้นสภาพคล่องสูง เติมเงินสำรองก่อน โปะเพิ่มแบบไม่ตึงมือ',
+      title: trLocale(
+        locale,
+        'แผนอุ่นใจ (Conservative)',
+        'Conservative Plan',
+        '稳健计划（Conservative）'
+      ),
+      tagline: trLocale(
+        locale,
+        'เน้นสภาพคล่องสูง เติมเงินสำรองก่อน โปะเพิ่มแบบไม่ตึงมือ',
+        'Prioritize liquidity, top up your emergency fund first, and prepay comfortably.',
+        '优先保证流动性，先补足应急储备金，再轻松进行提前还款。'
+      ),
       extraMonthlyRaw: safeMaxMonthlyExtra * conservativeMonthlyFactor,
       bonusRatio: hasEmergencyGap ? Math.min(0.2, bonusCapRatio) : Math.min(0.35, bonusCapRatio),
       oneTimeRatio: hasEmergencyGap ? 0 : Math.min(0.3, bonusCapRatio),
     }),
     buildScenario({
       id: 'balanced',
-      title: 'แผนสมดุล (Balanced)',
-      tagline: 'สมดุลระหว่างลดดอกเบี้ยบ้านเร็วกับเงินสดสำรองและเป้าหมายลงทุน',
+      title: trLocale(
+        locale,
+        'แผนสมดุล (Balanced)',
+        'Balanced Plan',
+        '均衡计划（Balanced）'
+      ),
+      tagline: trLocale(
+        locale,
+        'สมดุลระหว่างลดดอกเบี้ยบ้านเร็วกับเงินสดสำรองและเป้าหมายลงทุน',
+        'Balance faster mortgage interest savings with cash reserves and investment goals.',
+        '在加速节省房贷利息、应急现金储备与投资目标之间取得平衡。'
+      ),
       extraMonthlyRaw: safeMaxMonthlyExtra * balancedMonthlyFactor,
       bonusRatio: Math.min(0.6, bonusCapRatio),
       oneTimeRatio: hasEmergencyGap ? Math.min(0.3, bonusCapRatio) : Math.min(0.6, bonusCapRatio),
     }),
     buildScenario({
       id: 'aggressive',
-      title: 'แผนเร่งปิดหนี้ (Aggressive)',
-      tagline: 'ดันยอดโปะเต็มเพดาน DSR ที่ปลอดภัย เพื่อจบหนี้และตัดดอกเบี้ยเร็วสุด',
+      title: trLocale(
+        locale,
+        'แผนเร่งปิดหนี้ (Aggressive)',
+        'Aggressive Payoff Plan',
+        '激进还贷计划（Aggressive）'
+      ),
+      tagline: trLocale(
+        locale,
+        'ดันยอดโปะเต็มเพดาน DSR ที่ปลอดภัย เพื่อจบหนี้และตัดดอกเบี้ยเร็วสุด',
+        'Push extra payments up to your safe DSR ceiling to clear debt and cut interest fastest.',
+        '在安全负债率（DSR）上限内最大化提前还款，最快还清贷款并压低总利息。'
+      ),
       extraMonthlyRaw: safeMaxMonthlyExtra * aggressiveMonthlyFactor,
       bonusRatio: bonusCapRatio,
       oneTimeRatio: bonusCapRatio,
@@ -1062,8 +1116,18 @@ export function evaluatePayoffAdvisor(
     scenarios.push(
       buildScenario({
         id: 'bonus_only',
-        title: 'โปะเฉพาะโบนัส/ก้อนใหญ่',
-        tagline: 'ไม่เพิ่มภาระรายเดือนเลย ใช้เงินก้อนโบนัส/รายได้พิเศษมาตัดต้นอย่างเดียว',
+        title: trLocale(
+          locale,
+          'โปะเฉพาะโบนัส/ก้อนใหญ่',
+          'Bonus / Lump-Sum Only',
+          '仅用奖金/大额资金提前还款'
+        ),
+        tagline: trLocale(
+          locale,
+          'ไม่เพิ่มภาระรายเดือนเลย ใช้เงินก้อนโบนัส/รายได้พิเศษมาตัดต้นอย่างเดียว',
+          'Keep monthly obligations unchanged and apply only bonuses or windfalls to principal.',
+          '不增加每月固定支出，仅将奖金或额外收入用于削减本金。'
+        ),
         extraMonthlyRaw: 0,
         bonusRatio: Math.min(0.8, bonusCapRatio),
         oneTimeRatio: Math.min(0.8, bonusCapRatio),
@@ -1116,7 +1180,8 @@ export function evaluatePayoffAdvisor(
         strategy,
         rolloverFreedPayment: true,
       },
-      today
+      today,
+      locale
     );
     const lumpOnlyRun = simulateFlexiblePayoffPlan(
       state,
@@ -1126,7 +1191,8 @@ export function evaluatePayoffAdvisor(
         strategy,
         rolloverFreedPayment: true,
       },
-      today
+      today,
+      locale
     );
     const monthlyInterestSaved = round2(
       Math.max(0, currentRun.totalInterest - monthlySplitRun.totalInterest)
@@ -1153,7 +1219,8 @@ export function evaluatePayoffAdvisor(
         strategy: 'avalanche',
         rolloverFreedPayment: true,
       },
-      today
+      today,
+      locale
     );
     const mainRun = simulateFlexiblePayoffPlan(
       state,
@@ -1163,7 +1230,8 @@ export function evaluatePayoffAdvisor(
         strategy: 'main_first',
         rolloverFreedPayment: true,
       },
-      today
+      today,
+      locale
     );
     const avalancheInterestSaved = round2(
       Math.max(0, currentRun.totalInterest - avRun.totalInterest)

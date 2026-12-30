@@ -1,7 +1,9 @@
+import { trLocale, type Locale } from '../i18n/types.ts';
 import {
   addMonthsClamped,
   daysBetween,
   daysInYear,
+  formatDisplayShortYearLabel,
   formatThaiMonthYear,
   getBangkokTodayIso,
   getInstallmentDueDate,
@@ -99,12 +101,13 @@ interface NormalizedTier {
 
 function normalizeRateTiers(
   startDate: string,
-  rateSchedule: InterestRateTier[]
+  rateSchedule: InterestRateTier[],
+  locale: Locale = 'th'
 ): NormalizedTier[] {
   const fallback: InterestRateTier[] = [
     {
       id: 'default-tier',
-      label: 'อัตราดอกเบี้ยปกติ',
+      label: trLocale(locale, 'อัตราดอกเบี้ยปกติ', 'Standard Rate', '标准利率'),
       fromMonth: 1,
       toMonth: null,
       annualRate: 5.0,
@@ -542,6 +545,7 @@ interface TimelineOptions {
   annualLumpSumMonth?: number;
   todayIso: string;
   rateScheduleOverride?: InterestRateTier[];
+  locale?: Locale;
 }
 
 interface TimelineRunResult {
@@ -560,6 +564,7 @@ function runCombinedTimeline(
   options: TimelineOptions
 ): TimelineRunResult {
   const { config, scheduledPayments } = state;
+  const locale: Locale = options.locale ?? 'th';
   const activeRates = options.rateScheduleOverride ?? config.rateSchedule;
   const basis: DayCountBasis = config.dayCountBasis === 'actual' ? 'actual' : '365';
   const extraMonthlyFuture = Math.max(0, Number(options.extraMonthlyFuture) || 0);
@@ -712,11 +717,26 @@ function runCombinedTimeline(
         annualLumpSumFuture > 0 && dueMonth === annualLumpSumMonth ? annualLumpSumFuture : 0;
       amount = round2(scheduledBase + extraMonthlyFuture + lumpSum);
       if (extraMonthlyFuture > 0 && lumpSum > 0) {
-        note = 'จำลองโปะรายเดือน + ก้อนใหญ่รายปี';
+        note = trLocale(
+          locale,
+          'จำลองโปะรายเดือน + ก้อนใหญ่รายปี',
+          'Simulated monthly + annual lump sum',
+          '模拟月度+年度大额提前还款'
+        );
       } else if (lumpSum > 0) {
-        note = 'จำลองโปะก้อนใหญ่รายปี';
+        note = trLocale(
+          locale,
+          'จำลองโปะก้อนใหญ่รายปี',
+          'Simulated annual lump sum',
+          '模拟年度大额提前还款'
+        );
       } else if (extraMonthlyFuture > 0) {
-        note = 'จำลองโปะรายเดือน';
+        note = trLocale(
+          locale,
+          'จำลองโปะรายเดือน',
+          'Simulated monthly extra payment',
+          '模拟月度提前还款'
+        );
       }
     }
 
@@ -910,7 +930,8 @@ export function previewPaymentImpact(
 function buildComparisonCharts(
   config: LoanConfig,
   baseline: NormalScheduleResult,
-  actual: TimelineRunResult
+  actual: TimelineRunResult,
+  locale: Locale = 'th'
 ): { chartFullTerm: ChartPoint[]; chartFirst36Months: ChartPoint[] } {
   const maxMonths = Math.max(baseline.totalMonths, actual.totalMonths);
   const { year: startYear, month: startMonth, day: startDay } = getIsoParts(config.startDate);
@@ -929,8 +950,14 @@ function buildComparisonCharts(
 
     return {
       monthIndex,
-      label: monthIndex === 0 ? 'เริ่มต้น' : `งวด ${monthIndex}`,
-      yearLabel: monthIndex === 0 ? 'เริ่มกู้' : formatThaiMonthYear(date),
+      label:
+        monthIndex === 0
+          ? trLocale(locale, 'เริ่มต้น', 'Start', '开始')
+          : trLocale(locale, `งวด ${monthIndex}`, `#${monthIndex}`, `第${monthIndex}期`),
+      yearLabel:
+        monthIndex === 0
+          ? trLocale(locale, 'เริ่มกู้', 'Loan Start', '起贷')
+          : formatThaiMonthYear(date, locale),
       date,
       normalBalance: Math.round(normalBal),
       actualBalance: Math.round(actualBal),
@@ -966,7 +993,8 @@ function buildComparisonCharts(
 
 export function calculateLoanProjection(
   state: CondoLoanState,
-  todayIso?: string
+  todayIso?: string,
+  locale: Locale = 'th'
 ): LoanProjectionResult {
   const today = todayIso ?? getBangkokTodayIso();
   const { config } = state;
@@ -974,11 +1002,12 @@ export function calculateLoanProjection(
 
   const baseline = calculateNormalSchedule(config);
   const actualSnapshot = replayActualPaidOnly(state);
-  const timeline = runCombinedTimeline(state, { todayIso: today });
+  const timeline = runCombinedTimeline(state, { todayIso: today, locale });
   const { chartFullTerm, chartFirst36Months } = buildComparisonCharts(
     config,
     baseline,
-    timeline
+    timeline,
+    locale
   );
 
   const initialLoanAmount = Math.max(0, round2(config.initialLoanAmount));
@@ -1092,16 +1121,18 @@ export function calculateLoanProjection(
 export function simulateExtraPayments(
   state: CondoLoanState,
   params: SimulationParams,
-  todayIso?: string
+  todayIso?: string,
+  locale: Locale = 'th'
 ): SimulationResult {
   const today = todayIso ?? getBangkokTodayIso();
   const baseline = calculateNormalSchedule(state.config);
-  const current = runCombinedTimeline(state, { todayIso: today });
+  const current = runCombinedTimeline(state, { todayIso: today, locale });
   const simulated = runCombinedTimeline(state, {
     todayIso: today,
     extraMonthlyFuture: Math.max(0, Number(params.extraMonthly) || 0),
     annualLumpSumFuture: Math.max(0, Number(params.annualLumpSum) || 0),
     annualLumpSumMonth: params.annualLumpSumMonth,
+    locale,
   });
 
   const milestoneMonths = Math.max(1, Math.round(state.config.refinanceMilestoneMonths || 36));
@@ -1146,7 +1177,10 @@ export function simulateExtraPayments(
             addMonthsClamped(startYear, startMonth, startDay, m);
       return {
         monthIndex: m,
-        label: m === 0 ? 'เริ่มกู้' : `งวด ${m}`,
+        label:
+          m === 0
+            ? trLocale(locale, 'เริ่มกู้', 'Start', '开始')
+            : trLocale(locale, `งวด ${m}`, `#${m}`, `第${m}期`),
         date,
         normalBalance: Math.round(
           m < baseline.balanceByMonth.length ? baseline.balanceByMonth[m] : 0
@@ -1189,6 +1223,7 @@ function buildPostMilestoneRateSchedule(
     postLabel?: string;
     newScheduledPayment?: number | null;
     idPrefix?: string;
+    locale?: Locale;
   }
 ): InterestRateTier[] {
   const safeAtMonth = Math.max(1, Math.round(atMonth));
@@ -1213,6 +1248,7 @@ function buildPostMilestoneRateSchedule(
   const promoLen = Math.max(1, Math.round(newPromoMonths));
   const promoEnd = nextStart + promoLen - 1;
   const prefix = options?.idPrefix ?? 'refi';
+  const locale: Locale = options?.locale ?? 'th';
   const schedOverride =
     options?.newScheduledPayment !== undefined &&
     options?.newScheduledPayment !== null &&
@@ -1225,7 +1261,14 @@ function buildPostMilestoneRateSchedule(
     ...before,
     {
       id: `${prefix}-promo-${nextStart}`,
-      label: options?.promoLabel ?? `โปรใหม่ (${promoLen} งวด)`,
+      label:
+        options?.promoLabel ??
+        trLocale(
+          locale,
+          `โปรใหม่ (${promoLen} งวด)`,
+          `New Promo (${promoLen} mo)`,
+          `新优惠期（${promoLen}期）`
+        ),
       fromMonth: nextStart,
       toMonth: promoEnd,
       annualRate: Math.max(0, round2(newPromoRate)),
@@ -1233,7 +1276,9 @@ function buildPostMilestoneRateSchedule(
     },
     {
       id: `${prefix}-post-${promoEnd + 1}`,
-      label: options?.postLabel ?? 'หลังหมดโปรใหม่',
+      label:
+        options?.postLabel ??
+        trLocale(locale, 'หลังหมดโปรใหม่', 'Post-Promo Rate', '优惠期后利率'),
       fromMonth: promoEnd + 1,
       toMonth: null,
       annualRate: Math.max(0, round2(newPostRate)),
@@ -1396,11 +1441,14 @@ const ACCOUNT_CATEGORY_ORDER: Record<LoanAccountCategory, number> = {
   insurance: 2,
 };
 
-export function getAllLoanAccounts(state: CondoLoanState): LoanAccountDescriptor[] {
+export function getAllLoanAccounts(
+  state: CondoLoanState,
+  locale: Locale = 'th'
+): LoanAccountDescriptor[] {
   const mainAccount: LoanAccountDescriptor = {
     id: MAIN_LOAN_ACCOUNT_ID,
     category: 'main',
-    name: 'สินเชื่อคอนโดหลัก',
+    name: trLocale(locale, 'สินเชื่อคอนโดหลัก', 'Main Condo Loan', '主房贷账户'),
     taxDeductible: true,
     config: state.config,
     scheduledPayments: state.scheduledPayments,
@@ -1460,10 +1508,11 @@ function monthDiff(baseIso: string, targetIso: string): number {
 
 export function calculatePortfolioProjection(
   state: CondoLoanState,
-  todayIso?: string
+  todayIso?: string,
+  locale: Locale = 'th'
 ): PortfolioProjectionResult {
   const today = todayIso ?? getBangkokTodayIso();
-  const descriptors = getAllLoanAccounts(state);
+  const descriptors = getAllLoanAccounts(state, locale);
 
   const runs = descriptors.map((account) => {
     const accountState: CondoLoanState = {
@@ -1475,8 +1524,8 @@ export function calculatePortfolioProjection(
       updatedAt: state.updatedAt,
     };
     const baseline = calculateNormalSchedule(account.config);
-    const timeline = runCombinedTimeline(accountState, { todayIso: today });
-    const projection = calculateLoanProjection(accountState, today);
+    const timeline = runCombinedTimeline(accountState, { todayIso: today, locale });
+    const projection = calculateLoanProjection(accountState, today, locale);
     return { account, baseline, timeline, projection };
   });
 
@@ -1542,8 +1591,14 @@ export function calculatePortfolioProjection(
 
     return {
       monthIndex,
-      label: monthIndex === 0 ? 'เริ่มต้น' : `งวด ${monthIndex}`,
-      yearLabel: monthIndex === 0 ? 'เริ่มกู้' : formatThaiMonthYear(date),
+      label:
+        monthIndex === 0
+          ? trLocale(locale, 'เริ่มต้น', 'Start', '开始')
+          : trLocale(locale, `งวด ${monthIndex}`, `#${monthIndex}`, `第${monthIndex}期`),
+      yearLabel:
+        monthIndex === 0
+          ? trLocale(locale, 'เริ่มกู้', 'Loan Start', '起贷')
+          : formatThaiMonthYear(date, locale),
       date,
       normalBalance: Math.round(normalSum),
       actualBalance: Math.round(actualSum),
@@ -2208,11 +2263,12 @@ function runMultiAccountStrategy(
 export function simulateMultiAccountPayoff(
   state: CondoLoanState,
   params: MultiAccountPayoffParams,
-  todayIso?: string
+  todayIso?: string,
+  locale: Locale = 'th'
 ): MultiAccountPayoffResult {
   // Keep todayIso available for future extensions / consistent signature
   void todayIso;
-  const descriptors = getAllLoanAccounts(state);
+  const descriptors = getAllLoanAccounts(state, locale);
   const currentRun = runMultiAccountStrategy(descriptors, 'none', {
     extraMonthly: 0,
     annualLumpSum: 0,
@@ -2305,7 +2361,10 @@ export function simulateMultiAccountPayoff(
             addMonthsClamped(startYear, startMonth, startDay, m);
       return {
         monthIndex: m,
-        label: m === 0 ? 'เริ่มกู้' : `งวด ${m}`,
+        label:
+          m === 0
+            ? trLocale(locale, 'เริ่มกู้', 'Start', '开始')
+            : trLocale(locale, `งวด ${m}`, `#${m}`, `第${m}期`),
         date,
         currentBalance: Math.round(
           m < currentRun.balanceByMonth.length ? currentRun.balanceByMonth[m] : 0
@@ -2337,7 +2396,8 @@ export function simulateMultiAccountPayoff(
 export function applyLoanCycleAction(
   state: CondoLoanState,
   input: ApplyLoanCycleInput,
-  todayIso?: string
+  todayIso?: string,
+  locale: Locale = 'th'
 ): CondoLoanState {
   const today = todayIso ?? getBangkokTodayIso();
   const atMonth = Math.max(1, Math.min(600, Math.round(input.atMonth)));
@@ -2364,8 +2424,18 @@ export function applyLoanCycleAction(
 
   const actionLabel = input.actionType === 'refinance' ? 'Refinance' : 'Retention';
   const bankTag = bankName ? ` (${bankName})` : '';
-  const promoLabel = `${actionLabel}${bankTag} โปร ${promoMonths} งวด`;
-  const postLabel = `หลังหมดโปร ${actionLabel}`;
+  const promoLabel = trLocale(
+    locale,
+    `${actionLabel}${bankTag} โปร ${promoMonths} งวด`,
+    `${actionLabel}${bankTag} Promo (${promoMonths} mo)`,
+    `${actionLabel}${bankTag} 优惠期（${promoMonths}期）`
+  );
+  const postLabel = trLocale(
+    locale,
+    `หลังหมดโปร ${actionLabel}`,
+    `Post-${actionLabel} Promo`,
+    `${actionLabel} 优惠期后`
+  );
   const idPrefix = `${input.actionType}-${Date.now()}`;
   const createdAt = new Date().toISOString();
 
@@ -2397,6 +2467,7 @@ export function applyLoanCycleAction(
         postLabel,
         newScheduledPayment,
         idPrefix: `${idPrefix}-${idx}`,
+        locale,
       }
     );
 
@@ -2407,7 +2478,7 @@ export function applyLoanCycleAction(
       rateSchedule: nextSchedule,
     };
 
-    let accountName = 'สินเชื่อคอนโดหลัก';
+    let accountName = trLocale(locale, 'สินเชื่อคอนโดหลัก', 'Main Condo Loan', '主房贷账户');
     if (accountId === MAIN_LOAN_ACCOUNT_ID) {
       nextMainConfig = updatedConfig;
     } else if (nextSubLoans) {
@@ -2450,12 +2521,19 @@ export function applyLoanCycleAction(
       date: primaryEffectiveDate,
       category: 'other',
       title: `${
-        input.actionType === 'refinance' ? 'ค่าใช้จ่าย Refinance' : 'ค่าธรรมเนียม Retention'
+        input.actionType === 'refinance'
+          ? trLocale(locale, 'ค่าใช้จ่าย Refinance', 'Refinance Costs', '转贷费用')
+          : trLocale(locale, 'ค่าธรรมเนียม Retention', 'Retention Fee', '续约手续费')
       }${bankTag}`,
       amount: upfrontFee,
       note:
         note ||
-        `บันทึกอัตโนมัติจากการทำ ${actionLabel} งวดที่ ${atMonth + 1} (โปร ${promoRate}% นาน ${promoMonths} งวด)`,
+        trLocale(
+          locale,
+          `บันทึกอัตโนมัติจากการทำ ${actionLabel} งวดที่ ${atMonth + 1} (โปร ${promoRate}% นาน ${promoMonths} งวด)`,
+          `Auto-logged from ${actionLabel} at installment #${atMonth + 1} (promo ${promoRate}% for ${promoMonths} mo)`,
+          `由第${atMonth + 1}期 ${actionLabel} 自动记录（优惠利率 ${promoRate}%，共 ${promoMonths} 期）`
+        ),
     };
     nextExpenses = [expenseEntry, ...state.expenses];
   }
@@ -2475,7 +2553,8 @@ export function applyLoanCycleAction(
  * Supports both single-account `ScheduleRow[]` and multi-account `PortfolioScheduleRow[]`.
  */
 export function buildAmortizationBreakdown(
-  rows: Array<ScheduleRow | PortfolioScheduleRow>
+  rows: Array<ScheduleRow | PortfolioScheduleRow>,
+  locale: Locale = 'th'
 ): AmortizationBreakdownResult {
   const byYear = new Map<
     number,
@@ -2565,7 +2644,7 @@ export function buildAmortizationBreakdown(
       return {
         year: agg.year,
         beYear,
-        label: `พ.ศ. ${String(beYear).slice(-2)}`,
+        label: formatDisplayShortYearLabel(agg.year, locale),
         principalPaid: agg.principalPaid,
         interestPaid: agg.interestPaid,
         extraPaid: agg.extraPaid,
@@ -2609,10 +2688,11 @@ export function buildAmortizationBreakdown(
 export function simulateFlexiblePayoffPlan(
   state: CondoLoanState,
   params: FlexiblePayoffParams,
-  todayIso?: string
+  todayIso?: string,
+  locale: Locale = 'th'
 ): FlexiblePayoffRunResult {
   void todayIso;
-  const allDescriptors = getAllLoanAccounts(state);
+  const allDescriptors = getAllLoanAccounts(state, locale);
   const selectedIds =
     Array.isArray(params.accountIds) && params.accountIds.length > 0
       ? new Set(params.accountIds)

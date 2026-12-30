@@ -23,6 +23,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useLanguage } from '@/components/LanguageProvider';
 import { useTheme } from '@/components/ThemeProvider';
 import {
   AnimatedNumber,
@@ -33,8 +34,10 @@ import {
   formatMonthsToThaiDuration,
   formatThaiDate,
   formatThaiMonthYear,
-  THAI_FULL_MONTHS,
+  getFullMonths,
 } from '@/lib/condoloan/dates';
+import { localizeKnownDefaultLabel } from '@/lib/i18n/messages/condoloan';
+import type { Locale } from '@/lib/i18n/types';
 import { simulateMultiAccountPayoff } from '@/lib/condoloan/engine';
 import type {
   CondoLoanState,
@@ -48,7 +51,7 @@ import {
   formatThb,
   formatThbCompact,
   getChartPalette,
-  LOAN_ACCOUNT_META,
+  getLoanAccountMeta,
 } from './formatters';
 
 interface MultiAccountOptimizerViewProps {
@@ -63,14 +66,18 @@ interface MultiAccountOptimizerViewProps {
   } | null;
 }
 
+type TrFn = (th: string, en: string, zh: string) => string;
+
 interface OptimizerTooltipProps {
   active?: boolean;
   payload?: Array<{
     payload?: MultiAccountChartPoint;
   }>;
+  locale: Locale;
+  tr: TrFn;
 }
 
-function OptimizerChartTooltip({ active, payload }: OptimizerTooltipProps) {
+function OptimizerChartTooltip({ active, payload, locale, tr }: OptimizerTooltipProps) {
   if (!active || !payload || payload.length === 0) return null;
   const pt = payload[0]?.payload;
   if (!pt) return null;
@@ -79,32 +86,32 @@ function OptimizerChartTooltip({ active, payload }: OptimizerTooltipProps) {
     <div className="rounded-xl border border-stone-200 bg-white/95 p-3 shadow-lg shadow-stone-900/5 dark:border-slate-700 dark:bg-slate-900/95">
       <div className="text-xs font-semibold text-stone-900 dark:text-slate-100">
         {pt.monthIndex === 0
-          ? 'เริ่มต้นสัญญา'
-          : `งวดที่ ${pt.monthIndex} (${formatThaiMonthYear(pt.date)})`}
+          ? tr('เริ่มต้นสัญญา', 'Loan Start', '贷款起始')
+          : `${tr(`งวดที่ ${pt.monthIndex}`, `Installment #${pt.monthIndex}`, `第 ${pt.monthIndex} 期`)} (${formatThaiMonthYear(pt.date, locale)})`}
       </div>
       <div className="mt-2 space-y-1 text-xs tabular-nums">
         <div className="flex items-center justify-between gap-4">
-          <span className="text-stone-500 dark:text-slate-400">แผนปัจจุบัน</span>
+          <span className="text-stone-500 dark:text-slate-400">{tr('แผนปัจจุบัน', 'Current Plan', '当前计划')}</span>
           <span className="font-medium text-stone-700 dark:text-slate-200">
-            ฿{formatThb(pt.currentBalance)}
+            ฿{formatThb(pt.currentBalance, 0, locale)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
-          <span className="text-emerald-700 dark:text-emerald-300">Avalanche (ดอกสูงสุดก่อน)</span>
+          <span className="text-emerald-700 dark:text-emerald-300">{tr('Avalanche (ดอกสูงสุดก่อน)', 'Avalanche (Highest Rate First)', '雪崩法（高利率优先）')}</span>
           <span className="font-bold text-emerald-800 dark:text-emerald-300">
-            ฿{formatThb(pt.avalancheBalance)}
+            ฿{formatThb(pt.avalancheBalance, 0, locale)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
-          <span className="text-sky-700 dark:text-sky-300">Snowball (ยอดเล็กสุดก่อน)</span>
+          <span className="text-sky-700 dark:text-sky-300">{tr('Snowball (ยอดเล็กสุดก่อน)', 'Snowball (Smallest Balance First)', '滚雪球法（小余额优先）')}</span>
           <span className="font-semibold text-sky-800 dark:text-sky-300">
-            ฿{formatThb(pt.snowballBalance)}
+            ฿{formatThb(pt.snowballBalance, 0, locale)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
-          <span className="text-amber-700 dark:text-amber-300">โปะคอนโดหลักก่อน</span>
+          <span className="text-amber-700 dark:text-amber-300">{tr('โปะคอนโดหลักก่อน', 'Main Loan First', '优先还主房贷')}</span>
           <span className="font-semibold text-amber-800 dark:text-amber-300">
-            ฿{formatThb(pt.mainFirstBalance)}
+            ฿{formatThb(pt.mainFirstBalance, 0, locale)}
           </span>
         </div>
       </div>
@@ -112,7 +119,7 @@ function OptimizerChartTooltip({ active, payload }: OptimizerTooltipProps) {
   );
 }
 
-const STRATEGY_META: Record<
+function getStrategyMeta(tr: TrFn): Record<
   PayoffStrategyId,
   {
     title: string;
@@ -121,29 +128,43 @@ const STRATEGY_META: Record<
     accentRing: string;
     iconBg: string;
   }
-> = {
-  avalanche: {
-    title: 'Avalanche · โปะดอกเบี้ยสูงสุดก่อน',
-    subtitle: 'ทุ่มงบโปะไปบัญชีที่เรตดอกเบี้ยแพงที่สุดก่อน เพื่อตัดดอกเบี้ยรวมให้น้อยที่สุด',
-    icon: Flame,
-    accentRing: 'ring-2 ring-emerald-500/45 border-emerald-400/90 dark:border-emerald-600',
-    iconBg: 'bg-emerald-50 text-[#3f7660] dark:bg-emerald-950/60 dark:text-emerald-300',
-  },
-  snowball: {
-    title: 'Snowball · ปิดยอดหนี้เล็กสุดก่อน',
-    subtitle: 'เร่งปิดบัญชีที่ยอดคงเหลือน้อยสุดให้จบไว ปลดล็อกค่างวดรายเดือนและสร้างกำลังใจ',
-    icon: Snowflake,
-    accentRing: 'ring-2 ring-sky-500/45 border-sky-400/90 dark:border-sky-600',
-    iconBg: 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300',
-  },
-  main_first: {
-    title: 'โปะสินเชื่อคอนโดหลักก่อน',
-    subtitle: 'โฟกัสลดเงินต้นก้อนใหญ่ในบัญชีหลักก่อน แล้วจึงค่อยไปปิดบัญชีตกแต่ง / ประกัน',
-    icon: TrendingDown,
-    accentRing: 'ring-2 ring-amber-500/45 border-amber-400/90 dark:border-amber-600',
-    iconBg: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
-  },
-};
+> {
+  return {
+    avalanche: {
+      title: tr('Avalanche · โปะดอกเบี้ยสูงสุดก่อน', 'Avalanche · Highest Rate First', '雪崩法 · 高利率优先'),
+      subtitle: tr(
+        'ทุ่มงบโปะไปบัญชีที่เรตดอกเบี้ยแพงที่สุดก่อน เพื่อตัดดอกเบี้ยรวมให้น้อยที่สุด',
+        'Direct extra payments to the highest-rate loan first to minimize total interest paid.',
+        '优先把额外预算投入利率最高的账户，最大限度减少总利息。'
+      ),
+      icon: Flame,
+      accentRing: 'ring-2 ring-emerald-500/45 border-emerald-400/90 dark:border-emerald-600',
+      iconBg: 'bg-emerald-50 text-[#3f7660] dark:bg-emerald-950/60 dark:text-emerald-300',
+    },
+    snowball: {
+      title: tr('Snowball · ปิดยอดหนี้เล็กสุดก่อน', 'Snowball · Smallest Balance First', '滚雪球法 · 小余额优先'),
+      subtitle: tr(
+        'เร่งปิดบัญชีที่ยอดคงเหลือน้อยสุดให้จบไว ปลดล็อกค่างวดรายเดือนและสร้างกำลังใจ',
+        'Clear the smallest balance first to free up monthly cashflow and build momentum.',
+        '先还清余额最小的账户，快速释放月度现金流并提升信心。'
+      ),
+      icon: Snowflake,
+      accentRing: 'ring-2 ring-sky-500/45 border-sky-400/90 dark:border-sky-600',
+      iconBg: 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300',
+    },
+    main_first: {
+      title: tr('โปะสินเชื่อคอนโดหลักก่อน', 'Main Condo Loan First', '优先还主房贷'),
+      subtitle: tr(
+        'โฟกัสลดเงินต้นก้อนใหญ่ในบัญชีหลักก่อน แล้วจึงค่อยไปปิดบัญชีตกแต่ง / ประกัน',
+        'Focus on reducing the largest main loan principal before tackling decoration or insurance loans.',
+        '先集中压降主房贷本金，再逐步清偿装修或保险贷款。'
+      ),
+      icon: TrendingDown,
+      accentRing: 'ring-2 ring-amber-500/45 border-amber-400/90 dark:border-amber-600',
+      iconBg: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+    },
+  };
+}
 
 export function MultiAccountOptimizerView({
   state,
@@ -152,7 +173,11 @@ export function MultiAccountOptimizerView({
   onAddSubLoan,
   initialPreset = null,
 }: MultiAccountOptimizerViewProps) {
+  const { locale, tr } = useLanguage();
   const { theme } = useTheme();
+  const monthNames = useMemo(() => getFullMonths(locale), [locale]);
+  const loanMeta = useMemo(() => getLoanAccountMeta(locale), [locale]);
+  const strategyMeta = useMemo(() => getStrategyMeta(tr), [tr]);
   const reducedMotion = usePrefersReducedMotion();
   const [extraMonthlyText, setExtraMonthlyText] = useState(() =>
     String(initialPreset?.extraMonthly ?? 5000)
@@ -184,9 +209,10 @@ export function MultiAccountOptimizerView({
           annualLumpSumMonth,
           rolloverFreedPayment,
         },
-        todayIso
+        todayIso,
+        locale
       ),
-    [state, extraMonthly, annualLumpSum, annualLumpSumMonth, rolloverFreedPayment, todayIso]
+    [state, extraMonthly, annualLumpSum, annualLumpSumMonth, rolloverFreedPayment, todayIso, locale]
   );
 
   const palette = getChartPalette(theme === 'dark');
@@ -198,10 +224,10 @@ export function MultiAccountOptimizerView({
           <Layers className="h-6 w-6" />
         </span>
         <h2 className="mt-4 text-base font-bold text-stone-900 dark:text-slate-100">
-          เครื่องมือจัดลำดับการโปะหลายบัญชี (Avalanche vs Snowball)
+          {tr('เครื่องมือจัดลำดับการโปะหลายบัญชี (Avalanche vs Snowball)', 'Multi-Account Payoff Optimizer (Avalanche vs Snowball)', '多账户还款排序优化（雪崩法 vs 滚雪球法）')}
         </h2>
         <p className="mx-auto mt-1.5 max-w-lg text-xs leading-relaxed text-stone-500 dark:text-slate-400">
-          ตอนนี้คุณมีเฉพาะบัญชีสินเชื่อคอนโดหลักเพียง 1 บัญชี หากเพิ่มบัญชีเงินกู้ตกแต่งเพิ่มเติม หรือเงินกู้ซื้อประกัน (MRTA) เครื่องมือนี้จะช่วยคำนวณเปรียบเทียบทันทีว่าควรโปะบัญชีไหนก่อนจึงจะประหยัดดอกเบี้ยและปลดหนี้ได้เร็วที่สุด
+          {tr('ตอนนี้คุณมีเฉพาะบัญชีสินเชื่อคอนโดหลักเพียง 1 บัญชี หากเพิ่มบัญชีเงินกู้ตกแต่งเพิ่มเติม หรือเงินกู้ซื้อประกัน (MRTA) เครื่องมือนี้จะช่วยคำนวณเปรียบเทียบทันทีว่าควรโปะบัญชีไหนก่อนจึงจะประหยัดดอกเบี้ยและปลดหนี้ได้เร็วที่สุด', 'You currently have only 1 main condo loan account. Add a decoration or MRTA insurance loan to compare which payoff order saves the most interest.', '目前您仅有 1 个主房贷账户。添加装修贷款或 MRTA 保险贷款后，可即时对比哪种还款顺序最省利息。')}
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
           <button
@@ -210,7 +236,7 @@ export function MultiAccountOptimizerView({
             className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/85 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100/80 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-300"
           >
             <Paintbrush className="h-3.5 w-3.5" />
-            + เพิ่มบัญชีตกแต่งเพิ่ม
+            {tr('+ เพิ่มบัญชีตกแต่งเพิ่ม', '+ Add Decoration Loan', '+ 添加装修贷款')}
           </button>
           <button
             type="button"
@@ -218,7 +244,7 @@ export function MultiAccountOptimizerView({
             className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-indigo-200/90 bg-indigo-50/85 px-4 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100/80 dark:border-indigo-800/60 dark:bg-indigo-950/50 dark:text-indigo-300"
           >
             <ShieldCheck className="h-3.5 w-3.5" />
-            + เพิ่มบัญชีประกัน MRTA
+            {tr('+ เพิ่มบัญชีประกัน MRTA', '+ Add MRTA Loan', '+ 添加 MRTA 保险贷')}
           </button>
         </div>
       </section>
@@ -256,10 +282,10 @@ export function MultiAccountOptimizerView({
             </span>
             <div>
               <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
-                จัดลำดับการโปะหลายบัญชี ({accounts.length} บัญชีพร้อมกัน)
+                {tr(`จัดลำดับการโปะหลายบัญชี (${accounts.length} บัญชีพร้อมกัน)`, `Multi-Account Payoff Optimizer (${accounts.length} Accounts)`, `多账户还款排序优化（同时计算 ${accounts.length} 个账户）`)}
               </h2>
               <p className="text-xs text-stone-500 dark:text-slate-400">
-                เปรียบเทียบแผน Avalanche vs Snowball vs โปะคอนโดหลัก เพื่อดูว่าควรโปะบัญชีไหนก่อน
+                {tr('เปรียบเทียบแผน Avalanche vs Snowball vs โปะคอนโดหลัก เพื่อดูว่าควรโปะบัญชีไหนก่อน', 'Compare Avalanche vs Snowball vs Main Loan First to see the optimal payoff sequence.', '对比雪崩法、滚雪球法与优先还主房贷，找出最优还款顺序。')}
               </p>
             </div>
           </div>
@@ -275,7 +301,7 @@ export function MultiAccountOptimizerView({
             className="btn-interactive inline-flex items-center gap-1.5 self-start rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            รีเซ็ตงบโปะ
+            {tr('รีเซ็ตงบโปะ', 'Reset Budget', '重置预算')}
           </button>
         </div>
 
@@ -287,7 +313,7 @@ export function MultiAccountOptimizerView({
                 htmlFor="opt-extra-monthly"
                 className="text-xs font-semibold text-stone-700 dark:text-slate-200"
               >
-                งบโปะเพิ่มรวมต่อเดือน (บาท/เดือน)
+                {tr('งบโปะเพิ่มรวมต่อเดือน (บาท/เดือน)', 'Total Extra Monthly Budget (THB/mo)', '每月额外还款总预算（泰铢/月）')}
               </label>
               <div className="flex items-center gap-1">
                 <span className="text-xs text-stone-400">฿</span>
@@ -305,7 +331,7 @@ export function MultiAccountOptimizerView({
               </div>
             </div>
             <input
-              aria-label="เลื่อนปรับงบโปะเพิ่มต่อเดือน"
+              aria-label={tr('เลื่อนปรับงบโปะเพิ่มต่อเดือน', 'Adjust extra monthly budget', '调整每月额外还款预算')}
               type="range"
               min={0}
               max={50_000}
@@ -326,7 +352,7 @@ export function MultiAccountOptimizerView({
                       : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
-                  {v === 0 ? '฿0 (ดูเฉพาะ Rollover)' : `+฿${formatThb(v)}`}
+                  {v === 0 ? tr('฿0 (ดูเฉพาะ Rollover)', '฿0 (Rollover only)', '฿0（仅看结转）') : `+฿${formatThb(v, 0, locale)}`}
                 </button>
               ))}
             </div>
@@ -339,7 +365,7 @@ export function MultiAccountOptimizerView({
                 htmlFor="opt-annual-lump"
                 className="text-xs font-semibold text-stone-700 dark:text-slate-200"
               >
-                งบโปะก้อนใหญ่รายปี (เช่น โบนัส)
+                {tr('งบโปะก้อนใหญ่รายปี (เช่น โบนัส)', 'Annual Lump-Sum Budget (e.g., Bonus)', '年度大额还款预算（如奖金）')}
               </label>
               <div className="flex items-center gap-1">
                 <span className="text-xs text-stone-400">฿</span>
@@ -357,7 +383,7 @@ export function MultiAccountOptimizerView({
               </div>
             </div>
             <input
-              aria-label="เลื่อนปรับงบโปะก้อนใหญ่รายปี"
+              aria-label={tr('เลื่อนปรับงบโปะก้อนใหญ่รายปี', 'Adjust annual lump-sum budget', '调整年度大额还款预算')}
               type="range"
               min={0}
               max={500_000}
@@ -379,18 +405,18 @@ export function MultiAccountOptimizerView({
                         : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                     }`}
                   >
-                    {v === 0 ? 'ไม่มี' : `฿${formatThbCompact(v)}`}
+                    {v === 0 ? tr('ไม่มี', 'None', '无') : `฿${formatThbCompact(v, locale)}`}
                   </button>
                 ))}
               </div>
               <select
-                aria-label="เดือนที่โปะก้อนใหญ่"
+                aria-label={tr('เดือนที่โปะก้อนใหญ่', 'Annual lump-sum month', '年度大额还款月份')}
                 value={annualLumpSumMonth}
                 onChange={(e) => setAnnualLumpSumMonth(Number(e.target.value))}
                 className="input-smooth rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 outline-none focus:border-sky-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
               >
-                {THAI_FULL_MONTHS.map((mName, idx) => (
-                  <option key={mName} value={idx + 1}>
+                {monthNames.map((mName, idx) => (
+                  <option key={idx} value={idx + 1}>
                     {mName}
                   </option>
                 ))}
@@ -411,10 +437,10 @@ export function MultiAccountOptimizerView({
           <span>
             <span className="inline-flex items-center gap-1.5 font-bold text-stone-900 dark:text-slate-100">
               <Repeat className="h-3.5 w-3.5 text-[#3f7660] dark:text-emerald-400" />
-              นำค่างวดบัญชีที่ปิดหมดแล้วมาทบโปะบัญชีที่เหลือต่อ (Debt Rollover)
+              {tr('นำค่างวดบัญชีที่ปิดหมดแล้วมาทบโปะบัญชีที่เหลือต่อ (Debt Rollover)', 'Roll over freed payments from paid-off loans (Debt Rollover)', '已结清账户月供自动滚入剩余账户（Debt Rollover）')}
             </span>
             <span className="mt-0.5 block text-[11px] text-stone-500 dark:text-slate-400">
-              เมื่อบัญชีตกแต่งหรือประกัน MRTA ผ่อนหมดแล้ว ระบบจะนำค่างวดรายเดือนที่เคยจ่ายในบัญชีนั้นมาทบโปะบัญชีที่เหลืออัตโนมัติ (รายจ่ายต่อเดือนเท่าเดิม แต่หมดหนี้เร็วขึ้นมาก)
+              {tr('เมื่อบัญชีตกแต่งหรือประกัน MRTA ผ่อนหมดแล้ว ระบบจะนำค่างวดรายเดือนที่เคยจ่ายในบัญชีนั้นมาทบโปะบัญชีที่เหลืออัตโนมัติ (รายจ่ายต่อเดือนเท่าเดิม แต่หมดหนี้เร็วขึ้นมาก)', 'Once a decoration or MRTA loan is paid off, its monthly payment automatically rolls into the remaining accounts—same total budget, faster payoff.', '装修贷或 MRTA 保险贷结清后，其月供将自动叠加至其余账户——月度支出不变，大幅加快还清速度。')}
             </span>
           </span>
         </label>
@@ -424,7 +450,7 @@ export function MultiAccountOptimizerView({
         <div className="animate-fade-in flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
           <span>
-            มีอย่างน้อยหนึ่งบัญชีที่ยังไม่สามารถปิดหมดภายใน 60 ปี ลองเพิ่มงบโปะหรือปรับค่างวดขั้นต่ำในหน้าตั้งค่า
+            {tr('มีอย่างน้อยหนึ่งบัญชีที่ยังไม่สามารถปิดหมดภายใน 60 ปี ลองเพิ่มงบโปะหรือปรับค่างวดขั้นต่ำในหน้าตั้งค่า', 'At least one account will not be paid off within 60 years. Try increasing the extra budget or minimum monthly payment in Setup.', '至少有一个账户无法在 60 年内还清。请尝试增加额外预算或在设置中提高月供。')}
           </span>
         </div>
       )}
@@ -434,18 +460,19 @@ export function MultiAccountOptimizerView({
         <Award className="mt-0.5 h-5 w-5 shrink-0 text-[#3f7660] dark:text-emerald-400" />
         <div>
           <div className="font-bold">
-            กลยุทธ์ที่คุ้มที่สุด: {STRATEGY_META[result.recommended].title}
+            {tr('กลยุทธ์ที่คุ้มที่สุด:', 'Best Strategy:', '最优策略：')} {strategyMeta[result.recommended].title}
           </div>
           <p className="mt-1 leading-relaxed text-emerald-800/90 dark:text-emerald-200/90">
-            ประหยัดดอกเบี้ยรวมกว่าแผนปัจจุบัน{' '}
-            <strong>฿{formatThb(winner.interestSavedVsCurrent)}</strong> และหมดหนี้ครบทุกบัญชีเร็วขึ้น{' '}
-            <strong>{formatMonthsToThaiDuration(winner.monthsSavedVsCurrent)}</strong> (ครบทั้งหมด{' '}
-            {formatThaiDate(winner.payoffDate)})
+            {tr('ประหยัดดอกเบี้ยรวมกว่าแผนปัจจุบัน', 'Saves vs current plan:', '较当前计划节省利息：')}{' '}
+            <strong>฿{formatThb(winner.interestSavedVsCurrent, 0, locale)}</strong>{' '}
+            {tr('และหมดหนี้ครบทุกบัญชีเร็วขึ้น', 'and pays off all accounts sooner by', '，全部结清提前')}{' '}
+            <strong>{formatMonthsToThaiDuration(winner.monthsSavedVsCurrent, locale)}</strong> ({tr('ครบทั้งหมด', 'debt-free', '预计结清')}{' '}
+            {formatThaiDate(winner.payoffDate, locale)})
             {spreadVsWorst > 0 && (
               <>
                 {' '}
-                · ประหยัดดอกเบี้ยกว่าอีกแผนถึง{' '}
-                <strong>฿{formatThb(spreadVsWorst)}</strong>
+                · {tr('ประหยัดดอกเบี้ยกว่าอีกแผนถึง', 'beats worst strategy by', '比最差方案多省')}{' '}
+                <strong>฿{formatThb(spreadVsWorst, 0, locale)}</strong>
               </>
             )}
           </p>
@@ -455,7 +482,7 @@ export function MultiAccountOptimizerView({
       {/* 3 Strategy Comparison Cards */}
       <section className="grid gap-4 lg:grid-cols-3">
         {strategies.map((strat, idx) => {
-          const meta = STRATEGY_META[strat.strategy];
+          const meta = strategyMeta[strat.strategy];
           const Icon = meta.icon;
           const isBest = result.recommended === strat.strategy;
           return (
@@ -485,14 +512,14 @@ export function MultiAccountOptimizerView({
                   </div>
                   {isBest && (
                     <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300">
-                      คุ้มที่สุด
+                      {tr('คุ้มที่สุด', 'Best', '最优')}
                     </span>
                   )}
                 </div>
 
                 <div className="mt-4 space-y-2 text-xs tabular-nums">
                   <div className="flex items-center justify-between">
-                    <span className="text-stone-500 dark:text-slate-400">ดอกเบี้ยรวมทุกบัญชี</span>
+                    <span className="text-stone-500 dark:text-slate-400">{tr('ดอกเบี้ยรวมทุกบัญชี', 'Total Interest (All)', '全部账户总利息')}</span>
                     <AnimatedNumber
                       value={strat.totalInterest}
                       prefix="฿"
@@ -501,21 +528,21 @@ export function MultiAccountOptimizerView({
                     />
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-stone-500 dark:text-slate-400">ประหยัดดอกเบี้ย</span>
+                    <span className="text-stone-500 dark:text-slate-400">{tr('ประหยัดดอกเบี้ย', 'Interest Saved', '节省利息')}</span>
                     <span className="font-bold text-[#3f7660] dark:text-emerald-400">
-                      +฿{formatThb(strat.interestSavedVsCurrent)}
+                      +฿{formatThb(strat.interestSavedVsCurrent, 0, locale)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-stone-500 dark:text-slate-400">ย่นเวลาปลดหนี้</span>
+                    <span className="text-stone-500 dark:text-slate-400">{tr('ย่นเวลาปลดหนี้', 'Time Saved', '缩短时间')}</span>
                     <span className="font-semibold text-stone-800 dark:text-slate-200">
-                      {formatMonthsToThaiDuration(strat.monthsSavedVsCurrent)}
+                      {formatMonthsToThaiDuration(strat.monthsSavedVsCurrent, locale)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between border-t border-stone-100 pt-2 dark:border-slate-800">
-                    <span className="text-stone-500 dark:text-slate-400">หมดหนี้ครบทุกบัญชี</span>
+                    <span className="text-stone-500 dark:text-slate-400">{tr('หมดหนี้ครบทุกบัญชี', 'All Paid Off', '全部还清日期')}</span>
                     <span className="font-semibold text-stone-900 dark:text-slate-100">
-                      {formatThaiDate(strat.payoffDate)}
+                      {formatThaiDate(strat.payoffDate, locale)}
                     </span>
                   </div>
                 </div>
@@ -525,11 +552,11 @@ export function MultiAccountOptimizerView({
               <div className="mt-4 rounded-xl border border-stone-200/70 bg-stone-50/75 p-3 dark:border-slate-800 dark:bg-slate-950/40">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-600 dark:text-slate-300">
                   <Sparkles className="h-3 w-3 text-[#3f7660] dark:text-emerald-400" />
-                  ลำดับการปิดบัญชี
+                  {tr('ลำดับการปิดบัญชี', 'Payoff Order', '结清顺序')}
                 </div>
                 <ol className="mt-2 space-y-1.5 text-[11px] tabular-nums">
                   {strat.payoffOrder.map((item, stepIdx) => {
-                    const accMeta = LOAN_ACCOUNT_META[item.category];
+                    const accMeta = loanMeta[item.category];
                     return (
                       <li
                         key={item.accountId}
@@ -544,11 +571,11 @@ export function MultiAccountOptimizerView({
                             style={{ backgroundColor: accMeta.dotColor }}
                           />
                           <span className="truncate font-medium text-stone-800 dark:text-slate-200">
-                            {item.accountName}
+                            {localizeKnownDefaultLabel(item.accountName, locale)}
                           </span>
                         </span>
                         <span className="shrink-0 text-stone-500 dark:text-slate-400">
-                          {formatThaiMonthYear(item.payoffDate)}
+                          {formatThaiMonthYear(item.payoffDate, locale)}
                         </span>
                       </li>
                     );
@@ -564,12 +591,12 @@ export function MultiAccountOptimizerView({
       <Reveal delay={40}>
         <section className="surface-card-warm rounded-2xl p-5 sm:p-6">
           <h3 className="text-sm font-bold text-stone-900 dark:text-slate-100">
-            เส้นทางลดหนี้รวมทุกบัญชี: แผนปัจจุบัน vs Avalanche vs Snowball vs โปะคอนโดหลัก
+            {tr('เส้นทางลดหนี้รวมทุกบัญชี: แผนปัจจุบัน vs Avalanche vs Snowball vs โปะคอนโดหลัก', 'Combined Debt Path: Current vs Avalanche vs Snowball vs Main First', '多账户总负债趋势：当前 vs 雪崩法 vs 滚雪球法 vs 优先主贷')}
           </h3>
           <div className="mt-3 flex flex-wrap gap-4 text-xs text-stone-500 dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-400" />
-              แผนปัจจุบัน (ดอกรวม ฿{formatThb(result.currentTotalInterest)})
+              {tr('แผนปัจจุบัน', 'Current Plan', '当前计划')} ({tr('ดอกรวม', 'Total int.', '总利息')} ฿{formatThb(result.currentTotalInterest, 0, locale)})
             </span>
             <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
               <span className="h-0.5 w-4 rounded-full bg-[#3f7660] dark:bg-emerald-400" />
@@ -581,7 +608,7 @@ export function MultiAccountOptimizerView({
             </span>
             <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
               <span className="h-0.5 w-4 rounded-full bg-amber-600 dark:bg-amber-400" />
-              โปะคอนโดหลักก่อน
+              {tr('โปะคอนโดหลักก่อน', 'Main Loan First', '优先还主房贷')}
             </span>
           </div>
 
@@ -604,7 +631,7 @@ export function MultiAccountOptimizerView({
                     dataKey="monthIndex"
                     domain={[0, Math.max(1, chartMaxMonth)]}
                     tickFormatter={(m: number) =>
-                      m === 0 ? 'เริ่ม' : `ปี ${Math.round((m / 12) * 10) / 10}`
+                      m === 0 ? tr('เริ่ม', 'Start', '起始') : tr(`ปี ${Math.round((m / 12) * 10) / 10}`, `Yr ${Math.round((m / 12) * 10) / 10}`, `第${Math.round((m / 12) * 10) / 10}年`)
                     }
                     tick={{ fontSize: 11, fill: palette.axis }}
                     tickLine={false}
@@ -612,13 +639,13 @@ export function MultiAccountOptimizerView({
                     minTickGap={28}
                   />
                   <YAxis
-                    tickFormatter={(v: number) => `฿${formatThbCompact(v)}`}
+                    tickFormatter={(v: number) => `฿${formatThbCompact(v, locale)}`}
                     tick={{ fontSize: 11, fill: palette.axis }}
                     tickLine={false}
                     axisLine={false}
                     width={72}
                   />
-                  <Tooltip content={<OptimizerChartTooltip />} />
+                  <Tooltip content={<OptimizerChartTooltip locale={locale} tr={tr} />} />
                   <Area
                     type="monotone"
                     dataKey="currentBalance"

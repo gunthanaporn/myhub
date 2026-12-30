@@ -1,3 +1,4 @@
+import { trLocale, type Locale } from '@/lib/i18n/types';
 import { fetchLoanWorkspaceRow } from '@/lib/server/condoloan-workspace';
 import {
   getSupabasePublicConfig,
@@ -79,16 +80,46 @@ function emptyCondoLoan(
   };
 }
 
-export async function fetchHubWidgetBundle(userId: string | null): Promise<HubWidgetBundle> {
+export async function fetchHubWidgetBundle(
+  userId: string | null,
+  locale: Locale = 'th'
+): Promise<HubWidgetBundle> {
   const generatedAt = new Date().toISOString();
 
   if (!isSupabaseConfigured() || !userId) {
     return {
       generatedAt,
-      gunkey: emptyGunkey('preview', 'เชื่อมต่อบัญชีเพื่อดึงสรุปผู้เช่า บิลค่าเช่า และงานแจ้งซ่อมแบบอัตโนมัติ'),
-      subtrack: emptySubtrack('preview', 'เชื่อมต่อบัญชีเพื่อดึงยอดค่าสมาชิกต่อเดือนและรอบตัดบิลถัดไป'),
-      notes: emptyNotes('preview', 'เริ่มจดโน้ตด่วนได้ทันที'),
-      condoLoan: emptyCondoLoan('preview', 'เปิดใช้งานเพื่อเริ่มติดตามยอดผ่อนคอนโด'),
+      gunkey: emptyGunkey(
+        'preview',
+        trLocale(
+          locale,
+          'เชื่อมต่อบัญชีเพื่อดึงสรุปผู้เช่า บิลค่าเช่า และงานแจ้งซ่อมแบบอัตโนมัติ',
+          'Connect your account to automatically load tenant, rent invoice, and maintenance summaries.',
+          '连接账号以自动汇总租客、租金账单和报修记录。'
+        )
+      ),
+      subtrack: emptySubtrack(
+        'preview',
+        trLocale(
+          locale,
+          'เชื่อมต่อบัญชีเพื่อดึงยอดค่าสมาชิกต่อเดือนและรอบตัดบิลถัดไป',
+          'Connect your account to load monthly subscription totals and upcoming renewals.',
+          '连接账号以自动获取月度订阅支出及下次续费日期。'
+        )
+      ),
+      notes: emptyNotes(
+        'preview',
+        trLocale(locale, 'เริ่มจดโน้ตด่วนได้ทันที', 'Start capturing quick notes right away.', '立即开始记录快捷笔记。')
+      ),
+      condoLoan: emptyCondoLoan(
+        'preview',
+        trLocale(
+          locale,
+          'เปิดใช้งานเพื่อเริ่มติดตามยอดผ่อนคอนโด',
+          'Open to start tracking your condo loan.',
+          '打开以开始追踪公寓房贷。'
+        )
+      ),
     };
   }
 
@@ -97,27 +128,39 @@ export async function fetchHubWidgetBundle(userId: string | null): Promise<HubWi
     getSupabasePublicConfig();
 
   const [gunkey, subtrack, notes, condoLoan] = await Promise.all([
-    fetchGunkeySummary(gunkeySchema, todayStr),
-    fetchSubtrackSummary(subtrackSchema, userId, todayStr),
-    fetchNotesSummary(hubSchema, userId),
-    fetchCondoLoanSummary(condoloanSchema, userId, todayStr),
+    fetchGunkeySummary(gunkeySchema, todayStr, locale),
+    fetchSubtrackSummary(subtrackSchema, userId, todayStr, locale),
+    fetchNotesSummary(hubSchema, userId, locale),
+    fetchCondoLoanSummary(condoloanSchema, userId, todayStr, locale),
   ]);
 
   return { generatedAt, gunkey, subtrack, notes, condoLoan };
 }
 
-async function fetchGunkeySummary(schema: string, todayStr: string): Promise<GunkeySummary> {
+async function fetchGunkeySummary(
+  schema: string,
+  todayStr: string,
+  locale: Locale
+): Promise<GunkeySummary> {
   if (!isAdminConfigured()) {
     return emptyGunkey(
       'unconfigured',
-      'ต้องตั้งค่า SUPABASE_SERVICE_ROLE_KEY ฝั่ง Server เพื่ออ่าน schema gunkey'
+      trLocale(
+        locale,
+        'ต้องตั้งค่า SUPABASE_SERVICE_ROLE_KEY ฝั่ง Server เพื่ออ่าน schema gunkey',
+        'Configure SUPABASE_SERVICE_ROLE_KEY on the server to read the gunkey schema.',
+        '请在服务端配置 SUPABASE_SERVICE_ROLE_KEY 以读取 gunkey schema。'
+      )
     );
   }
 
   try {
     const admin = getSupabaseAdminClient(schema);
     if (!admin) {
-      return emptyGunkey('unconfigured', 'ไม่สามารถสร้าง Admin Client ได้');
+      return emptyGunkey(
+        'unconfigured',
+        trLocale(locale, 'ไม่สามารถสร้าง Admin Client ได้', 'Unable to initialize the Admin Client.', '无法初始化 Admin Client。')
+      );
     }
 
     const [settingsRes, contractsRes, invoicesRes, maintRes, remindersRes] = await Promise.all([
@@ -147,22 +190,32 @@ async function fetchGunkeySummary(schema: string, todayStr: string): Promise<Gun
         maintenanceLogs: maintRes.data ?? [],
         reminders: remindersRes.data ?? [],
       },
-      todayStr
+      todayStr,
+      locale
     );
   } catch (err) {
-    return emptyGunkey('error', err instanceof Error ? err.message : 'เชื่อมต่อ schema gunkey ไม่สำเร็จ');
+    return emptyGunkey(
+      'error',
+      err instanceof Error
+        ? err.message
+        : trLocale(locale, 'เชื่อมต่อ schema gunkey ไม่สำเร็จ', 'Failed to connect to the gunkey schema.', '连接 gunkey schema 失败。')
+    );
   }
 }
 
 async function fetchSubtrackSummary(
   schema: string,
   userId: string,
-  todayStr: string
+  todayStr: string,
+  locale: Locale
 ): Promise<SubtrackSummary> {
   try {
     const client = await getSupabaseServerClient(schema);
     if (!client) {
-      return emptySubtrack('unconfigured', 'ยังไม่ได้ตั้งค่า Supabase');
+      return emptySubtrack(
+        'unconfigured',
+        trLocale(locale, 'ยังไม่ได้ตั้งค่า Supabase', 'Supabase is not configured yet.', '尚未配置 Supabase。')
+      );
     }
 
     const [subsRes, settingsRes] = await Promise.all([
@@ -192,15 +245,27 @@ async function fetchSubtrackSummary(
       todayStr
     );
   } catch (err) {
-    return emptySubtrack('error', err instanceof Error ? err.message : 'เชื่อมต่อ schema subtrack ไม่สำเร็จ');
+    return emptySubtrack(
+      'error',
+      err instanceof Error
+        ? err.message
+        : trLocale(locale, 'เชื่อมต่อ schema subtrack ไม่สำเร็จ', 'Failed to connect to the subtrack schema.', '连接 subtrack schema 失败。')
+    );
   }
 }
 
-async function fetchNotesSummary(schema: string, userId: string): Promise<NotesSummary> {
+async function fetchNotesSummary(
+  schema: string,
+  userId: string,
+  locale: Locale
+): Promise<NotesSummary> {
   try {
     const client = await getSupabaseServerClient(schema);
     if (!client) {
-      return emptyNotes('unconfigured', 'ยังไม่ได้ตั้งค่า Supabase');
+      return emptyNotes(
+        'unconfigured',
+        trLocale(locale, 'ยังไม่ได้ตั้งค่า Supabase', 'Supabase is not configured yet.', '尚未配置 Supabase。')
+      );
     }
 
     const { data, error } = await client
@@ -222,19 +287,28 @@ async function fetchNotesSummary(schema: string, userId: string): Promise<NotesS
       latestTitle: rows[0]?.title ? String(rows[0].title) : null,
     };
   } catch (err) {
-    return emptyNotes('error', err instanceof Error ? err.message : 'เชื่อมต่อ schema hub ไม่สำเร็จ');
+    return emptyNotes(
+      'error',
+      err instanceof Error
+        ? err.message
+        : trLocale(locale, 'เชื่อมต่อ schema hub ไม่สำเร็จ', 'Failed to connect to the hub schema.', '连接 hub schema 失败。')
+    );
   }
 }
 
 async function fetchCondoLoanSummary(
   schema: string,
   userId: string,
-  todayStr: string
+  todayStr: string,
+  locale: Locale
 ): Promise<CondoLoanSummary> {
   try {
     const client = await getSupabaseServerClient(schema);
     if (!client) {
-      return emptyCondoLoan('unconfigured', 'ยังไม่ได้ตั้งค่า Supabase');
+      return emptyCondoLoan(
+        'unconfigured',
+        trLocale(locale, 'ยังไม่ได้ตั้งค่า Supabase', 'Supabase is not configured yet.', '尚未配置 Supabase。')
+      );
     }
 
     const loaded = await fetchLoanWorkspaceRow(client, userId);
@@ -242,7 +316,12 @@ async function fetchCondoLoanSummary(
     if (!loaded.tableReady) {
       return emptyCondoLoan(
         'preview',
-        'รันไฟล์ 04_condoloan_schema.sql เพื่อซิงก์คลาวด์ หรือใช้งาน LocalStorage ได้ทันที'
+        trLocale(
+          locale,
+          'รันไฟล์ 04_condoloan_schema.sql เพื่อซิงก์คลาวด์ หรือใช้งาน LocalStorage ได้ทันที',
+          'Run 04_condoloan_schema.sql to enable cloud sync, or use LocalStorage right away.',
+          '运行 04_condoloan_schema.sql 开启云同步，或立即使用本地存储。'
+        )
       );
     }
 
@@ -252,7 +331,12 @@ async function fetchCondoLoanSummary(
       }
       return emptyCondoLoan(
         'preview',
-        'เปิดใช้งานใน /apps/condo-loan เพื่อเริ่มติดตามการผ่อนคอนโด'
+        trLocale(
+          locale,
+          'เปิดใช้งานใน /apps/condo-loan เพื่อเริ่มติดตามการผ่อนคอนโด',
+          'Open /apps/condo-loan to start tracking your condo loan.',
+          '打开 /apps/condo-loan 开始追踪公寓房贷。'
+        )
       );
     }
 
@@ -260,7 +344,12 @@ async function fetchCondoLoanSummary(
   } catch {
     return emptyCondoLoan(
       'preview',
-      'ใช้งานผ่าน LocalStorage ได้ทันทีใน /apps/condo-loan'
+      trLocale(
+        locale,
+        'ใช้งานผ่าน LocalStorage ได้ทันทีใน /apps/condo-loan',
+        'Ready to use with LocalStorage in /apps/condo-loan.',
+        '可直接在 /apps/condo-loan 中通过本地存储使用。'
+      )
     );
   }
 }

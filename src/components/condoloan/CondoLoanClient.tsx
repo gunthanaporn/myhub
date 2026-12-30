@@ -25,7 +25,9 @@ import {
   Sparkles,
   Table2,
 } from 'lucide-react';
+import { useLanguage } from '@/components/LanguageProvider';
 import { formatMonthsToThaiDuration, getBangkokTodayIso } from '@/lib/condoloan/dates';
+import { localizeKnownDefaultLabel } from '@/lib/i18n/messages/condoloan';
 import {
   createDefaultHousingBenefitConfig,
   evaluateHousingBenefit,
@@ -69,7 +71,7 @@ import { DashboardTab } from './DashboardTab';
 import { DocumentPreviewModal } from './DocumentPreviewModal';
 import { DocumentsTab } from './DocumentsTab';
 import { ExpensesTab } from './ExpensesTab';
-import { formatThbCompact, LOAN_ACCOUNT_META } from './formatters';
+import { formatThbCompact, getLoanAccountMeta } from './formatters';
 import { HousingBenefitModal } from './HousingBenefitModal';
 import { LoanSetupTab } from './LoanSetupTab';
 import {
@@ -121,10 +123,10 @@ function readFileAsDataUrl(file: File): Promise<string> {
       if (typeof reader.result === 'string') {
         resolve(reader.result);
       } else {
-        reject(new Error('ไม่สามารถอ่านไฟล์ได้'));
+        reject(new Error('Unable to read file'));
       }
     };
-    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์ได้'));
+    reader.onerror = () => reject(new Error('Unable to read file'));
     reader.readAsDataURL(file);
   });
 }
@@ -183,10 +185,11 @@ export function CondoLoanClient({
   initialAccountId = null,
 }: CondoLoanClientProps) {
   void _condoloanSchema;
+  const { locale, tr } = useLanguage();
   const storageKey = userId ? `${CONDOLOAN_STORAGE_KEY}:${userId}` : CONDOLOAN_STORAGE_KEY;
 
   const [state, setState] = useState<CondoLoanState>(
-    () => initialState ?? createDefaultMockState()
+    () => initialState ?? createDefaultMockState(locale)
   );
   const [isDemoData, setIsDemoData] = useState<boolean>(() => initialState === null);
   const [todayIso, setTodayIso] = useState<string>(initialTodayIso);
@@ -379,13 +382,13 @@ export function CondoLoanClient({
         applyRemoteSnapshot(
           remoteState,
           remoteRev,
-          'อัปเดตข้อมูลล่าสุดจากอุปกรณ์อื่นเรียบร้อยแล้ว'
+          tr('อัปเดตข้อมูลล่าสุดจากอุปกรณ์อื่นเรียบร้อยแล้ว', 'Updated with the latest changes from another device.', '已同步来自其他设备的最新数据。')
         );
       } catch {
         // Silent ignore on background focus check
       }
     },
-    [mode, userId, supabaseReady, applyRemoteSnapshot]
+    [mode, userId, supabaseReady, applyRemoteSnapshot, tr]
   );
 
   // Keep Bangkok date fresh & check for newer cloud revisions when tab regains focus
@@ -457,7 +460,7 @@ export function CondoLoanClient({
                 ? validateAndNormalizeState(data.remoteState)
                 : null;
               setSyncState('error');
-              setSyncErrorDetail('พบการแก้ไขข้อมูลจากอุปกรณ์อื่นที่ใหม่กว่าบนคลาวด์');
+              setSyncErrorDetail(tr('พบการแก้ไขข้อมูลจากอุปกรณ์อื่นที่ใหม่กว่าบนคลาวด์', 'Newer changes from another device were found in the cloud.', '检测到其他设备在云端保存了更新的数据。'));
               setSyncConflict({
                 localState: stamped,
                 remoteState: parsedRemote,
@@ -492,7 +495,7 @@ export function CondoLoanClient({
           if (seq === latestSyncSeqRef.current) {
             setSyncState('error');
             setSyncErrorDetail(
-              err instanceof Error ? err.message : 'เชื่อมต่อ Supabase ไม่สำเร็จ'
+              err instanceof Error ? err.message : tr('เชื่อมต่อ Supabase ไม่สำเร็จ', 'Failed to connect to Supabase.', '无法连接 Supabase。')
             );
           }
         } finally {
@@ -504,7 +507,7 @@ export function CondoLoanClient({
       syncQueueRef.current = syncQueueRef.current.then(run, run);
       return syncQueueRef.current.then(() => outcome);
     },
-    [mode, userId]
+    [mode, userId, tr]
   );
 
   const persistState = useCallback(
@@ -541,12 +544,12 @@ export function CondoLoanClient({
           if (successToast) showToast(successToast, 'ok');
         } else if (outcome === 'conflict') {
           showToast(
-            'พบข้อมูลที่ใหม่กว่าจากอุปกรณ์อื่น กรุณาเลือกเวอร์ชันที่ต้องการเก็บไว้',
+            tr('พบข้อมูลที่ใหม่กว่าจากอุปกรณ์อื่น กรุณาเลือกเวอร์ชันที่ต้องการเก็บไว้', 'Newer data was found from another device. Please choose which version to keep.', '检测到来自其他设备的更新数据，请选择要保留的版本。'),
             'error'
           );
         } else {
           showToast(
-            'บันทึกไว้ในเบราว์เซอร์แล้ว แต่ซิงก์ขึ้นคลาวด์ไม่สำเร็จ กรุณากด "ลองซิงก์ใหม่"',
+            tr('บันทึกไว้ในเบราว์เซอร์แล้ว แต่ซิงก์ขึ้นคลาวด์ไม่สำเร็จ กรุณากด "ลองซิงก์ใหม่"', 'Saved in your browser, but cloud sync failed. Click "Retry Sync".', '已保存在浏览器本地，但云端同步失败，请点击“重试同步”。'),
             'error'
           );
         }
@@ -555,7 +558,7 @@ export function CondoLoanClient({
         if (successToast) showToast(successToast, 'ok');
       }
     },
-    [mode, userId, supabaseReady, syncState, storageKey, syncToCloud, showToast]
+    [mode, userId, supabaseReady, syncState, storageKey, syncToCloud, showToast, tr]
   );
 
   const handleRetrySync = useCallback(async () => {
@@ -564,13 +567,13 @@ export function CondoLoanClient({
     const outcome = await syncToCloud(stateRef.current, seq);
     if (outcome === 'ok') {
       setIsDemoData(false);
-      showToast('ซิงก์ข้อมูลขึ้น Supabase สำเร็จแล้ว', 'ok');
+      showToast(tr('ซิงก์ข้อมูลขึ้น Supabase สำเร็จแล้ว', 'Synced to Supabase successfully.', '已成功同步至 Supabase。'), 'ok');
     } else if (outcome === 'conflict') {
-      showToast('พบข้อมูลที่ใหม่กว่าจากอุปกรณ์อื่น กรุณาเลือกเวอร์ชันที่ต้องการเก็บไว้', 'error');
+      showToast(tr('พบข้อมูลที่ใหม่กว่าจากอุปกรณ์อื่น กรุณาเลือกเวอร์ชันที่ต้องการเก็บไว้', 'Newer data was found from another device. Please choose which version to keep.', '检测到来自其他设备的更新数据，请选择要保留的版本。'), 'error');
     } else {
-      showToast('ยังซิงก์ขึ้น Supabase ไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตหรือ Schema', 'error');
+      showToast(tr('ยังซิงก์ขึ้น Supabase ไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตหรือ Schema', 'Cloud sync still failed. Check your connection or schema.', '云端同步仍失败，请检查网络连接或 Schema。'), 'error');
     }
-  }, [syncToCloud, showToast]);
+  }, [syncToCloud, showToast, tr]);
 
   const handleUseRemoteConflict = useCallback(async () => {
     if (!syncConflict) return;
@@ -580,7 +583,7 @@ export function CondoLoanClient({
         applyRemoteSnapshot(
           syncConflict.remoteState,
           syncConflict.remoteRevision,
-          'โหลดข้อมูลล่าสุดจากคลาวด์เรียบร้อยแล้ว'
+          tr('โหลดข้อมูลล่าสุดจากคลาวด์เรียบร้อยแล้ว', 'Loaded the latest data from the cloud.', '已加载云端最新数据。')
         );
         return;
       }
@@ -594,15 +597,15 @@ export function CondoLoanClient({
         applyRemoteSnapshot(
           parsed,
           typeof data.revision === 'number' ? data.revision : null,
-          'โหลดข้อมูลล่าสุดจากคลาวด์เรียบร้อยแล้ว'
+          tr('โหลดข้อมูลล่าสุดจากคลาวด์เรียบร้อยแล้ว', 'Loaded the latest data from the cloud.', '已加载云端最新数据。')
         );
       } else {
-        showToast('ไม่สามารถดึงข้อมูลล่าสุดจากคลาวด์ได้ กรุณาลองใหม่', 'error');
+        showToast(tr('ไม่สามารถดึงข้อมูลล่าสุดจากคลาวด์ได้ กรุณาลองใหม่', 'Unable to fetch the latest cloud data. Please try again.', '无法获取云端最新数据，请重试。'), 'error');
       }
     } finally {
       setResolvingConflict(false);
     }
-  }, [syncConflict, applyRemoteSnapshot, showToast]);
+  }, [syncConflict, applyRemoteSnapshot, showToast, tr]);
 
   const handleForceLocalConflict = useCallback(async () => {
     if (!syncConflict) return;
@@ -615,14 +618,14 @@ export function CondoLoanClient({
       });
       if (outcome === 'ok') {
         setIsDemoData(false);
-        showToast('เขียนทับข้อมูลบนคลาวด์ด้วยเวอร์ชันในเครื่องนี้เรียบร้อยแล้ว', 'ok');
+        showToast(tr('เขียนทับข้อมูลบนคลาวด์ด้วยเวอร์ชันในเครื่องนี้เรียบร้อยแล้ว', 'Overwrote cloud data with your local version.', '已用本机版本覆盖云端数据。'), 'ok');
       } else {
-        showToast('เขียนทับข้อมูลขึ้นคลาวด์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง', 'error');
+        showToast(tr('เขียนทับข้อมูลขึ้นคลาวด์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง', 'Failed to overwrite cloud data. Please try again.', '覆盖云端数据失败，请重试。'), 'error');
       }
     } finally {
       setResolvingConflict(false);
     }
-  }, [syncConflict, syncToCloud, showToast]);
+  }, [syncConflict, syncToCloud, showToast, tr]);
 
   const updateUrlParams = useCallback((nextTab: CondoLoanTab, nextAccount: 'all' | string) => {
     try {
@@ -644,8 +647,8 @@ export function CondoLoanClient({
   }, []);
 
   const portfolio = useMemo(
-    () => calculatePortfolioProjection(state, todayIso),
-    [state, todayIso]
+    () => calculatePortfolioProjection(state, todayIso, locale),
+    [state, todayIso, locale]
   );
 
   const accounts = useMemo(
@@ -712,6 +715,7 @@ export function CondoLoanClient({
         selectedAccountId: effectiveSelectedAccountId,
         referenceMonthlyInstallment,
         todayIso,
+        locale,
       }),
     [
       state,
@@ -720,6 +724,7 @@ export function CondoLoanClient({
       effectiveSelectedAccountId,
       referenceMonthlyInstallment,
       todayIso,
+      locale,
     ]
   );
 
@@ -735,6 +740,7 @@ export function CondoLoanClient({
       selectedAccountId: 'all',
       referenceMonthlyInstallment: portfolio.summary.totalScheduledMonthlyPayment,
       todayIso,
+      locale,
     });
   }, [
     hasSubLoans,
@@ -743,6 +749,7 @@ export function CondoLoanClient({
     state,
     portfolio,
     todayIso,
+    locale,
   ]);
 
   const navigateTab = useCallback(
@@ -750,9 +757,12 @@ export function CondoLoanClient({
       if (nextTab === activeTab) return;
       if (activeTab === 'setup' && setupDirty) {
         setPendingLeaveConfirm({
-          title: 'ยังไม่ได้บันทึกการตั้งค่าสินเชื่อ',
-          description:
+          title: tr('ยังไม่ได้บันทึกการตั้งค่าสินเชื่อ', 'Unsaved Loan Setup Changes', '贷款设置尚未保存'),
+          description: tr(
             'คุณมีการแก้ไขในหน้าตั้งค่าสินเชื่อที่ยังไม่ได้บันทึก ต้องการออกจากหน้านี้โดยไม่บันทึกใช่ไหม?',
+            'You have unsaved changes in Loan Setup. Leave this tab without saving?',
+            '贷款设置页面有未保存的更改，确定要离开而不保存吗？'
+          ),
           onProceed: () => {
             setSetupDirty(false);
             setActiveTab(nextTab);
@@ -764,16 +774,19 @@ export function CondoLoanClient({
       setActiveTab(nextTab);
       updateUrlParams(nextTab, effectiveSelectedAccountId);
     },
-    [activeTab, setupDirty, updateUrlParams, effectiveSelectedAccountId]
+    [activeTab, setupDirty, updateUrlParams, effectiveSelectedAccountId, tr]
   );
 
   const handleSelectAccount = useCallback(
     (nextAccountId: 'all' | string) => {
       if (activeTab === 'setup' && setupDirty) {
         setPendingLeaveConfirm({
-          title: 'ยังไม่ได้บันทึกการตั้งค่าสินเชื่อ',
-          description:
+          title: tr('ยังไม่ได้บันทึกการตั้งค่าสินเชื่อ', 'Unsaved Loan Setup Changes', '贷款设置尚未保存'),
+          description: tr(
             'คุณมีการแก้ไขในหน้าตั้งค่าสินเชื่อที่ยังไม่ได้บันทึก ต้องการสลับบัญชีโดยไม่บันทึกใช่ไหม?',
+            'You have unsaved changes in Loan Setup. Switch accounts without saving?',
+            '贷款设置页面有未保存的更改，确定要切换账户而不保存吗？'
+          ),
           onProceed: () => {
             setSetupDirty(false);
             setSelectedAccountId(nextAccountId);
@@ -791,7 +804,7 @@ export function CondoLoanClient({
       }
       updateUrlParams(activeTab, nextAccountId);
     },
-    [activeTab, setupDirty, updateUrlParams]
+    [activeTab, setupDirty, updateUrlParams, tr]
   );
 
   const openScheduledModal = useCallback((accountId: string, row: ScheduleRow) => {
@@ -834,11 +847,14 @@ export function CondoLoanClient({
   }, []);
 
   const getAccountName = useCallback((accountId: string): string => {
-    if (accountId === MAIN_LOAN_ACCOUNT_ID) return 'สินเชื่อคอนโดหลัก';
-    return (
-      stateRef.current.subLoans?.find((s) => s.id === accountId)?.name ?? 'บัญชีเงินกู้ย่อย'
-    );
-  }, []);
+    if (accountId === MAIN_LOAN_ACCOUNT_ID) {
+      return tr('สินเชื่อคอนโดหลัก', 'Main Condo Loan', '主房贷账户');
+    }
+    const found = stateRef.current.subLoans?.find((sub) => sub.id === accountId)?.name;
+    return found
+      ? localizeKnownDefaultLabel(found, locale)
+      : tr('บัญชีเงินกู้ย่อย', 'Sub-Loan Account', '子贷款账户');
+  }, [locale, tr]);
 
   const handleSaveScheduled = useCallback(
     (
@@ -894,9 +910,9 @@ export function CondoLoanClient({
         }
 
         return next;
-      }, `บันทึกการชำระงวดที่ ${payload.installmentNumber}${accLabel} และคำนวณยอดคงเหลือใหม่แล้ว`);
+      }, tr(`บันทึกการชำระงวดที่ ${payload.installmentNumber}${accLabel} และคำนวณยอดคงเหลือใหม่แล้ว`, `Saved installment #${payload.installmentNumber}${accLabel} and recalculated balances.`, `已记录第 ${payload.installmentNumber} 期还款${accLabel}并重新计算余额。`));
     },
-    [persistState, getAccountName]
+    [persistState, getAccountName, tr]
   );
 
   const handleSaveHousingBenefit = useCallback(
@@ -906,10 +922,10 @@ export function CondoLoanClient({
           ...prev,
           housingBenefit: nextBenefit,
         }),
-        'บันทึกการตั้งค่าสวัสดิการ ธ.ก.ส. และคำนวณยอดจ่ายเองสุทธิใหม่แล้ว'
+        tr('บันทึกการตั้งค่าสวัสดิการ ธ.ก.ส. และคำนวณยอดจ่ายเองสุทธิใหม่แล้ว', 'Saved BAAC housing benefit settings and recalculated net out-of-pocket.', '已保存 BAAC 购房补贴设置并重新计算实际自付金额。')
       );
     },
-    [persistState]
+    [persistState, tr]
   );
 
   const handleToggleMonthlyBenefit = useCallback(
@@ -932,11 +948,11 @@ export function CondoLoanClient({
           };
         },
         nextClaimed
-          ? 'เปิดรับสวัสดิการ ธ.ก.ส. ในงวดนี้แล้ว'
-          : 'ปิดการรับสวัสดิการ ธ.ก.ส. ในงวดนี้แล้ว'
+          ? tr('เปิดรับสวัสดิการ ธ.ก.ส. ในงวดนี้แล้ว', 'Enabled BAAC housing benefit for this cycle.', '已启用本期 BAAC 购房补贴。')
+          : tr('ปิดการรับสวัสดิการ ธ.ก.ส. ในงวดนี้แล้ว', 'Disabled BAAC housing benefit for this cycle.', '已停用本期 BAAC 购房补贴。')
       );
     },
-    [persistState]
+    [persistState, tr]
   );
 
   const handleRecordAllDueThisCycle = useCallback(
@@ -957,15 +973,15 @@ export function CondoLoanClient({
                 isPaid: true,
                 paidDate: payDate,
                 totalPaid: item.row.totalPaid,
-                note: 'บันทึกจ่ายพร้อมกันทุกบัญชีตามค่างวด',
+                note: tr('บันทึกจ่ายพร้อมกันทุกบัญชีตามค่างวด', 'Batch-recorded scheduled payments for all accounts', '批量记录全部账户本期应还月供'),
               },
             },
           }));
         }
         return next;
-      }, `บันทึกการชำระตามค่างวดครบทั้ง ${items.length} บัญชีเรียบร้อยแล้ว`);
+      }, tr(`บันทึกการชำระตามค่างวดครบทั้ง ${items.length} บัญชีเรียบร้อยแล้ว`, `Recorded scheduled payments for all ${items.length} accounts.`, `已完成全部 ${items.length} 个账户的月供记录。`));
     },
-    [persistState, todayIso]
+    [persistState, todayIso, tr]
   );
 
   const handleUnmarkScheduled = useCallback(
@@ -982,10 +998,10 @@ export function CondoLoanClient({
               scheduledPayments: nextPayments,
             };
           }),
-        `ยกเลิกสถานะชำระแล้วของงวดที่ ${installmentNumber}${accLabel} และคำนวณใหม่แล้ว`
+        tr(`ยกเลิกสถานะชำระแล้วของงวดที่ ${installmentNumber}${accLabel} และคำนวณใหม่แล้ว`, `Reverted installment #${installmentNumber}${accLabel} to unpaid and recalculated.`, `已撤销第 ${installmentNumber} 期${accLabel}的已付状态并重新计算。`)
       );
     },
-    [persistState, getAccountName]
+    [persistState, getAccountName, tr]
   );
 
   const handleSaveAdHoc = useCallback(
@@ -1036,10 +1052,10 @@ export function CondoLoanClient({
               adHocPayments: nextAdHocs,
             };
           }),
-        `บันทึกการโปะกลางเดือน${accLabel} และคำนวณดอกเบี้ยใหม่เรียบร้อยแล้ว`
+        tr(`บันทึกการโปะกลางเดือน${accLabel} และคำนวณดอกเบี้ยใหม่เรียบร้อยแล้ว`, `Saved mid-month prepayment${accLabel} and recalculated interest.`, `已记录月中提前还款${accLabel}并重新计算利息。`)
       );
     },
-    [persistState, getAccountName]
+    [persistState, getAccountName, tr]
   );
 
   const handleDeleteAdHoc = useCallback(
@@ -1050,34 +1066,34 @@ export function CondoLoanClient({
             ...acc,
             adHocPayments: acc.adHocPayments.filter((a) => a.id !== id),
           })),
-        'ลบรายการโปะกลางเดือนและคำนวณยอดใหม่แล้ว'
+        tr('ลบรายการโปะกลางเดือนและคำนวณยอดใหม่แล้ว', 'Deleted mid-month prepayment and recalculated balances.', '已删除月中提前还款记录并重新计算余额。')
       );
     },
-    [persistState]
+    [persistState, tr]
   );
 
   const handleAddSubLoan = useCallback(
     (category: SubLoanCategory) => {
       const currentSubs = stateRef.current.subLoans ?? [];
       if (currentSubs.length >= MAX_SUB_LOANS) {
-        showToast(`สามารถเพิ่มบัญชีเงินกู้ย่อยได้สูงสุด ${MAX_SUB_LOANS} บัญชี`, 'error');
+        showToast(tr(`สามารถเพิ่มบัญชีเงินกู้ย่อยได้สูงสุด ${MAX_SUB_LOANS} บัญชี`, `You can add up to ${MAX_SUB_LOANS} sub-loan accounts.`, `最多可添加 ${MAX_SUB_LOANS} 个子贷款账户。`), 'error');
         return;
       }
-      const newSub = createSubLoanTemplate(category, stateRef.current.config, currentSubs);
+      const newSub = createSubLoanTemplate(category, stateRef.current.config, currentSubs, locale);
       setSetupDirty(false);
       void persistState(
         (prev) => ({
           ...prev,
           subLoans: [...(prev.subLoans ?? []), newSub],
         }),
-        `เพิ่มบัญชี "${newSub.name}" แล้ว กรุณาตรวจสอบวงเงินและดอกเบี้ยตามสัญญาจริง`
+        tr(`เพิ่มบัญชี "${newSub.name}" แล้ว กรุณาตรวจสอบวงเงินและดอกเบี้ยตามสัญญาจริง`, `Added "${newSub.name}". Please review its principal and rates to match your contract.`, `已添加“${newSub.name}”，请核对贷款金额与利率以匹配实际合同。`)
       );
       setSetupEditingAccountId(newSub.id);
       setSelectedAccountId('all');
       setActiveTab('setup');
       updateUrlParams('setup', 'all');
     },
-    [persistState, showToast, updateUrlParams]
+    [persistState, showToast, updateUrlParams, locale, tr]
   );
 
   const handleSaveSubLoan = useCallback(
@@ -1088,10 +1104,10 @@ export function CondoLoanClient({
           ...prev,
           subLoans: (prev.subLoans ?? []).map((s) => (s.id === updated.id ? updated : s)),
         }),
-        `อัปเดตบัญชี "${updated.name}" และคำนวณตารางผ่อนใหม่แล้ว`
+        tr(`อัปเดตบัญชี "${updated.name}" และคำนวณตารางผ่อนใหม่แล้ว`, `Updated "${updated.name}" and recalculated schedule.`, `已更新“${updated.name}”并重新计算还款表。`)
       );
     },
-    [persistState]
+    [persistState, tr]
   );
 
   const handleDeleteSubLoan = useCallback(
@@ -1104,13 +1120,13 @@ export function CondoLoanClient({
           ...prev,
           ...(remaining.length > 0 ? { subLoans: remaining } : { subLoans: undefined }),
         };
-      }, `ลบบัญชี "${targetName}" เรียบร้อยแล้ว`);
+      }, tr(`ลบบัญชี "${targetName}" เรียบร้อยแล้ว`, `Deleted account "${targetName}".`, `已删除账户“${targetName}”。`));
       setSetupEditingAccountId(MAIN_LOAN_ACCOUNT_ID);
       if (selectedAccountId === subLoanId) {
         setSelectedAccountId('all');
       }
     },
-    [persistState, getAccountName, selectedAccountId]
+    [persistState, getAccountName, selectedAccountId, tr]
   );
 
   const handleAddOrUpdateExpense = useCallback(
@@ -1132,9 +1148,9 @@ export function CondoLoanClient({
           ...prev,
           expenses: nextExpenses,
         };
-      }, isEdit ? 'แก้ไขรายการค่าใช้จ่ายคอนโดเรียบร้อยแล้ว' : 'เพิ่มรายการค่าใช้จ่ายคอนโดเรียบร้อยแล้ว');
+      }, isEdit ? tr('แก้ไขรายการค่าใช้จ่ายคอนโดเรียบร้อยแล้ว', 'Updated condo expense.', '已更新公寓支出记录。') : tr('เพิ่มรายการค่าใช้จ่ายคอนโดเรียบร้อยแล้ว', 'Added condo expense.', '已添加公寓支出记录。'));
     },
-    [persistState]
+    [persistState, tr]
   );
 
   const handleDeleteExpense = useCallback(
@@ -1144,10 +1160,10 @@ export function CondoLoanClient({
           ...prev,
           expenses: prev.expenses.filter((e) => e.id !== id),
         }),
-        'ลบรายการค่าใช้จ่ายคอนโดแล้ว'
+        tr('ลบรายการค่าใช้จ่ายคอนโดแล้ว', 'Deleted condo expense.', '已删除公寓支出记录。')
       );
     },
-    [persistState]
+    [persistState, tr]
   );
 
   const handleSaveFinancialProfile = useCallback(
@@ -1160,10 +1176,10 @@ export function CondoLoanClient({
             updatedAt: profile.updatedAt ?? new Date().toISOString(),
           },
         }),
-        'บันทึกโปรไฟล์รายได้สำหรับ AI วางแผนโปะเรียบร้อยแล้ว'
+        tr('บันทึกโปรไฟล์รายได้สำหรับ AI วางแผนโปะเรียบร้อยแล้ว', 'Saved income profile for AI Payoff Advisor.', '已保存 AI 还款顾问所需的收入资料。')
       );
     },
-    [persistState]
+    [persistState, tr]
   );
 
   const handleSaveConfig = useCallback(
@@ -1174,10 +1190,10 @@ export function CondoLoanClient({
           ...prev,
           config: nextConfig,
         }),
-        'อัปเดตการตั้งค่าสินเชื่อหลักและคำนวณตารางผ่อนใหม่แล้ว'
+        tr('อัปเดตการตั้งค่าสินเชื่อหลักและคำนวณตารางผ่อนใหม่แล้ว', 'Updated main loan settings and recalculated schedule.', '已更新主房贷设置并重新计算还款表。')
       );
     },
-    [persistState]
+    [persistState, tr]
   );
 
   const handleApplyLoanCycle = useCallback(
@@ -1185,12 +1201,12 @@ export function CondoLoanClient({
       const actionLabel = input.actionType === 'refinance' ? 'Refinance' : 'Retention';
       setSetupDirty(false);
       void persistState(
-        (prev) => applyLoanCycleAction(prev, input, todayIso),
-        `บันทึกการทำ ${actionLabel} และอัปเดตตารางดอกเบี้ยรอบใหม่เรียบร้อยแล้ว`
+        (prev) => applyLoanCycleAction(prev, input, todayIso, locale),
+        tr(`บันทึกการทำ ${actionLabel} และอัปเดตตารางดอกเบี้ยรอบใหม่เรียบร้อยแล้ว`, `Applied ${actionLabel} and updated the rate schedule.`, `已记录 ${actionLabel} 并更新新利率计划。`)
       );
       setSetupKey((k) => k + 1);
     },
-    [persistState, todayIso]
+    [persistState, todayIso, locale, tr]
   );
 
   const handleDeleteLoanCycleEvent = useCallback(
@@ -1201,9 +1217,9 @@ export function CondoLoanClient({
           ...prev,
           ...(remaining.length > 0 ? { loanEvents: remaining } : { loanEvents: undefined }),
         };
-      }, 'ลบบันทึกประวัติรอบสัญญาแล้ว');
+      }, tr('ลบบันทึกประวัติรอบสัญญาแล้ว', 'Deleted loan cycle history entry.', '已删除利率变更历史记录。'));
     },
-    [persistState]
+    [persistState, tr]
   );
 
   const handleStartFreshWorkspace = useCallback(() => {
@@ -1212,13 +1228,13 @@ export function CondoLoanClient({
       version: 1,
       config: {
         ...stateRef.current.config,
-        condoName: 'คอนโดของฉัน',
+        condoName: tr('คอนโดของฉัน', 'My Condo', '我的公寓'),
         startDate: todayIso,
         firstDueDate: null,
       },
       scheduledPayments: {},
       adHocPayments: [],
-      housingBenefit: createDefaultHousingBenefitConfig({ startDate: todayIso }),
+      housingBenefit: createDefaultHousingBenefitConfig({ startDate: todayIso }, locale),
       expenses: [],
       updatedAt: new Date().toISOString(),
     };
@@ -1228,8 +1244,8 @@ export function CondoLoanClient({
     setSetupEditingAccountId(MAIN_LOAN_ACCOUNT_ID);
     setSetupKey((k) => k + 1);
     navigateTab('setup');
-    showToast('ล้างข้อมูลตัวอย่างแล้ว กรอกข้อมูลสินเชื่อจริงของคุณแล้วกดบันทึกได้เลย', 'ok');
-  }, [todayIso, navigateTab, showToast]);
+    showToast(tr('ล้างข้อมูลตัวอย่างแล้ว กรอกข้อมูลสินเชื่อจริงของคุณแล้วกดบันทึกได้เลย', 'Cleared demo data. Enter your actual loan details and save.', '已清空演示数据，请填写您的真实房贷信息并保存。'), 'ok');
+  }, [todayIso, navigateTab, showToast, locale, tr]);
 
   const handleExportScheduleCsv = useCallback(() => {
     const csv = exportScheduleToCsv(
@@ -1238,7 +1254,8 @@ export function CondoLoanClient({
         : (activeEntry ?? portfolio.accounts[0]).projection.rows,
       benefitEvaluation.summary.isSubLoanOnlyView
         ? undefined
-        : benefitEvaluation.rowBenefitMap
+        : benefitEvaluation.rowBenefitMap,
+      locale
     );
     const suffix =
       effectiveSelectedAccountId === 'all' && hasSubLoans
@@ -1249,7 +1266,7 @@ export function CondoLoanClient({
       `condoloan-schedule-${suffix}-${todayIso}.csv`,
       'text/csv;charset=utf-8'
     );
-    showToast('ส่งออกตารางผ่อนชำระเป็นไฟล์ CSV เรียบร้อยแล้ว');
+    showToast(tr('ส่งออกตารางผ่อนชำระเป็นไฟล์ CSV เรียบร้อยแล้ว', 'Exported repayment schedule to CSV.', '已导出还款计划 CSV 文件。'));
   }, [
     effectiveSelectedAccountId,
     hasSubLoans,
@@ -1258,18 +1275,20 @@ export function CondoLoanClient({
     activeEntry,
     benefitEvaluation,
     todayIso,
+    locale,
     showToast,
+    tr,
   ]);
 
   const handleExportExpensesCsv = useCallback(() => {
-    const csv = exportExpensesToCsv(state.expenses);
+    const csv = exportExpensesToCsv(state.expenses, locale);
     triggerTextDownload(
       csv,
       `condoloan-expenses-${todayIso}.csv`,
       'text/csv;charset=utf-8'
     );
-    showToast('ส่งออกบันทึกค่าใช้จ่ายคอนโดเป็นไฟล์ CSV เรียบร้อยแล้ว');
-  }, [state.expenses, todayIso, showToast]);
+    showToast(tr('ส่งออกบันทึกค่าใช้จ่ายคอนโดเป็นไฟล์ CSV เรียบร้อยแล้ว', 'Exported condo expenses to CSV.', '已导出公寓支出 CSV 文件。'));
+  }, [state.expenses, todayIso, locale, showToast, tr]);
 
   const handleDownloadJsonBackup = useCallback(() => {
     const json = serializeBackupJson(state);
@@ -1278,8 +1297,8 @@ export function CondoLoanClient({
       `condoloan-backup-${todayIso}.json`,
       'application/json;charset=utf-8'
     );
-    showToast('ดาวน์โหลดไฟล์สำรองข้อมูล JSON เรียบร้อยแล้ว');
-  }, [state, todayIso, showToast]);
+    showToast(tr('ดาวน์โหลดไฟล์สำรองข้อมูล JSON เรียบร้อยแล้ว', 'Downloaded JSON backup file.', '已下载 JSON 备份文件。'));
+  }, [state, todayIso, showToast, tr]);
 
   const handleRestoreJsonBackup = useCallback(
     (jsonText: string): { ok: boolean; message: string } => {
@@ -1289,11 +1308,11 @@ export function CondoLoanClient({
         if (!validated) {
           return {
             ok: false,
-            message: 'รูปแบบไฟล์ JSON ไม่ถูกต้อง หรือข้อมูลสินเชื่อไม่ครบถ้วน',
+            message: tr('รูปแบบไฟล์ JSON ไม่ถูกต้อง หรือข้อมูลสินเชื่อไม่ครบถ้วน', 'Invalid JSON format or incomplete loan data.', 'JSON 文件格式无效或房贷数据不完整。'),
           };
         }
         setSetupDirty(false);
-        void persistState(validated, 'กู้คืนข้อมูลสินเชื่อจากไฟล์ JSON สำเร็จแล้ว');
+        void persistState(validated, tr('กู้คืนข้อมูลสินเชื่อจากไฟล์ JSON สำเร็จแล้ว', 'Restored loan data from JSON backup.', '已从 JSON 备份恢复房贷数据。'));
         setSetupEditingAccountId(MAIN_LOAN_ACCOUNT_ID);
         setSelectedAccountId(
           validated.subLoans && validated.subLoans.length > 0 ? 'all' : MAIN_LOAN_ACCOUNT_ID
@@ -1302,29 +1321,29 @@ export function CondoLoanClient({
         const totalAccs = 1 + (validated.subLoans?.length ?? 0);
         return {
           ok: true,
-          message: `กู้คืนข้อมูล "${validated.config.condoName}" (${totalAccs} บัญชี) เรียบร้อยแล้ว`,
+          message: tr(`กู้คืนข้อมูล "${validated.config.condoName}" (${totalAccs} บัญชี) เรียบร้อยแล้ว`, `Restored "${validated.config.condoName}" (${totalAccs} accounts).`, `已恢复“${validated.config.condoName}”（共 ${totalAccs} 个账户）。`),
         };
       } catch {
         return {
           ok: false,
-          message: 'ไม่สามารถแปลงไฟล์ JSON ได้ กรุณาตรวจสอบไฟล์อีกครั้ง',
+          message: tr('ไม่สามารถแปลงไฟล์ JSON ได้ กรุณาตรวจสอบไฟล์อีกครั้ง', 'Unable to parse JSON file. Please check the file and try again.', '无法解析 JSON 文件，请检查文件内容。'),
         };
       }
     },
-    [persistState]
+    [persistState, tr]
   );
 
   const handleResetMockData = useCallback(() => {
     setSetupDirty(false);
-    const fresh = createDefaultMockState();
-    void persistState(fresh, 'รีเซ็ตเป็นข้อมูลตัวอย่างเริ่มต้นเรียบร้อยแล้ว', {
+    const fresh = createDefaultMockState(locale);
+    void persistState(fresh, tr('รีเซ็ตเป็นข้อมูลตัวอย่างเริ่มต้นเรียบร้อยแล้ว', 'Reset to default demo data.', '已重置为默认演示数据。'), {
       markAsRealData: false,
     });
     setIsDemoData(true);
     setSelectedAccountId(MAIN_LOAN_ACCOUNT_ID);
     setSetupEditingAccountId(MAIN_LOAN_ACCOUNT_ID);
     setSetupKey((k) => k + 1);
-  }, [persistState]);
+  }, [persistState, locale, tr]);
 
   const handleUploadDocument = useCallback(
     async (input: {
@@ -1342,7 +1361,7 @@ export function CondoLoanClient({
       if (currentDocs.length >= MAX_DOCUMENTS) {
         return {
           ok: false,
-          error: `คลังเอกสารเก็บได้สูงสุด ${MAX_DOCUMENTS} รายการ กรุณาลบไฟล์เก่าที่ไม่จำเป็นก่อน`,
+          error: tr(`คลังเอกสารเก็บได้สูงสุด ${MAX_DOCUMENTS} รายการ กรุณาลบไฟล์เก่าที่ไม่จำเป็นก่อน`, `Document vault limit is ${MAX_DOCUMENTS} items. Delete old files first.`, `文档库最多可保存 ${MAX_DOCUMENTS} 项，请先删除不需要的旧文件。`),
         };
       }
 
@@ -1371,7 +1390,7 @@ export function CondoLoanClient({
           if (!res.ok || !data.storagePath) {
             return {
               ok: false,
-              error: data.error ?? `อัปโหลดไฟล์ไม่สำเร็จ (HTTP ${res.status})`,
+              error: data.error ?? tr(`อัปโหลดไฟล์ไม่สำเร็จ (HTTP ${res.status})`, `Upload failed (HTTP ${res.status}).`, `文件上传失败（HTTP ${res.status}）。`),
             };
           }
           storagePath = data.storagePath;
@@ -1382,7 +1401,7 @@ export function CondoLoanClient({
           return {
             ok: false,
             error:
-              err instanceof Error ? err.message : 'ไม่สามารถเชื่อมต่อเพื่ออัปโหลดไฟล์ได้',
+              err instanceof Error ? err.message : tr('ไม่สามารถเชื่อมต่อเพื่ออัปโหลดไฟล์ได้', 'Unable to connect to upload file.', '无法连接上传服务。'),
           };
         }
       } else {
@@ -1390,7 +1409,7 @@ export function CondoLoanClient({
           return {
             ok: false,
             error:
-              'โหมดพรีวิวรองรับไฟล์ไม่เกิน 1.5 MB (เข้าสู่ระบบเพื่ออัปโหลดได้สูงสุด 15 MB บน Supabase Storage)',
+              tr('โหมดพรีวิวรองรับไฟล์ไม่เกิน 1.5 MB (เข้าสู่ระบบเพื่ออัปโหลดได้สูงสุด 15 MB บน Supabase Storage)', 'Preview mode supports files up to 1.5 MB (sign in for up to 15 MB on Supabase Storage).', '预览模式仅支持不超过 1.5 MB 的文件（登录后可在 Supabase Storage 上传最高 15 MB）。'),
           };
         }
         try {
@@ -1398,7 +1417,7 @@ export function CondoLoanClient({
         } catch (err) {
           return {
             ok: false,
-            error: err instanceof Error ? err.message : 'ไม่สามารถอ่านไฟล์ได้',
+            error: err instanceof Error ? err.message : tr('ไม่สามารถอ่านไฟล์ได้', 'Unable to read file.', '无法读取文件。'),
           };
         }
       }
@@ -1428,12 +1447,12 @@ export function CondoLoanClient({
           ...prev,
           documents: [newDoc, ...(prev.documents ?? [])],
         }),
-        `บันทึกเอกสาร "${newDoc.title}" เข้าคลังเอกสารแล้ว`
+        tr(`บันทึกเอกสาร "${newDoc.title}" เข้าคลังเอกสารแล้ว`, `Saved "${newDoc.title}" to Documents Vault.`, `已将“${newDoc.title}”保存至文档库。`)
       );
 
       return { ok: true };
     },
-    [mode, userId, persistState]
+    [mode, userId, persistState, tr]
   );
 
   const handleUploadPaymentDocument = useCallback(
@@ -1445,17 +1464,17 @@ export function CondoLoanClient({
     async (expense: CondoExpense, file: File) => {
       const res = await handleUploadDocument({
         file,
-        title: `ใบเสร็จค่าใช้จ่าย: ${expense.title}`,
+        title: tr(`ใบเสร็จค่าใช้จ่าย: ${expense.title}`, `Expense Receipt: ${expense.title}`, `支出收据：${expense.title}`),
         category: 'expense_receipt',
         documentDate: expense.date,
         linkedExpenseId: expense.id,
         note: expense.note,
       });
       if (!res.ok) {
-        showToast(res.error ?? 'อัปโหลดใบเสร็จไม่สำเร็จ', 'error');
+        showToast(res.error ?? tr('อัปโหลดใบเสร็จไม่สำเร็จ', 'Failed to upload receipt.', '收据上传失败。'), 'error');
       }
     },
-    [handleUploadDocument, showToast]
+    [handleUploadDocument, showToast, tr]
   );
 
   const handleDeleteDocument = useCallback(
@@ -1477,9 +1496,9 @@ export function CondoLoanClient({
           ...prev,
           ...(remaining.length > 0 ? { documents: remaining } : { documents: undefined }),
         };
-      }, `ลบเอกสาร "${doc.title}" เรียบร้อยแล้ว`);
+      }, tr(`ลบเอกสาร "${doc.title}" เรียบร้อยแล้ว`, `Deleted document "${doc.title}".`, `已删除文档“${doc.title}”。`));
     },
-    [mode, userId, persistState]
+    [mode, userId, persistState, tr]
   );
 
   const handlePreviewDocument = useCallback((doc: CondoDocument) => {
@@ -1492,7 +1511,7 @@ export function CondoLoanClient({
         doc,
         url: null,
         loading: false,
-        error: 'ไม่พบไฟล์ต้นฉบับสำหรับเอกสารรายการนี้',
+        error: tr('ไม่พบไฟล์ต้นฉบับสำหรับเอกสารรายการนี้', 'Original file not found for this document.', '未找到该文档的原始文件。'),
       });
       return;
     }
@@ -1515,7 +1534,7 @@ export function CondoLoanClient({
                   doc,
                   url: null,
                   loading: false,
-                  error: data.error ?? 'ไม่สามารถสร้างลิงก์เปิดไฟล์ได้',
+                  error: data.error ?? tr('ไม่สามารถสร้างลิงก์เปิดไฟล์ได้', 'Unable to create file link.', '无法生成文件打开链接。'),
                 }
               : curr
           );
@@ -1534,13 +1553,13 @@ export function CondoLoanClient({
                 url: null,
                 loading: false,
                 error:
-                  err instanceof Error ? err.message : 'เชื่อมต่อเพื่อเปิดไฟล์ไม่สำเร็จ',
+                  err instanceof Error ? err.message : tr('เชื่อมต่อเพื่อเปิดไฟล์ไม่สำเร็จ', 'Failed to connect to open file.', '无法连接以打开文件。'),
               }
             : curr
         );
       }
     })();
-  }, []);
+  }, [tr]);
 
   const documents = state.documents ?? [];
 
@@ -1549,13 +1568,13 @@ export function CondoLoanClient({
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'dashboard', label: 'ภาพรวม', icon: LayoutDashboard },
-    { id: 'schedule', label: 'ตารางผ่อนชำระ', icon: Table2 },
-    { id: 'simulator', label: 'จำลองโปะ / รีไฟแนนซ์', icon: Calculator },
-    { id: 'expenses', label: 'ค่าใช้จ่ายคอนโด', icon: Receipt },
-    { id: 'documents', label: 'คลังเอกสาร', icon: FolderArchive },
-    { id: 'report', label: 'รายงานรายปี', icon: FileBarChart2 },
-    { id: 'setup', label: 'ตั้งค่าสินเชื่อ', icon: Settings2 },
+    { id: 'dashboard', label: tr('ภาพรวม', 'Overview', '概览'), icon: LayoutDashboard },
+    { id: 'schedule', label: tr('ตารางผ่อนชำระ', 'Schedule', '还款计划'), icon: Table2 },
+    { id: 'simulator', label: tr('จำลองโปะ / รีไฟแนนซ์', 'Simulator & AI', '模拟 / 转贷'), icon: Calculator },
+    { id: 'expenses', label: tr('ค่าใช้จ่ายคอนโด', 'Expenses', '公寓支出'), icon: Receipt },
+    { id: 'documents', label: tr('คลังเอกสาร', 'Documents', '文档库'), icon: FolderArchive },
+    { id: 'report', label: tr('รายงานรายปี', 'Annual Report', '年度报告'), icon: FileBarChart2 },
+    { id: 'setup', label: tr('ตั้งค่าสินเชื่อ', 'Loan Setup', '贷款设置'), icon: Settings2 },
   ];
 
   return (
@@ -1568,7 +1587,7 @@ export function CondoLoanClient({
             className="group inline-flex items-center gap-1 text-xs font-medium text-stone-500 transition-colors hover:text-[#3f7660] dark:text-slate-400 dark:hover:text-emerald-400"
           >
             <ArrowLeft className="h-3.5 w-3.5 transition-transform duration-150 group-hover:-translate-x-0.5" />
-            กลับหน้าหลัก MyHub
+            {tr('กลับหน้าหลัก MyHub', 'Back to MyHub', '返回 MyHub 首页')}
           </Link>
 
           <div className="mt-2 flex flex-wrap items-center gap-3">
@@ -1580,9 +1599,18 @@ export function CondoLoanClient({
                 CondoLoan Tracker
               </h1>
               <p className="text-xs text-stone-500 sm:text-sm dark:text-slate-400">
-                {state.config.condoName} · ลดต้นลดดอกรายวัน (
-                {state.config.dayCountBasis === 'actual' ? 'ฐาน 365/366 วัน' : 'ฐาน 365 วัน'})
-                {hasSubLoans && ` · ${accounts.length} บัญชีเงินกู้`}
+                {localizeKnownDefaultLabel(state.config.condoName, locale)} ·{' '}
+                {tr('ลดต้นลดดอกรายวัน', 'Daily Reducing Balance', '按日递减计息')} (
+                {state.config.dayCountBasis === 'actual'
+                  ? tr('ฐาน 365/366 วัน', 'Actual/365-366', '实际天数/365-366')
+                  : tr('ฐาน 365 วัน', '365-day basis', '365天计息基准')}
+                )
+                {hasSubLoans &&
+                  tr(
+                    ` · ${accounts.length} บัญชีเงินกู้`,
+                    ` · ${accounts.length} loan accounts`,
+                    ` · ${accounts.length} 个贷款账户`
+                  )}
               </p>
             </div>
           </div>
@@ -1593,18 +1621,18 @@ export function CondoLoanClient({
             <button
               type="button"
               onClick={() => void handleRetrySync()}
-              title={syncErrorDetail ?? 'ซิงก์คลาวด์ไม่สำเร็จ กดเพื่อลองใหม่'}
+              title={syncErrorDetail ?? tr('ซิงก์คลาวด์ไม่สำเร็จ กดเพื่อลองใหม่', 'Cloud sync failed. Click to retry.', '云端同步失败，点击重试。')}
               className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300"
             >
               <CloudOff className="h-3.5 w-3.5" />
-              ซิงก์คลาวด์ไม่สำเร็จ · ลองใหม่
+              {tr('ซิงก์คลาวด์ไม่สำเร็จ · ลองใหม่', 'Sync failed · Retry', '同步失败 · 重试')}
               <RefreshCw className="h-3 w-3" />
             </button>
           ) : (
             <span
               title={
                 syncState === 'synced' && cloudRevision !== null
-                  ? `ซิงก์ขึ้น Supabase แล้ว (Rev #${cloudRevision} · มีระบบป้องกันเขียนทับข้ามอุปกรณ์)`
+                  ? tr(`ซิงก์ขึ้น Supabase แล้ว (Rev #${cloudRevision} · มีระบบป้องกันเขียนทับข้ามอุปกรณ์)`, `Synced to Supabase (Rev #${cloudRevision} · cross-device overwrite protection enabled)`, `已同步至 Supabase（Rev #${cloudRevision} · 已开启跨设备防覆盖保护）`)
                   : undefined
               }
               className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200/80 bg-white/90 px-3 py-1.5 text-[11px] font-medium text-stone-600 shadow-2xs dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-300"
@@ -1612,7 +1640,7 @@ export function CondoLoanClient({
               {syncState === 'synced' ? (
                 <>
                   <CloudCheck className="h-3.5 w-3.5 text-[#3f7660] dark:text-emerald-400" />
-                  ซิงก์คลาวด์แล้ว
+                  {tr('ซิงก์คลาวด์แล้ว', 'Cloud synced', '云端已同步')}
                   {cloudRevision !== null && (
                     <span className="text-[10px] tabular-nums text-stone-400 dark:text-slate-500">
                       #{cloudRevision}
@@ -1622,12 +1650,12 @@ export function CondoLoanClient({
               ) : syncState === 'saving' ? (
                 <>
                   <CloudCheck className="h-3.5 w-3.5 animate-pulse text-sky-600" />
-                  กำลังซิงก์...
+                  {tr('กำลังซิงก์...', 'Syncing...', '同步中...')}
                 </>
               ) : (
                 <>
                   <HardDrive className="h-3.5 w-3.5 text-[#3f7660] dark:text-emerald-400" />
-                  บันทึกอัตโนมัติในเบราว์เซอร์
+                  {tr('บันทึกอัตโนมัติในเบราว์เซอร์', 'Auto-saved in browser', '自动保存于浏览器')}
                 </>
               )}
             </span>
@@ -1640,7 +1668,7 @@ export function CondoLoanClient({
             className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-teal-200/90 bg-teal-50/85 px-3 py-2 text-xs font-semibold text-teal-800 shadow-2xs hover:bg-teal-100/80 dark:border-teal-800/70 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-900/50"
           >
             <Building2 className="h-3.5 w-3.5" />
-            จัดการสวัสดิการ ธ.ก.ส.
+            {tr('จัดการสวัสดิการ ธ.ก.ส.', 'BAAC Housing Benefit', '管理 BAAC 补贴')}
           </button>
 
           <button
@@ -1650,7 +1678,7 @@ export function CondoLoanClient({
             className="btn-interactive inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#3f7660] to-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm shadow-emerald-900/15 hover:brightness-110 dark:from-emerald-700 dark:to-teal-600"
           >
             <Plus className="h-3.5 w-3.5" />
-            โปะกลางเดือน
+            {tr('โปะกลางเดือน', 'Mid-month Pay', '月中提前还款')}
           </button>
         </div>
       </header>
@@ -1661,10 +1689,18 @@ export function CondoLoanClient({
           <div className="flex items-start gap-2.5">
             <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
             <div>
-              <strong>กำลังแสดงข้อมูลตัวอย่าง (Demo Mode)</strong> —{' '}
+              <strong>{tr('กำลังแสดงข้อมูลตัวอย่าง (Demo Mode)', 'Showing Demo Data', '当前显示演示数据（演示模式）')}</strong> —{' '}
               {mode === 'authenticated'
-                ? 'ยังไม่มีข้อมูลสินเชื่อจริงในบัญชีคลาวด์ของคุณ สามารถทดลองดูภาพรวมหรือเริ่มกรอกสัญญาจริงได้เลย'
-                : 'ระบบกำลังทำงานในโหมดพรีวิว ข้อมูลที่บันทึกจะเก็บไว้ในเบราว์เซอร์นี้'}
+                ? tr(
+                    'ยังไม่มีข้อมูลสินเชื่อจริงในบัญชีคลาวด์ของคุณ สามารถทดลองดูภาพรวมหรือเริ่มกรอกสัญญาจริงได้เลย',
+                    'No real loan data is saved in your cloud account yet. Explore the overview or enter your actual contract.',
+                    '您的云端账户尚无真实房贷数据，可先体验概览或开始录入真实合同。'
+                  )
+                : tr(
+                    'ระบบกำลังทำงานในโหมดพรีวิว ข้อมูลที่บันทึกจะเก็บไว้ในเบราว์เซอร์นี้',
+                    'Running in preview mode. Changes are stored locally in this browser.',
+                    '当前为预览模式，保存的数据将存储在当前浏览器本地。'
+                  )}
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -1673,14 +1709,14 @@ export function CondoLoanClient({
               onClick={handleStartFreshWorkspace}
               className="btn-interactive rounded-xl bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500"
             >
-              เริ่มกรอกสินเชื่อจริง
+              {tr('เริ่มกรอกสินเชื่อจริง', 'Enter Real Loan', '录入真实房贷')}
             </button>
             <button
               type="button"
               onClick={() => navigateTab('setup')}
               className="btn-interactive rounded-xl border border-sky-300/80 bg-white/85 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-white dark:border-sky-700 dark:bg-slate-900 dark:text-sky-200"
             >
-              แก้ไขจากตัวอย่าง
+              {tr('แก้ไขจากตัวอย่าง', 'Edit Demo Data', '基于演示修改')}
             </button>
           </div>
         </div>
@@ -1692,7 +1728,7 @@ export function CondoLoanClient({
           <div className="flex items-start gap-2.5">
             <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
             <div>
-              <strong>การเชื่อมต่อ Supabase ขัดข้อง:</strong> ข้อมูลล่าสุดยังปลอดภัยในเบราว์เซอร์นี้ ({syncErrorDetail})
+              <strong>{tr('การเชื่อมต่อ Supabase ขัดข้อง:', 'Supabase connection issue:', 'Supabase 连接异常：')}</strong> {tr('ข้อมูลล่าสุดยังปลอดภัยในเบราว์เซอร์นี้', 'Your latest data is safe locally in this browser', '最新数据仍安全保存在本地浏览器')} ({syncErrorDetail})
             </div>
           </div>
           <button
@@ -1701,7 +1737,7 @@ export function CondoLoanClient({
             className="btn-interactive inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            ลองซิงก์ขึ้นคลาวด์ใหม่
+            {tr('ลองซิงก์ขึ้นคลาวด์ใหม่', 'Retry Cloud Sync', '重试云端同步')}
           </button>
         </div>
       )}
@@ -1718,7 +1754,7 @@ export function CondoLoanClient({
         <div className="print:hidden animate-fade-in flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
-            <strong>คำเตือนค่างวดขั้นต่ำ:</strong> ค่างวดรายเดือนที่ตั้งไว้ยังไม่เพียงพอสำหรับตัดเงินต้นให้หมดภายใน 60 ปี (อาจน้อยกว่าดอกเบี้ยช่วงปีที่ 4 เป็นต้นไป) แนะนำให้ตรวจสอบค่างวดหรือวางแผน Refinance / โปะเพิ่ม
+            <strong>{tr('คำเตือนค่างวดขั้นต่ำ:', 'Minimum payment warning:', '最低月供警告：')}</strong> {tr('ค่างวดรายเดือนที่ตั้งไว้ยังไม่เพียงพอสำหรับตัดเงินต้นให้หมดภายใน 60 ปี (อาจน้อยกว่าดอกเบี้ยช่วงปีที่ 4 เป็นต้นไป) แนะนำให้ตรวจสอบค่างวดหรือวางแผน Refinance / โปะเพิ่ม', 'Your scheduled monthly payment cannot pay off the principal within 60 years (it may be below interest starting in Year 4+). Review the payment or plan a Refinance / extra payment.', '当前设置的月供不足以在 60 年内还清本金（可能低于第 4 年起的当期利息），建议调整月供或规划转贷/提前还款。')}
           </div>
         </div>
       )}
@@ -1728,9 +1764,14 @@ export function CondoLoanClient({
         <div className="print:hidden animate-fade-in flex items-start gap-3 rounded-2xl border border-amber-200/90 bg-amber-50/70 p-4 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
-            <strong>ค่างวดอาจผ่อนนานกว่าอายุสัญญา:</strong> คาดการณ์ปัจจุบันใช้เวลา{' '}
-            <strong>{formatMonthsToThaiDuration(activeSummary.projectedTotalMonths)}</strong>{' '}
-            ซึ่งเกินระยะเวลากู้ที่ตั้งไว้ ({formatMonthsToThaiDuration(activeSummary.termMonths)}) แนะนำใช้ปุ่มคำนวณค่างวด (PMT) ในหน้าตั้งค่า หรือวางแผนโปะ/รีไฟแนนซ์
+            <strong>{tr('ค่างวดอาจผ่อนนานกว่าอายุสัญญา:', 'Term exceeded warning:', '还款期超出合同期限警告：')}</strong>{' '}
+            {tr('คาดการณ์ปัจจุบันใช้เวลา', 'Current projection takes', '按当前计划预计需')}{' '}
+            <strong>{formatMonthsToThaiDuration(activeSummary.projectedTotalMonths, locale)}</strong>{' '}
+            {tr(
+              `ซึ่งเกินระยะเวลากู้ที่ตั้งไว้ (${formatMonthsToThaiDuration(activeSummary.termMonths, locale)}) แนะนำใช้ปุ่มคำนวณค่างวด (PMT) ในหน้าตั้งค่า หรือวางแผนโปะ/รีไฟแนนซ์`,
+              `, exceeding your set loan term (${formatMonthsToThaiDuration(activeSummary.termMonths, locale)}). Try the PMT calculator in Loan Setup or plan extra payments/refinancing.`,
+              `，超出设定贷款期限（${formatMonthsToThaiDuration(activeSummary.termMonths, locale)}）。建议在“贷款设置”中使用 PMT 计算月供或规划提前还款/转贷。`
+            )}
           </div>
         </div>
       )}
@@ -1741,7 +1782,7 @@ export function CondoLoanClient({
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <span>
-              พบงวดผ่อนก่อนหน้าที่ยังไม่ได้บันทึกสถานะชำระแล้ว ทำให้ยอดดอกเบี้ย/เงินต้นในตารางคาดการณ์อาจต่างจากยอดจริงบนการ์ดภาพรวม
+              {tr('พบงวดผ่อนก่อนหน้าที่ยังไม่ได้บันทึกสถานะชำระแล้ว ทำให้ยอดดอกเบี้ย/เงินต้นในตารางคาดการณ์อาจต่างจากยอดจริงบนการ์ดภาพรวม', 'Earlier installments are still marked unpaid, so projected schedule figures may differ from the overview cards.', '检测到往期有未标记为已付的月供，计划表预测数值可能与概览卡片存在差异。')}
             </span>
           </div>
           <button
@@ -1749,7 +1790,7 @@ export function CondoLoanClient({
             onClick={() => navigateTab('schedule')}
             className="btn-interactive shrink-0 self-start rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50 sm:self-center dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
           >
-            ตรวจสอบตารางผ่อน
+            {tr('ตรวจสอบตารางผ่อน', 'Review Schedule', '查看还款计划')}
           </button>
         </div>
       )}
@@ -1758,7 +1799,7 @@ export function CondoLoanClient({
       {hasSubLoans && (
         <ScrollStrip
           role="region"
-          ariaLabel="เลือกบัญชีเงินกู้"
+          ariaLabel={tr('เลือกบัญชีเงินกู้', 'Select loan account', '选择贷款账户')}
           className="print:hidden surface-card-warm rounded-2xl p-1.5"
           innerClassName="flex items-center gap-1.5"
         >
@@ -1773,7 +1814,7 @@ export function CondoLoanClient({
             }`}
           >
             <Layers className="h-3.5 w-3.5" />
-            รวมทุกบัญชี ({accounts.length})
+            {tr(`รวมทุกบัญชี (${accounts.length})`, `All Accounts (${accounts.length})`, `全部账户（${accounts.length}）`)}
             <span
               className={`privacy-sensitive rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${
                 effectiveSelectedAccountId === 'all'
@@ -1781,12 +1822,12 @@ export function CondoLoanClient({
                   : 'bg-stone-200/70 text-stone-600 dark:bg-slate-800 dark:text-slate-400'
               }`}
             >
-              ฿{formatThbCompact(portfolio.summary.remainingPrincipal)}
+              ฿{formatThbCompact(portfolio.summary.remainingPrincipal, locale)}
             </span>
           </button>
 
           {portfolio.accounts.map(({ account, projection: accProj }) => {
-            const meta = LOAN_ACCOUNT_META[account.category];
+            const meta = getLoanAccountMeta(locale)[account.category];
             const active = effectiveSelectedAccountId === account.id;
             return (
               <button
@@ -1807,7 +1848,7 @@ export function CondoLoanClient({
                 ) : (
                   <Landmark className="h-3.5 w-3.5" />
                 )}
-                <span>{account.name}</span>
+                <span>{localizeKnownDefaultLabel(account.name, locale)}</span>
                 <span
                   className={`privacy-sensitive rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${
                     active
@@ -1815,7 +1856,7 @@ export function CondoLoanClient({
                       : 'bg-stone-100 text-stone-500 dark:bg-slate-800 dark:text-slate-400'
                   }`}
                 >
-                  ฿{formatThbCompact(accProj.summary.remainingPrincipal)}
+                  ฿{formatThbCompact(accProj.summary.remainingPrincipal, locale)}
                 </span>
               </button>
             );
@@ -1826,7 +1867,7 @@ export function CondoLoanClient({
       {/* Navigation Tabs with dynamic scroll-fade edges */}
       <ScrollStrip
         as="nav"
-        ariaLabel="เมนู CondoLoan Tracker"
+        ariaLabel={tr('เมนู CondoLoan Tracker', 'CondoLoan Tracker navigation', 'CondoLoan Tracker 导航菜单')}
         className="print:hidden surface-card-warm rounded-2xl p-1.5"
         innerClassName="flex items-center gap-1.5"
       >
@@ -1865,7 +1906,7 @@ export function CondoLoanClient({
               {tab.id === 'setup' && setupDirty && (
                 <span
                   className="h-2 w-2 rounded-full bg-amber-400"
-                  title="มีการแก้ไขที่ยังไม่ได้บันทึก"
+                  title={tr('มีการแก้ไขที่ยังไม่ได้บันทึก', 'Unsaved changes', '有未保存的更改')}
                 />
               )}
             </button>
@@ -2038,8 +2079,8 @@ export function CondoLoanClient({
         open={Boolean(pendingLeaveConfirm)}
         title={pendingLeaveConfirm?.title ?? ''}
         description={pendingLeaveConfirm?.description}
-        confirmLabel="ออกโดยไม่บันทึก"
-        cancelLabel="อยู่หน้านี้ต่อ"
+        confirmLabel={tr('ออกโดยไม่บันทึก', 'Leave Without Saving', '不保存并离开')}
+        cancelLabel={tr('อยู่หน้านี้ต่อ', 'Stay Here', '留在此页')}
         tone="warning"
         onCancel={() => setPendingLeaveConfirm(null)}
         onConfirm={() => {

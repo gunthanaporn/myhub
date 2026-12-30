@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { AppShell } from '@/components/AppShell';
 import { HubDashboardClient } from '@/components/HubDashboardClient';
+import { getServerLocale } from '@/lib/i18n/server';
 import { loadHubAppsForUser } from '@/lib/server/hub-apps';
 import { fetchHubWidgetBundle } from '@/lib/server/widgets-data';
 import { getSupabasePublicConfig } from '@/lib/supabase/config';
@@ -17,11 +18,12 @@ export default async function HomePage() {
     redirect('/login?error=forbidden');
   }
 
+  const locale = await getServerLocale();
   const { hubSchema } = getSupabasePublicConfig();
   const userId = session.mode === 'authenticated' ? session.user.id : null;
   const [apps, initialWidgets] = await Promise.all([
     loadHubAppsForUser(session),
-    fetchHubWidgetBundle(userId),
+    fetchHubWidgetBundle(userId, locale),
   ]);
 
   return (

@@ -1,6 +1,8 @@
 import { evaluateHousingBenefit } from './condoloan/benefit.ts';
 import { calculatePortfolioProjection } from './condoloan/engine.ts';
 import type { CondoLoanState } from './condoloan/types.ts';
+import type { Locale } from './i18n/types.ts';
+import { trLocale } from './i18n/types.ts';
 
 export type WidgetStatus = 'ready' | 'preview' | 'unconfigured' | 'error';
 
@@ -172,7 +174,8 @@ export function getBangkokDateString(now = new Date()): string {
 
 export function summarizeGunkeyData(
   input: GunkeySummaryInput,
-  todayStr: string
+  todayStr: string,
+  locale: Locale = 'th'
 ): GunkeySummary {
   const setting = input.propertySettings[0];
   const activeContract =
@@ -204,7 +207,9 @@ export function summarizeGunkeyData(
 
   return {
     status: 'ready',
-    condoName: setting?.condo_name?.trim() || 'คอนโดของคุณ',
+    condoName:
+      setting?.condo_name?.trim() ||
+      trLocale(locale, 'คอนโดของคุณ', 'Your Condo', '您的公寓'),
     roomNumber: setting?.room_number?.trim() || '',
     activeTenantName: activeContract?.tenant_name?.trim() || null,
     activeMonthlyRent: Number(activeContract?.monthly_rent ?? 0),

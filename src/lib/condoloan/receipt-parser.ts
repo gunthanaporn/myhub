@@ -1,3 +1,4 @@
+import { getIntlLocale, trLocale, type Locale } from '../i18n/types.ts';
 import { isValidIsoDate, THAI_FULL_MONTHS, THAI_SHORT_MONTHS } from './dates.ts';
 import type { ParsedBankReceipt } from './types.ts';
 
@@ -167,7 +168,10 @@ function parseRateMatch(text: string, patterns: RegExp[]): number | undefined {
  * 2-column tables such as "สรุปยอดคงเหลือหลังชำระ | รายละเอียดการชำระเงินกู้" + "ใบแจ้งหนี้งวดถัดไป")
  * as well as general Thai mobile banking slips (SCB, KBank, KTB, Krungsri, BBL, GHB, TTB, BAAC).
  */
-export function parseBankReceiptText(rawText: string): ParsedBankReceipt {
+export function parseBankReceiptText(
+  rawText: string,
+  locale: Locale = 'th'
+): ParsedBankReceipt {
   const normalized = normalizeReceiptText(rawText);
   if (!normalized) {
     return { matchedFieldsCount: 0, mathVerified: false, warnings: [] };
@@ -401,8 +405,16 @@ export function parseBankReceiptText(rawText: string): ParsedBankReceipt {
     if (Math.abs(sum - result.totalPaid) <= 0.05) {
       result.mathVerified = true;
     } else {
+      const intl = getIntlLocale(locale);
+      const sumStr = sum.toLocaleString(intl, { minimumFractionDigits: 2 });
+      const totalStr = result.totalPaid.toLocaleString(intl, { minimumFractionDigits: 2 });
       result.warnings.push(
-        `ผลรวมต้นเงิน + ดอกเบี้ย (${sum.toLocaleString('th-TH', { minimumFractionDigits: 2 })}) ไม่เท่ากับยอดชำระรวม (${result.totalPaid.toLocaleString('th-TH', { minimumFractionDigits: 2 })}) กรุณาตรวจสอบตัวเลขอีกครั้ง`
+        trLocale(
+          locale,
+          `ผลรวมต้นเงิน + ดอกเบี้ย (${sumStr}) ไม่เท่ากับยอดชำระรวม (${totalStr}) กรุณาตรวจสอบตัวเลขอีกครั้ง`,
+          `Principal + interest (${sumStr}) does not match total paid (${totalStr}). Please verify the numbers.`,
+          `本金 + 利息（${sumStr}）与实付总额（${totalStr}）不一致，请重新核对数字。`
+        )
       );
     }
   }

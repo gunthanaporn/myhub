@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { HubNote } from '@/lib/registry';
 import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { useLanguage } from './LanguageProvider';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { FloatingToast } from './ui/MotionPrimitives';
 import { ScrollStrip } from './ui/ScrollStrip';
@@ -34,6 +35,7 @@ export function NotesAppClient({
   hubSchema,
   initialNotes,
 }: NotesAppClientProps) {
+  const { tr, intlLocale } = useLanguage();
   const [notes, setNotes] = useState<HubNote[]>(initialNotes);
   const [query, setQuery] = useState('');
   const [activeTag, setActiveTag] = useState<string>('all');
@@ -51,6 +53,23 @@ export function NotesAppClient({
   const noticeTimerRef = useRef<number | null>(null);
   const mobileTitleInputRef = useRef<HTMLInputElement | null>(null);
   const desktopTitleInputRef = useRef<HTMLInputElement | null>(null);
+
+  const getTagLabel = (t: string): string => {
+    switch (t) {
+      case 'general':
+        return tr('ทั่วไป', 'general', '常规');
+      case 'idea':
+        return tr('ไอเดีย', 'idea', '想法');
+      case 'condo':
+        return tr('คอนโด', 'condo', '公寓');
+      case 'sub':
+        return tr('สมาชิก', 'sub', '订阅');
+      case 'todo':
+        return tr('ต้องทำ', 'todo', '待办');
+      default:
+        return t;
+    }
+  };
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
@@ -140,7 +159,7 @@ export function NotesAppClient({
     setErrorMsg(null);
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
-      setErrorMsg('กรุณากรอกหัวข้อโน้ต');
+      setErrorMsg(tr('กรุณากรอกหัวข้อโน้ต', 'Please enter a note title.', '请输入笔记标题。'));
       return;
     }
 
@@ -171,13 +190,17 @@ export function NotesAppClient({
         }
         resetForm();
         setMobileSheetOpen(false);
-        flashNotice(wasEditing ? 'อัปเดตโน้ตแล้ว' : 'บันทึกโน้ตใหม่แล้ว');
+        flashNotice(
+          wasEditing
+            ? tr('อัปเดตโน้ตแล้ว', 'Note updated', '笔记已更新')
+            : tr('บันทึกโน้ตใหม่แล้ว', 'New note saved', '新笔记已保存')
+        );
         return;
       }
 
       const client = getSupabaseBrowserClient(hubSchema);
       if (!client) {
-        setErrorMsg('ไม่สามารถเชื่อมต่อฐานข้อมูลได้');
+        setErrorMsg(tr('ไม่สามารถเชื่อมต่อฐานข้อมูลได้', 'Unable to connect to database.', '无法连接数据库。'));
         return;
       }
 
@@ -232,9 +255,17 @@ export function NotesAppClient({
 
       resetForm();
       setMobileSheetOpen(false);
-      flashNotice(wasEditing ? 'อัปเดตโน้ตเรียบร้อย' : 'บันทึกโน้ตเรียบร้อย');
+      flashNotice(
+        wasEditing
+          ? tr('อัปเดตโน้ตเรียบร้อย', 'Note updated', '笔记已更新')
+          : tr('บันทึกโน้ตเรียบร้อย', 'Note saved', '笔记已保存')
+      );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : tr('บันทึกไม่สำเร็จ', 'Failed to save note.', '保存失败。')
+      );
     } finally {
       setSaving(false);
     }
@@ -246,7 +277,11 @@ export function NotesAppClient({
       persistPreviewNotes(
         notes.map((n) => (n.id === note.id ? { ...n, isPinned: nextPinned } : n))
       );
-      flashNotice(nextPinned ? 'ปักหมุดโน้ตแล้ว' : 'เลิกปักหมุดโน้ตแล้ว');
+      flashNotice(
+        nextPinned
+          ? tr('ปักหมุดโน้ตแล้ว', 'Note pinned', '笔记已置顶')
+          : tr('เลิกปักหมุดโน้ตแล้ว', 'Note unpinned', '已取消置顶')
+      );
       return;
     }
 
@@ -261,7 +296,11 @@ export function NotesAppClient({
       setNotes((prev) =>
         prev.map((n) => (n.id === note.id ? { ...n, isPinned: nextPinned } : n))
       );
-      flashNotice(nextPinned ? 'ปักหมุดโน้ตแล้ว' : 'เลิกปักหมุดโน้ตแล้ว');
+      flashNotice(
+        nextPinned
+          ? tr('ปักหมุดโน้ตแล้ว', 'Note pinned', '笔记已置顶')
+          : tr('เลิกปักหมุดโน้ตแล้ว', 'Note unpinned', '已取消置顶')
+      );
     }
   };
 
@@ -277,7 +316,13 @@ export function NotesAppClient({
           setMobileSheetOpen(false);
         }
         setPendingDeleteNote(null);
-        flashNotice(`ลบโน้ต "${note.title}" แล้ว`);
+        flashNotice(
+          tr(
+            `ลบโน้ต "${note.title}" แล้ว`,
+            `Deleted note "${note.title}"`,
+            `已删除笔记“${note.title}”`
+          )
+        );
         return;
       }
 
@@ -295,7 +340,13 @@ export function NotesAppClient({
           setMobileSheetOpen(false);
         }
         setPendingDeleteNote(null);
-        flashNotice(`ลบโน้ต "${note.title}" แล้ว`);
+        flashNotice(
+          tr(
+            `ลบโน้ต "${note.title}" แล้ว`,
+            `Deleted note "${note.title}"`,
+            `已删除笔记“${note.title}”`
+          )
+        );
       }
     } finally {
       setDeleting(false);
@@ -326,7 +377,7 @@ export function NotesAppClient({
           required
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="หัวข้อโน้ต..."
+          placeholder={tr('หัวข้อโน้ต...', 'Note title...', '笔记标题...')}
           className="input-smooth w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-amber-500 focus:ring-3 focus:ring-amber-500/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-amber-500/25"
         />
       </div>
@@ -336,7 +387,11 @@ export function NotesAppClient({
           rows={isSheet ? 4 : 5}
           value={content}
           onChange={(e) => setContent(e.target.value)}
-          placeholder="จดไอเดีย ลิงก์ หรือรายการที่ต้องทำ..."
+          placeholder={tr(
+            'จดไอเดีย ลิงก์ หรือรายการที่ต้องทำ...',
+            'Write ideas, links, or to-dos...',
+            '记录想法、链接或待办事项...'
+          )}
           className="input-smooth w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-amber-500 focus:ring-3 focus:ring-amber-500/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-amber-500/25"
         />
       </div>
@@ -353,7 +408,7 @@ export function NotesAppClient({
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
             }`}
           >
-            #{t}
+            #{getTagLabel(t)}
           </button>
         ))}
       </div>
@@ -365,7 +420,7 @@ export function NotesAppClient({
           onChange={(e) => setIsPinned(e.target.checked)}
           className="h-4 w-4 rounded border-slate-300 text-amber-500 focus:ring-amber-500"
         />
-        ปักหมุดโน้ตนี้ไว้บนสุด
+        {tr('ปักหมุดโน้ตนี้ไว้บนสุด', 'Pin this note to top', '置顶此笔记')}
       </label>
 
       {errorMsg && (
@@ -380,7 +435,11 @@ export function NotesAppClient({
           disabled={saving}
           className="btn-interactive flex-1 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 py-2.5 text-xs font-semibold text-white shadow-sm shadow-amber-500/20 hover:brightness-105 disabled:opacity-50"
         >
-          {saving ? 'กำลังบันทึก...' : editingId ? 'อัปเดตโน้ต' : 'บันทึกโน้ต'}
+          {saving
+            ? tr('กำลังบันทึก...', 'Saving...', '保存中...')
+            : editingId
+              ? tr('อัปเดตโน้ต', 'Update Note', '更新笔记')
+              : tr('บันทึกโน้ต', 'Save Note', '保存笔记')}
         </button>
         {(editingId || isSheet) && (
           <button
@@ -391,7 +450,7 @@ export function NotesAppClient({
             }}
             className="btn-interactive rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            ยกเลิก
+            {tr('ยกเลิก', 'Cancel', '取消')}
           </button>
         )}
       </div>
@@ -410,7 +469,7 @@ export function NotesAppClient({
             className="group inline-flex items-center gap-1 text-xs font-semibold text-slate-500 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
           >
             <ArrowLeft className="h-3.5 w-3.5 transition-transform duration-150 group-hover:-translate-x-0.5" />
-            กลับหน้า MyHub
+            {tr('กลับหน้า MyHub', 'Back to MyHub', '返回 MyHub')}
           </Link>
           <div className="mt-2 flex items-center gap-2.5">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/20">
@@ -418,11 +477,21 @@ export function NotesAppClient({
             </span>
             <div>
               <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-                Quick Notes
+                {tr('Quick Notes', 'Quick Notes', '快捷笔记')}
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                จดไอเดีย ลิงก์ และรายการสำคัญส่วนตัว
-                {mode === 'preview' ? ' · บันทึกชั่วคราวบนอุปกรณ์นี้' : ''}
+                {tr(
+                  'จดไอเดีย ลิงก์ และรายการสำคัญส่วนตัว',
+                  'Capture personal ideas, links, and important tasks',
+                  '记录个人想法、链接和重要事项'
+                )}
+                {mode === 'preview'
+                  ? tr(
+                      ' · บันทึกชั่วคราวบนอุปกรณ์นี้',
+                      ' · Saved locally on this device',
+                      ' · 暂存于当前设备'
+                    )
+                  : ''}
               </p>
             </div>
           </div>
@@ -436,7 +505,7 @@ export function NotesAppClient({
           className="btn-interactive inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-3.5 text-xs font-semibold text-white shadow-sm shadow-amber-500/20 hover:brightness-105 lg:hidden"
         >
           <Plus className="h-4 w-4" />
-          โน้ตใหม่
+          {tr('โน้ตใหม่', 'New Note', '新建笔记')}
         </button>
       </div>
 
@@ -451,10 +520,14 @@ export function NotesAppClient({
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400">
             <Plus className="h-4 w-4" />
           </span>
-          จดโน้ตด่วน ไอเดีย หรือสิ่งที่ต้องทำ...
+          {tr(
+            'จดโน้ตด่วน ไอเดีย หรือสิ่งที่ต้องทำ...',
+            'Quick note, idea, or to-do...',
+            '速记想法或待办事项...'
+          )}
         </span>
         <span className="shrink-0 rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-          เขียน
+          {tr('เขียน', 'Write', '记一笔')}
         </span>
       </button>
 
@@ -466,7 +539,9 @@ export function NotesAppClient({
         >
           <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-slate-100">
             <Plus className="h-4 w-4 text-amber-500" />
-            {editingId ? 'แก้ไขโน้ต' : 'เพิ่มโน้ตใหม่'}
+            {editingId
+              ? tr('แก้ไขโน้ต', 'Edit Note', '编辑笔记')
+              : tr('เพิ่มโน้ตใหม่', 'Add New Note', '新建笔记')}
           </h2>
           {renderFormFields(desktopTitleInputRef, false)}
         </form>
@@ -480,13 +555,13 @@ export function NotesAppClient({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="ค้นหาโน้ต..."
+                placeholder={tr('ค้นหาโน้ต...', 'Search notes...', '搜索笔记...')}
                 className="input-smooth w-full rounded-xl border border-slate-200 bg-white/90 py-2 pr-3 pl-9 text-sm outline-none focus:border-amber-500 focus:ring-3 focus:ring-amber-500/15 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
 
             <ScrollStrip
-              ariaLabel="กรองโน้ตตามแท็ก"
+              ariaLabel={tr('กรองโน้ตตามแท็ก', 'Filter notes by tag', '按标签筛选笔记')}
               className="w-full sm:w-auto sm:max-w-[55%]"
               innerClassName="flex items-center gap-1.5 py-0.5"
             >
@@ -501,7 +576,7 @@ export function NotesAppClient({
                       : 'border border-slate-200 bg-white/90 text-slate-600 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
-                  {t === 'all' ? 'ทั้งหมด' : `#${t}`}
+                  {t === 'all' ? tr('ทั้งหมด', 'All', '全部') : `#${getTagLabel(t)}`}
                 </button>
               ))}
             </ScrollStrip>
@@ -510,8 +585,12 @@ export function NotesAppClient({
           {filteredNotes.length === 0 ? (
             <div className="animate-fade-in rounded-2xl border border-dashed border-slate-200 bg-white/60 p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
               {query.trim()
-                ? 'ไม่พบโน้ตที่ตรงกับคำค้นหา'
-                : 'ยังไม่มีโน้ตในหมวดนี้ — กดเพิ่มโน้ตใหม่เพื่อเริ่มจดได้เลย'}
+                ? tr('ไม่พบโน้ตที่ตรงกับคำค้นหา', 'No notes match your search.', '未找到匹配的笔记。')
+                : tr(
+                    'ยังไม่มีโน้ตในหมวดนี้ — กดเพิ่มโน้ตใหม่เพื่อเริ่มจดได้เลย',
+                    'No notes in this tag yet — add a new note to get started.',
+                    '该标签下暂无笔记 — 新建一条开始记录吧。'
+                  )}
             </div>
           ) : (
             <div key={activeTag} className="grid gap-3 sm:grid-cols-2">
@@ -533,31 +612,47 @@ export function NotesAppClient({
                       <button
                         type="button"
                         onClick={() => togglePin(note)}
-                        aria-label={note.isPinned ? 'เลิกปักหมุดโน้ต' : 'ปักหมุดโน้ต'}
+                        aria-label={
+                          note.isPinned
+                            ? tr('เลิกปักหมุดโน้ต', 'Unpin note', '取消置顶笔记')
+                            : tr('ปักหมุดโน้ต', 'Pin note', '置顶笔记')
+                        }
                         className={`btn-interactive rounded-lg p-1.5 ${
                           note.isPinned
                             ? 'text-amber-600 bg-amber-50 dark:bg-amber-500/15 dark:text-amber-400'
                             : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
                         }`}
-                        title={note.isPinned ? 'เลิกปักหมุด' : 'ปักหมุด'}
+                        title={
+                          note.isPinned
+                            ? tr('เลิกปักหมุด', 'Unpin', '取消置顶')
+                            : tr('ปักหมุด', 'Pin', '置顶')
+                        }
                       >
                         <Pin className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => startEdit(note)}
-                        aria-label={`แก้ไขโน้ต ${note.title}`}
+                        aria-label={tr(
+                          `แก้ไขโน้ต ${note.title}`,
+                          `Edit note ${note.title}`,
+                          `编辑笔记 ${note.title}`
+                        )}
                         className="btn-interactive rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                        title="แก้ไข"
+                        title={tr('แก้ไข', 'Edit', '编辑')}
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => setPendingDeleteNote(note)}
-                        aria-label={`ลบโน้ต ${note.title}`}
+                        aria-label={tr(
+                          `ลบโน้ต ${note.title}`,
+                          `Delete note ${note.title}`,
+                          `删除笔记 ${note.title}`
+                        )}
                         className="btn-interactive rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-400"
-                        title="ลบ"
+                        title={tr('ลบ', 'Delete', '删除')}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -570,10 +665,10 @@ export function NotesAppClient({
                   )}
                   <div className="mt-3 flex items-center justify-between text-[11px] text-slate-400">
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      #{note.tag}
+                      #{getTagLabel(note.tag)}
                     </span>
                     <span className="tabular-nums">
-                      {new Date(note.updatedAt).toLocaleDateString('th-TH', {
+                      {new Date(note.updatedAt).toLocaleDateString(intlLocale, {
                         day: 'numeric',
                         month: 'short',
                       })}
@@ -613,12 +708,14 @@ export function NotesAppClient({
                 className="flex items-center gap-1.5 text-base font-bold text-slate-900 dark:text-slate-50"
               >
                 <Plus className="h-4 w-4 text-amber-500" />
-                {editingId ? 'แก้ไขโน้ต' : 'เพิ่มโน้ตใหม่'}
+                {editingId
+                  ? tr('แก้ไขโน้ต', 'Edit Note', '编辑笔记')
+                  : tr('เพิ่มโน้ตใหม่', 'Add New Note', '新建笔记')}
               </h2>
               <button
                 type="button"
                 onClick={() => setMobileSheetOpen(false)}
-                aria-label="ปิดหน้าต่าง"
+                aria-label={tr('ปิดหน้าต่าง', 'Close dialog', '关闭对话框')}
                 className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" />
@@ -632,14 +729,18 @@ export function NotesAppClient({
       {/* Delete Note Custom Confirm Dialog */}
       <ConfirmDialog
         open={Boolean(pendingDeleteNote)}
-        title="ลบโน้ตนี้?"
+        title={tr('ลบโน้ตนี้?', 'Delete this note?', '删除此笔记？')}
         description={
           pendingDeleteNote
-            ? `โน้ต "${pendingDeleteNote.title}" จะถูกลบออกอย่างถาวรและไม่สามารถกู้คืนได้`
+            ? tr(
+                `โน้ต "${pendingDeleteNote.title}" จะถูกลบออกอย่างถาวรและไม่สามารถกู้คืนได้`,
+                `Note "${pendingDeleteNote.title}" will be permanently deleted and cannot be recovered.`,
+                `笔记“${pendingDeleteNote.title}”将被永久删除，无法恢复。`
+              )
             : undefined
         }
-        confirmLabel="ลบโน้ต"
-        cancelLabel="ยกเลิก"
+        confirmLabel={tr('ลบโน้ต', 'Delete Note', '删除笔记')}
+        cancelLabel={tr('ยกเลิก', 'Cancel', '取消')}
         tone="danger"
         busy={deleting}
         onCancel={() => setPendingDeleteNote(null)}

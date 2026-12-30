@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readLocaleFromRequest } from '@/lib/i18n/server';
+import { trLocale } from '@/lib/i18n/types';
 import {
   evaluatePayoffAdvisor,
   normalizeFinancialProfile,
@@ -44,6 +46,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers: NO_STORE });
   }
 
+  const cookieLocale = readLocaleFromRequest(request);
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
@@ -52,19 +55,20 @@ export async function POST(request: NextRequest) {
       {
         ok: false,
         aiConfigured: isGeminiAdvisorConfigured(),
-        error: 'รูปแบบข้อมูล JSON ไม่ถูกต้อง',
+        error: trLocale(cookieLocale, 'รูปแบบข้อมูล JSON ไม่ถูกต้อง', 'Invalid JSON payload.', 'JSON 数据格式无效。'),
       },
       { status: 400, headers: NO_STORE }
     );
   }
 
+  const locale = readLocaleFromRequest(request, body.locale);
   const normalizedState = validateAndNormalizeState(body.state);
   if (!normalizedState) {
     return NextResponse.json<PayoffAdvisorApiResponse>(
       {
         ok: false,
         aiConfigured: isGeminiAdvisorConfigured(),
-        error: 'ข้อมูลสินเชื่อไม่สมบูรณ์หรือไม่ผ่านการตรวจสอบ',
+        error: trLocale(locale, 'ข้อมูลสินเชื่อไม่สมบูรณ์หรือไม่ผ่านการตรวจสอบ', 'Loan data is incomplete or failed validation.', '房贷数据不完整或未通过校验。'),
       },
       { status: 400, headers: NO_STORE }
     );
@@ -78,7 +82,7 @@ export async function POST(request: NextRequest) {
       {
         ok: false,
         aiConfigured: isGeminiAdvisorConfigured(),
-        error: 'กรุณาระบุข้อมูลโปรไฟล์รายได้และค่าใช้จ่ายให้ถูกต้อง',
+        error: trLocale(locale, 'กรุณาระบุข้อมูลโปรไฟล์รายได้และค่าใช้จ่ายให้ถูกต้อง', 'Please enter a valid income and expense profile.', '请填写有效的收入与支出资料。'),
       },
       { status: 400, headers: NO_STORE }
     );
@@ -96,11 +100,13 @@ export async function POST(request: NextRequest) {
   const analysis = evaluatePayoffAdvisor(
     normalizedState,
     normalizedProfile,
-    safeTodayIso
+    safeTodayIso,
+    locale
   );
 
   const aiResult = await generatePayoffAdviceWithGemini(analysis, {
     customQuestion,
+    locale,
   });
 
   return NextResponse.json<PayoffAdvisorApiResponse>(

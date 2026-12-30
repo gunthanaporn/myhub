@@ -31,6 +31,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useLanguage } from '@/components/LanguageProvider';
 import { useTheme } from '@/components/ThemeProvider';
 import {
   AnimatedNumber,
@@ -42,8 +43,10 @@ import {
   formatMonthsToThaiDuration,
   formatThaiDate,
   formatThaiMonthYear,
-  THAI_FULL_MONTHS,
+  getFullMonths,
 } from '@/lib/condoloan/dates';
+import { localizeKnownDefaultLabel } from '@/lib/i18n/messages/condoloan';
+import type { Locale } from '@/lib/i18n/types';
 import {
   simulateExtraPayments,
   simulateRefinanceComparison,
@@ -72,7 +75,7 @@ import {
   formatThb,
   formatThbCompact,
   getChartPalette,
-  LOAN_ACCOUNT_META,
+  getLoanAccountMeta,
 } from './formatters';
 import { MultiAccountOptimizerView } from './MultiAccountOptimizerView';
 
@@ -91,14 +94,18 @@ interface SimulatorTabProps {
 
 type SimMode = 'extra' | 'optimizer' | 'refinance' | 'ai_advisor';
 
+type TrFn = (th: string, en: string, zh: string) => string;
+
 interface SimTooltipProps {
   active?: boolean;
   payload?: Array<{
     payload?: SimulationChartPoint;
   }>;
+  locale: Locale;
+  tr: TrFn;
 }
 
-function SimBalanceTooltip({ active, payload }: SimTooltipProps) {
+function SimBalanceTooltip({ active, payload, locale, tr }: SimTooltipProps) {
   if (!active || !payload || payload.length === 0) return null;
   const pt = payload[0]?.payload;
   if (!pt) return null;
@@ -107,26 +114,26 @@ function SimBalanceTooltip({ active, payload }: SimTooltipProps) {
     <div className="rounded-xl border border-stone-200 bg-white/95 p-3 shadow-lg shadow-stone-900/5 dark:border-slate-700 dark:bg-slate-900/95">
       <div className="text-xs font-semibold text-stone-900 dark:text-slate-100">
         {pt.monthIndex === 0
-          ? 'เริ่มต้นสัญญา'
-          : `งวดที่ ${pt.monthIndex} (${formatThaiMonthYear(pt.date)})`}
+          ? tr('เริ่มต้นสัญญา', 'Loan Start', '贷款起始')
+          : `${tr(`งวดที่ ${pt.monthIndex}`, `Installment #${pt.monthIndex}`, `第 ${pt.monthIndex} 期`)} (${formatThaiMonthYear(pt.date, locale)})`}
       </div>
       <div className="mt-2 space-y-1 text-xs tabular-nums">
         <div className="flex items-center justify-between gap-4">
-          <span className="text-stone-500 dark:text-slate-400">แผนปกติ</span>
+          <span className="text-stone-500 dark:text-slate-400">{tr('แผนปกติ', 'Baseline', '原计划')}</span>
           <span className="font-medium text-stone-700 dark:text-slate-200">
-            ฿{formatThb(pt.normalBalance)}
+            ฿{formatThb(pt.normalBalance, 0, locale)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
-          <span className="text-emerald-700 dark:text-emerald-300">แผนปัจจุบัน</span>
+          <span className="text-emerald-700 dark:text-emerald-300">{tr('แผนปัจจุบัน', 'Current Plan', '当前计划')}</span>
           <span className="font-semibold text-emerald-800 dark:text-emerald-300">
-            ฿{formatThb(pt.currentBalance)}
+            ฿{formatThb(pt.currentBalance, 0, locale)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
-          <span className="text-sky-700 dark:text-sky-300">แผนจำลองใหม่</span>
+          <span className="text-sky-700 dark:text-sky-300">{tr('แผนจำลองใหม่', 'Simulated Plan', '模拟新方案')}</span>
           <span className="font-bold text-sky-800 dark:text-sky-300">
-            ฿{formatThb(pt.simulatedBalance)}
+            ฿{formatThb(pt.simulatedBalance, 0, locale)}
           </span>
         </div>
       </div>
@@ -146,6 +153,8 @@ export function SimulatorTab({
   onDeleteLoanCycleEvent,
   onSaveFinancialProfile,
 }: SimulatorTabProps) {
+  const { locale, tr } = useLanguage();
+  const loanMeta = useMemo(() => getLoanAccountMeta(locale), [locale]);
   const [simMode, setSimMode] = useState<SimMode>('extra');
   const [applyDraft, setApplyDraft] = useState<ApplyLoanCycleDraft | null>(null);
   const [appliedPreset, setAppliedPreset] = useState<
@@ -205,7 +214,7 @@ export function SimulatorTab({
           }`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
-          จำลองการโปะเพิ่ม
+          {tr('จำลองการโปะเพิ่ม', 'Extra Payment Sim', '提前还款模拟')}
         </button>
         <button
           type="button"
@@ -218,7 +227,7 @@ export function SimulatorTab({
           }`}
         >
           <Sparkles className="h-3.5 w-3.5" />
-          AI วางแผนโปะ
+          {tr('AI วางแผนโปะ', 'AI Payoff Advisor', 'AI 还款顾问')}
         </button>
         <button
           type="button"
@@ -231,7 +240,7 @@ export function SimulatorTab({
           }`}
         >
           <Layers className="h-3.5 w-3.5" />
-          จัดลำดับโปะหลายบัญชี
+          {tr('จัดลำดับโปะหลายบัญชี', 'Multi-Account Optimizer', '多账户排序优化')}
           {accounts.length > 1 && (
             <span
               className={`rounded-full px-1.5 py-0.5 text-[10px] ${
@@ -240,7 +249,7 @@ export function SimulatorTab({
                   : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
               }`}
             >
-              {accounts.length} บัญชี
+              {tr(`${accounts.length} บัญชี`, `${accounts.length} accts`, `${accounts.length} 账户`)}
             </span>
           )}
         </button>
@@ -255,7 +264,7 @@ export function SimulatorTab({
           }`}
         >
           <RefreshCw className="h-3.5 w-3.5" />
-          เทียบ Refinance vs Retention
+          {tr('เทียบ Refinance vs Retention', 'Refinance vs Retention', '转贷 vs 续贷对比')}
         </button>
       </div>
 
@@ -283,20 +292,27 @@ export function SimulatorTab({
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <div className="text-xs font-bold text-stone-900 dark:text-slate-100">
-                    เลือกบัญชีเงินกู้ที่ต้องการจำลอง
+                    {tr('เลือกบัญชีเงินกู้ที่ต้องการจำลอง', 'Select Loan Account to Simulate', '选择要模拟的贷款账户')}
                   </div>
                   {highestRateAccount && highestRateAccount.category !== 'main' && (
                     <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-300">
-                      เคล็ดลับประหยัดดอกเบี้ย:{' '}
-                      <strong>{highestRateAccount.accountName}</strong> มีดอกเบี้ยสูงสุด (
-                      {formatPercent(highestRateAccount.currentAnnualRate)}/ปี)
-                      ลองเทียบในแท็บ &ldquo;จัดลำดับโปะหลายบัญชี&rdquo; ได้เลย
+                      {tr(
+                        'เคล็ดลับประหยัดดอกเบี้ย: ',
+                        'Interest-saving tip: ',
+                        '省息提示：'
+                      )}
+                      <strong>{localizeKnownDefaultLabel(highestRateAccount.accountName, locale)}</strong>{' '}
+                      {tr(
+                        `มีดอกเบี้ยสูงสุด (${formatPercent(highestRateAccount.currentAnnualRate)}/ปี) ลองเทียบในแท็บ "จัดลำดับโปะหลายบัญชี" ได้เลย`,
+                        `has the highest rate (${formatPercent(highestRateAccount.currentAnnualRate)}/yr). Compare strategies in the "Multi-Account Optimizer" tab.`,
+                        `利率最高（${formatPercent(highestRateAccount.currentAnnualRate)}/年），可前往“多账户排序优化”对比方案。`
+                      )}
                     </p>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {accounts.map((acc) => {
-                    const meta = LOAN_ACCOUNT_META[acc.category];
+                    const meta = loanMeta[acc.category];
                     const active = acc.id === activeAccount.id;
                     const isHighest =
                       highestRateAccount?.accountId === acc.id && accounts.length > 1;
@@ -315,7 +331,7 @@ export function SimulatorTab({
                           className="h-2 w-2 rounded-full"
                           style={{ backgroundColor: active ? '#ffffff' : meta.dotColor }}
                         />
-                        {acc.name}
+                        {localizeKnownDefaultLabel(acc.name, locale)}
                         {isHighest && acc.category !== 'main' && (
                           <span
                             className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
@@ -324,7 +340,7 @@ export function SimulatorTab({
                                 : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                             }`}
                           >
-                            เรตสูงสุด
+                            {tr('เรตสูงสุด', 'Highest Rate', '最高利率')}
                           </span>
                         )}
                       </button>
@@ -382,8 +398,10 @@ function SimulatorTabContent({
   onOpenApplyModal: (draft: ApplyLoanCycleDraft) => void;
   onDeleteLoanCycleEvent: (eventId: string) => void;
 }) {
+  const { locale, tr } = useLanguage();
   const { theme } = useTheme();
   const reducedMotion = usePrefersReducedMotion();
+  const monthNames = useMemo(() => getFullMonths(locale), [locale]);
   const [confirmDeleteEventId, setConfirmDeleteEventId] = useState<string | null>(null);
 
   // Extra payment inputs (string-backed so clearing digits doesn't jump to 0)
@@ -430,9 +448,10 @@ function SimulatorTabContent({
           annualLumpSum,
           annualLumpSumMonth,
         },
-        todayIso
+        todayIso,
+        locale
       ),
-    [state, extraMonthly, annualLumpSum, annualLumpSumMonth, todayIso]
+    [state, extraMonthly, annualLumpSum, annualLumpSumMonth, todayIso, locale]
   );
 
   const refiComparison = useMemo(
@@ -468,28 +487,28 @@ function SimulatorTabContent({
   );
 
   const palette = getChartPalette(theme === 'dark');
-  const milestoneLabel = formatMilestoneLabel(sim.milestoneMonths);
+  const milestoneLabel = formatMilestoneLabel(sim.milestoneMonths, locale);
   const simMaxMonth = sim.chartSeries[sim.chartSeries.length - 1]?.monthIndex ?? 1;
 
   const interestComparisonData = useMemo(
     () => [
       {
-        name: 'แผนผ่อนปกติ',
+        name: tr('แผนผ่อนปกติ', 'Baseline', '原计划'),
         interest: Math.round(sim.baselineTotalInterest),
         color: palette.normalStroke,
       },
       {
-        name: 'แผนปัจจุบัน',
+        name: tr('แผนปัจจุบัน', 'Current Plan', '当前计划'),
         interest: Math.round(sim.currentProjectedInterest),
         color: palette.actualStroke,
       },
       {
-        name: 'แผนจำลองใหม่',
+        name: tr('แผนจำลองใหม่', 'Simulated', '模拟方案'),
         interest: Math.round(sim.simulatedProjectedInterest),
         color: palette.simStroke,
       },
     ],
-    [sim, palette]
+    [sim, palette, tr]
   );
 
   return (
@@ -505,10 +524,10 @@ function SimulatorTabContent({
                 </span>
                 <div>
                   <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
-                    เครื่องคำนวณจำลองการโปะเพิ่ม
+                    {tr('เครื่องคำนวณจำลองการโปะเพิ่ม', 'Extra Payment Simulator', '提前还款模拟器')}
                   </h2>
                   <p className="text-xs text-stone-500 dark:text-slate-400">
-                    ลองปรับยอดโปะรายเดือนหรือโปะก้อนใหญ่รายปี เพื่อดูเวลา ดอกเบี้ย และเงินต้น ณ ครบ {milestoneLabel}
+                    {tr(`ลองปรับยอดโปะรายเดือนหรือโปะก้อนใหญ่รายปี เพื่อดูเวลา ดอกเบี้ย และเงินต้น ณ ครบ ${milestoneLabel}`, `Adjust monthly or annual lump-sum extra payments to preview time saved, interest saved, and balance at ${milestoneLabel}.`, `调整每月额外还款或年度大额提前还款，查看节省时间、利息及第 ${milestoneLabel} 时的本金余额。`)}
                   </p>
                 </div>
               </div>
@@ -523,7 +542,7 @@ function SimulatorTabContent({
                 className="btn-interactive inline-flex items-center gap-1.5 self-start rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                ล้างค่าจำลอง
+                {tr('ล้างค่าจำลอง', 'Reset', '重置')}
               </button>
             </div>
 
@@ -535,7 +554,7 @@ function SimulatorTabContent({
                     htmlFor="sim-extra-monthly-input"
                     className="text-xs font-semibold text-stone-700 dark:text-slate-200"
                   >
-                    ถ้าโปะเพิ่มทุกเดือน (บาท/เดือน)
+                    {tr('ถ้าโปะเพิ่มทุกเดือน (บาท/เดือน)', 'Extra Monthly Payment (THB/mo)', '每月额外还款（泰铢/月）')}
                   </label>
                   <div className="flex items-center gap-1">
                     <span className="text-xs text-stone-400">฿</span>
@@ -555,7 +574,7 @@ function SimulatorTabContent({
 
                 <input
                   id="sim-extra-monthly-slider"
-                  aria-label="เลื่อนปรับยอดโปะเพิ่มต่อเดือน"
+                  aria-label={tr('เลื่อนปรับยอดโปะเพิ่มต่อเดือน', 'Adjust extra monthly payment', '调整每月额外还款')}
                   type="range"
                   min={0}
                   max={50_000}
@@ -584,7 +603,7 @@ function SimulatorTabContent({
                           : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                       }`}
                     >
-                      {v === 0 ? 'ไม่โปะเพิ่ม' : `+฿${formatThb(v)}`}
+                      {v === 0 ? tr('ไม่โปะเพิ่ม', 'None', '不额外还') : `+฿${formatThb(v, 0, locale)}`}
                     </button>
                   ))}
                 </div>
@@ -597,7 +616,7 @@ function SimulatorTabContent({
                     htmlFor="sim-annual-lump-input"
                     className="text-xs font-semibold text-stone-700 dark:text-slate-200"
                   >
-                    โปะก้อนใหญ่รายปี (เช่น โบนัส)
+                    {tr('โปะก้อนใหญ่รายปี (เช่น โบนัส)', 'Annual Lump-Sum Payment (e.g., Bonus)', '年度大额还款（如奖金）')}
                   </label>
                   <div className="flex items-center gap-1">
                     <span className="text-xs text-stone-400">฿</span>
@@ -617,7 +636,7 @@ function SimulatorTabContent({
 
                 <input
                   id="sim-annual-lump-slider"
-                  aria-label="เลื่อนปรับยอดโปะก้อนใหญ่รายปี"
+                  aria-label={tr('เลื่อนปรับยอดโปะก้อนใหญ่รายปี', 'Adjust annual lump-sum payment', '调整年度大额还款')}
                   type="range"
                   min={0}
                   max={500_000}
@@ -647,7 +666,7 @@ function SimulatorTabContent({
                             : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                         }`}
                       >
-                        {v === 0 ? 'ไม่มี' : `฿${formatThbCompact(v)}`}
+                        {v === 0 ? tr('ไม่มี', 'None', '无') : `฿${formatThbCompact(v, locale)}`}
                       </button>
                     ))}
                   </div>
@@ -657,7 +676,7 @@ function SimulatorTabContent({
                       htmlFor="sim-annual-month"
                       className="text-[11px] text-stone-500 dark:text-slate-400"
                     >
-                      เดือนที่โปะ:
+                      {tr('เดือนที่โปะ:', 'Month:', '还款月份：')}
                     </label>
                     <select
                       id="sim-annual-month"
@@ -665,8 +684,8 @@ function SimulatorTabContent({
                       onChange={(e) => setAnnualLumpSumMonth(Number(e.target.value))}
                       className="input-smooth rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 outline-none focus:border-sky-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                     >
-                      {THAI_FULL_MONTHS.map((mName, idx) => (
-                        <option key={mName} value={idx + 1}>
+                      {monthNames.map((mName, idx) => (
+                        <option key={idx} value={idx + 1}>
                           {mName}
                         </option>
                       ))}
@@ -681,7 +700,7 @@ function SimulatorTabContent({
             <div className="animate-fade-in flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
               <span>
-                แม้จะเพิ่มยอดโปะตามค่าจำลองนี้ เงินต้นก็ยังไม่หมดภายใน 60 ปี ลองเพิ่มยอดโปะรายเดือนหรือปรับค่างวดขั้นต่ำในหน้าตั้งค่า
+                {tr('แม้จะเพิ่มยอดโปะตามค่าจำลองนี้ เงินต้นก็ยังไม่หมดภายใน 60 ปี ลองเพิ่มยอดโปะรายเดือนหรือปรับค่างวดขั้นต่ำในหน้าตั้งค่า', 'Even with these extra payments, the balance will not be paid off within 60 years. Try increasing extra payments or minimum monthly payment in Setup.', '即使加上当前模拟金额，贷款仍无法在 60 年内还清。请尝试增加额外还款或在设置中提高月供。')}
               </span>
             </div>
           )}
@@ -694,17 +713,17 @@ function SimulatorTabContent({
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
-                  ย่นเวลาผ่อนได้เพิ่ม
+                  {tr('ย่นเวลาผ่อนได้เพิ่ม', 'Additional Time Saved', '额外缩短周期')}
                 </span>
                 <Clock className="h-4.5 w-4.5 text-sky-700 dark:text-sky-400" />
               </div>
               <div className="mt-3 text-xl font-bold tabular-nums text-sky-800 dark:text-sky-300">
-                {formatMonthsToThaiDuration(sim.monthsSavedVsCurrent)}
+                {formatMonthsToThaiDuration(sim.monthsSavedVsCurrent, locale)}
               </div>
               <p className="mt-1.5 text-xs text-stone-500 tabular-nums dark:text-slate-400">
-                ลดลง {sim.monthsSavedVsCurrent} งวด · เร็วกว่าแผนปกติ{' '}
+                {tr(`ลดลง ${sim.monthsSavedVsCurrent} งวด · เร็วกว่าแผนปกติ `, `-${sim.monthsSavedVsCurrent} mos · vs baseline `, `减少 ${sim.monthsSavedVsCurrent} 期 · 较原计划快 `)}
                 <strong className="text-stone-700 dark:text-slate-200">
-                  {formatMonthsToThaiDuration(sim.monthsSavedVsBaseline)}
+                  {formatMonthsToThaiDuration(sim.monthsSavedVsBaseline, locale)}
                 </strong>
               </p>
             </article>
@@ -715,7 +734,7 @@ function SimulatorTabContent({
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
-                  ประหยัดดอกเบี้ยเพิ่มอีก
+                  {tr('ประหยัดดอกเบี้ยเพิ่มอีก', 'Extra Interest Saved', '额外节省利息')}
                 </span>
                 <PiggyBank className="h-4.5 w-4.5 text-[#3f7660] dark:text-emerald-400" />
               </div>
@@ -723,9 +742,9 @@ function SimulatorTabContent({
                 <AnimatedNumber value={sim.interestSavedVsCurrent} prefix="฿" duration={280} />
               </div>
               <p className="mt-1.5 text-xs text-stone-500 tabular-nums dark:text-slate-400">
-                รวมประหยัดจากแผนปกติ{' '}
+                {tr('รวมประหยัดจากแผนปกติ', 'Total vs baseline', '较原计划共省')}{' '}
                 <strong className="text-stone-700 dark:text-slate-200">
-                  ฿{formatThb(sim.interestSavedVsBaseline)}
+                  ฿{formatThb(sim.interestSavedVsBaseline, 0, locale)}
                 </strong>
               </p>
             </article>
@@ -736,7 +755,7 @@ function SimulatorTabContent({
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
-                  เงินต้น ณ ครบ {milestoneLabel}
+                  {tr(`เงินต้น ณ ครบ ${milestoneLabel}`, `Balance at ${milestoneLabel}`, `${milestoneLabel} 时剩余本金`)}
                 </span>
                 <Target className="h-4.5 w-4.5 text-amber-600 dark:text-amber-400" />
               </div>
@@ -744,14 +763,16 @@ function SimulatorTabContent({
                 <AnimatedNumber value={sim.simulatedBalanceAtMilestone} prefix="฿" duration={280} />
               </div>
               <p className="mt-1.5 text-xs text-stone-500 tabular-nums dark:text-slate-400">
-                ลดลงจากแผนปัจจุบัน{' '}
+                {tr('ลดลงจากแผนปัจจุบัน', 'Reduced vs current', '较当前计划减少')}{' '}
                 <strong className="text-[#3f7660] dark:text-emerald-400">
                   ฿
                   {formatThb(
                     Math.max(
                       0,
                       sim.currentBalanceAtMilestone - sim.simulatedBalanceAtMilestone
-                    )
+                    ),
+                    0,
+                    locale
                   )}
                 </strong>
               </p>
@@ -763,15 +784,15 @@ function SimulatorTabContent({
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
-                  วันที่คาดว่าจะผ่อนหมดใหม่
+                  {tr('วันที่คาดว่าจะผ่อนหมดใหม่', 'New Projected Payoff', '预计新还清日期')}
                 </span>
                 <CalendarCheck2 className="h-4.5 w-4.5 text-stone-500 dark:text-slate-400" />
               </div>
               <div className="mt-3 text-xl font-bold tabular-nums text-stone-900 dark:text-slate-100">
-                {formatThaiDate(sim.simulatedPayoffDate)}
+                {formatThaiDate(sim.simulatedPayoffDate, locale)}
               </div>
               <p className="mt-1.5 text-xs text-stone-500 dark:text-slate-400">
-                แผนปัจจุบันคาดหมด {formatThaiDate(sim.currentPayoffDate)}
+                {tr('แผนปัจจุบันคาดหมด', 'Current payoff:', '当前预计：')} {formatThaiDate(sim.currentPayoffDate, locale)}
               </p>
             </article>
           </section>
@@ -782,20 +803,20 @@ function SimulatorTabContent({
               {/* 3-Curve Payoff Comparison (True Linear XAxis) */}
               <section className="surface-card-warm rounded-2xl p-5 sm:p-6 lg:col-span-2">
                 <h3 className="text-sm font-bold text-stone-900 dark:text-slate-100">
-                  เส้นทางลดเงินต้น: แผนปกติ vs ปัจจุบัน vs จำลองการโปะ
+                  {tr('เส้นทางลดเงินต้น: แผนปกติ vs ปัจจุบัน vs จำลองการโปะ', 'Balance Path: Baseline vs Current vs Simulated', '本金下降趋势：原计划 vs 当前 vs 模拟方案')}
                 </h3>
                 <div className="mt-3 flex flex-wrap gap-4 text-xs text-stone-500 dark:text-slate-400">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-0.5 w-4 border-t-2 border-dashed border-slate-400" />
-                    แผนปกติ
+                    {tr('แผนปกติ', 'Baseline', '原计划')}
                   </span>
                   <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
                     <span className="h-0.5 w-4 rounded-full bg-[#3f7660] dark:bg-emerald-400" />
-                    แผนปัจจุบัน
+                    {tr('แผนปัจจุบัน', 'Current Plan', '当前计划')}
                   </span>
                   <span className="inline-flex items-center gap-1.5 text-sky-700 dark:text-sky-300">
                     <span className="h-0.5 w-4 rounded-full bg-sky-700 dark:bg-sky-400" />
-                    แผนจำลองใหม่
+                    {tr('แผนจำลองใหม่', 'Simulated Plan', '模拟方案')}
                   </span>
                 </div>
 
@@ -822,7 +843,7 @@ function SimulatorTabContent({
                           dataKey="monthIndex"
                           domain={[0, Math.max(1, simMaxMonth)]}
                           tickFormatter={(m: number) =>
-                            m === 0 ? 'เริ่ม' : `ปี ${Math.round((m / 12) * 10) / 10}`
+                            m === 0 ? tr('เริ่ม', 'Start', '起始') : tr(`ปี ${Math.round((m / 12) * 10) / 10}`, `Yr ${Math.round((m / 12) * 10) / 10}`, `第${Math.round((m / 12) * 10) / 10}年`)
                           }
                           tick={{ fontSize: 11, fill: palette.axis }}
                           tickLine={false}
@@ -830,20 +851,20 @@ function SimulatorTabContent({
                           minTickGap={28}
                         />
                         <YAxis
-                          tickFormatter={(v: number) => `฿${formatThbCompact(v)}`}
+                          tickFormatter={(v: number) => `฿${formatThbCompact(v, locale)}`}
                           tick={{ fontSize: 11, fill: palette.axis }}
                           tickLine={false}
                           axisLine={false}
                           width={72}
                         />
-                        <Tooltip content={<SimBalanceTooltip />} />
+                        <Tooltip content={<SimBalanceTooltip locale={locale} tr={tr} />} />
                         {sim.milestoneMonths <= simMaxMonth && (
                           <ReferenceLine
                             x={sim.milestoneMonths}
                             stroke={palette.refLine}
                             strokeDasharray="4 4"
                             label={{
-                              value: `ครบ ${milestoneLabel}`,
+                              value: tr(`ครบ ${milestoneLabel}`, `At ${milestoneLabel}`, `满 ${milestoneLabel}`),
                               position: 'insideTopRight',
                               fill: palette.refLine,
                               fontSize: 11,
@@ -892,10 +913,10 @@ function SimulatorTabContent({
               {/* Total Interest Comparison Bar Chart */}
               <section className="surface-card-warm rounded-2xl p-5 sm:p-6">
                 <h3 className="text-sm font-bold text-stone-900 dark:text-slate-100">
-                  เทียบดอกเบี้ยรวมตลอดสัญญา
+                  {tr('เทียบดอกเบี้ยรวมตลอดสัญญา', 'Total Lifetime Interest', '全周期总利息对比')}
                 </h3>
                 <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
-                  ยิ่งโปะเร็ว ดอกเบี้ยรวมยิ่งลดลงแบบทบต้น
+                  {tr('ยิ่งโปะเร็ว ดอกเบี้ยรวมยิ่งลดลงแบบทบต้น', 'Earlier extra payments compound into bigger interest savings.', '越早提前还款，复利节省的利息越多。')}
                 </p>
 
                 <div className="mt-4 h-[200px] w-full">
@@ -917,14 +938,14 @@ function SimulatorTabContent({
                           axisLine={false}
                         />
                         <YAxis
-                          tickFormatter={(v: number) => `฿${formatThbCompact(v)}`}
+                          tickFormatter={(v: number) => `฿${formatThbCompact(v, locale)}`}
                           tick={{ fontSize: 11, fill: palette.axis }}
                           tickLine={false}
                           axisLine={false}
                           width={72}
                         />
                         <Tooltip
-                          formatter={(val) => [`฿${formatThb(Number(val ?? 0))}`, 'ดอกเบี้ยรวม']}
+                          formatter={(val) => [`฿${formatThb(Number(val ?? 0), 0, locale)}`, tr('ดอกเบี้ยรวม', 'Total Interest', '总利息')]}
                           contentStyle={{
                             backgroundColor: palette.tooltipBg,
                             borderColor: palette.tooltipBorder,
@@ -961,7 +982,7 @@ function SimulatorTabContent({
                         {item.name}
                       </span>
                       <span className="font-semibold text-stone-900 dark:text-slate-100">
-                        ฿{formatThb(item.interest)}
+                        ฿{formatThb(item.interest, 0, locale)}
                       </span>
                     </div>
                   ))}
@@ -980,10 +1001,10 @@ function SimulatorTabContent({
               </span>
               <div>
                 <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
-                  เปรียบเทียบความคุ้มค่า: Refinance vs Retention
+                  {tr('เปรียบเทียบความคุ้มค่า: Refinance vs Retention', 'Refinance vs Retention Comparison', '转贷 (Refinance) vs 续贷 (Retention) 对比')}
                 </h2>
                 <p className="text-xs text-stone-500 dark:text-slate-400">
-                  คำนวณต้นทุนดอกเบี้ย + ค่าจดจำนอง/ค่าประเมิน ในช่วง 3 ปีถัดไป พร้อมหาจุดคุ้มทุน
+                  {tr('คำนวณต้นทุนดอกเบี้ย + ค่าจดจำนอง/ค่าประเมิน ในช่วง 3 ปีถัดไป พร้อมหาจุดคุ้มทุน', 'Compares 3-year interest plus mortgage/appraisal fees and calculates break-even point.', '计算未来 3 年利息及抵押/评估费用，并测算回本周期。')}
                 </p>
               </div>
             </div>
@@ -994,7 +1015,7 @@ function SimulatorTabContent({
                   htmlFor="refi-at-month"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  เริ่มดำเนินการหลังจบงวดที่
+                  {tr('เริ่มดำเนินการหลังจบงวดที่', 'Start After Installment #', '生效期数（第几期后）')}
                 </label>
                 <input
                   id="refi-at-month"
@@ -1006,7 +1027,7 @@ function SimulatorTabContent({
                   className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-semibold tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
                 <p className="mt-1 text-[11px] text-stone-400">
-                  ยอดเงินต้นคาดการณ์: ฿{formatThb(refiComparison.balanceAtRefinance)} ({formatThaiDate(refiComparison.refinanceDate)})
+                  {tr('ยอดเงินต้นคาดการณ์:', 'Projected balance:', '预计剩余本金：')} ฿{formatThb(refiComparison.balanceAtRefinance, 0, locale)} ({formatThaiDate(refiComparison.refinanceDate, locale)})
                 </p>
               </div>
 
@@ -1015,7 +1036,7 @@ function SimulatorTabContent({
                   htmlFor="refi-retention-rate"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  ดอกเบี้ย Retention ธนาคารเดิม (% ต่อปี · 3 ปี)
+                  {tr('ดอกเบี้ย Retention ธนาคารเดิม (% ต่อปี · 3 ปี)', 'Retention Rate — Current Bank (% p.a. · 3 yrs)', '原银行续贷利率（%/年 · 3年）')}
                 </label>
                 <input
                   id="refi-retention-rate"
@@ -1034,7 +1055,7 @@ function SimulatorTabContent({
                   htmlFor="refi-retention-fee"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  ค่าธรรมเนียม Retention (บาท)
+                  {tr('ค่าธรรมเนียม Retention (บาท)', 'Retention Fee (THB)', '续贷手续费（泰铢）')}
                 </label>
                 <input
                   id="refi-retention-fee"
@@ -1052,7 +1073,7 @@ function SimulatorTabContent({
                   htmlFor="refi-new-rate"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  ดอกเบี้ย Refinance ธนาคารใหม่ (% ต่อปี · 3 ปี)
+                  {tr('ดอกเบี้ย Refinance ธนาคารใหม่ (% ต่อปี · 3 ปี)', 'Refinance Rate — New Bank (% p.a. · 3 yrs)', '新银行转贷利率（%/年 · 3年）')}
                 </label>
                 <input
                   id="refi-new-rate"
@@ -1071,7 +1092,7 @@ function SimulatorTabContent({
                   htmlFor="refi-fee"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  ค่าใช้จ่าย Refinance รวม (จดจำนอง/ประเมิน/อากร)
+                  {tr('ค่าใช้จ่าย Refinance รวม (จดจำนอง/ประเมิน/อากร)', 'Total Refinance Fees (Mortgage/Appraisal/Stamp)', '转贷总费用（抵押/评估/印花税）')}
                 </label>
                 <input
                   id="refi-fee"
@@ -1091,7 +1112,7 @@ function SimulatorTabContent({
                   }
                   className="mt-1 text-[11px] font-medium text-sky-700 underline hover:text-sky-900 dark:text-sky-400"
                 >
-                  ประมาณการอัตโนมัติ (1% จดจำนอง + ฿5,000 ประเมิน)
+                  {tr('ประมาณการอัตโนมัติ (1% จดจำนอง + ฿5,000 ประเมิน)', 'Auto-estimate (1% mortgage + ฿5,000 appraisal)', '自动估算（1% 抵押费 + ฿5,000 评估费）')}
                 </button>
               </div>
 
@@ -1100,7 +1121,7 @@ function SimulatorTabContent({
                   htmlFor="refi-post-rate"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  อัตราดอกเบี้ยลอยตัวหลังหมดโปรใหม่ (% ต่อปี)
+                  {tr('อัตราดอกเบี้ยลอยตัวหลังหมดโปรใหม่ (% ต่อปี)', 'Post-Promo Floating Rate (% p.a.)', '优惠期后浮动利率（%/年）')}
                 </label>
                 <input
                   id="refi-post-rate"
@@ -1121,19 +1142,19 @@ function SimulatorTabContent({
             <Award className="mt-0.5 h-5 w-5 shrink-0 text-[#3f7660] dark:text-emerald-400" />
             <div>
               <div className="font-bold">
-                ทางเลือกที่คุ้มที่สุดในช่วง 3 ปีหลังครบกำหนด:{' '}
+                {tr('ทางเลือกที่คุ้มที่สุดในช่วง 3 ปีหลังครบกำหนด:', 'Best Option for the Next 3 Years:', '未来 3 年最划算方案：')}{' '}
                 {refiComparison.recommended === 'refinance'
-                  ? 'Refinance ย้ายธนาคาร'
+                  ? tr('Refinance ย้ายธนาคาร', 'Refinance (Switch Bank)', '转贷换银行 (Refinance)')
                   : refiComparison.recommended === 'retention'
-                    ? 'Retention ขอลดดอกเบี้ยธนาคารเดิม'
-                    : 'คงสัญญาเดิม (Stay)'}
+                    ? tr('Retention ขอลดดอกเบี้ยธนาคารเดิม', 'Retention (Stay & Renegotiate)', '原银行续贷降息 (Retention)')
+                    : tr('คงสัญญาเดิม (Stay)', 'Stay on Current Terms', '保持原合同 (Stay)')}
               </div>
               <p className="mt-1 leading-relaxed text-emerald-800/90 dark:text-emerald-200/90">
                 {refiComparison.recommended === 'refinance' ? (
                   <>
-                    ประหยัดสุทธิกว่าอยู่ต่อเรตเดิม{' '}
-                    <strong>฿{formatThb(refiComparison.refinance.horizonNetSavingVsStay)}</strong>{' '}
-                    และคุ้มกว่า Retention อยู่{' '}
+                    {tr('ประหยัดสุทธิกว่าอยู่ต่อเรตเดิม', 'Net savings vs staying:', '较保持原合同净省：')}{' '}
+                    <strong>฿{formatThb(refiComparison.refinance.horizonNetSavingVsStay, 0, locale)}</strong>{' '}
+                    {tr('และคุ้มกว่า Retention อยู่', 'and beats Retention by', '，比续贷多省')}{' '}
                     <strong>
                       ฿
                       {formatThb(
@@ -1141,17 +1162,23 @@ function SimulatorTabContent({
                           0,
                           refiComparison.retention.horizonNetCost -
                             refiComparison.refinance.horizonNetCost
-                        )
+                        ),
+                        0,
+                        locale
                       )}
                     </strong>
                     {refiComparison.refinance.breakEvenMonths !== null &&
-                      ` (คุ้มค่าธรรมเนียมคืนทุนภายใน ${refiComparison.refinance.breakEvenMonths} เดือน)`}
+                      tr(
+                        ` (คุ้มค่าธรรมเนียมคืนทุนภายใน ${refiComparison.refinance.breakEvenMonths} เดือน)`,
+                        ` (breaks even in ${refiComparison.refinance.breakEvenMonths} mos)`,
+                        `（约 ${refiComparison.refinance.breakEvenMonths} 个月收回手续费）`
+                      )}
                   </>
                 ) : refiComparison.recommended === 'retention' ? (
                   <>
-                    ประหยัดสุทธิกว่าอยู่ต่อเรตเดิม{' '}
-                    <strong>฿{formatThb(refiComparison.retention.horizonNetSavingVsStay)}</strong>{' '}
-                    และคุ้มกว่า Refinance อยู่{' '}
+                    {tr('ประหยัดสุทธิกว่าอยู่ต่อเรตเดิม', 'Net savings vs staying:', '较保持原合同净省：')}{' '}
+                    <strong>฿{formatThb(refiComparison.retention.horizonNetSavingVsStay, 0, locale)}</strong>{' '}
+                    {tr('และคุ้มกว่า Refinance อยู่', 'and beats Refinance by', '，比转贷多省')}{' '}
                     <strong>
                       ฿
                       {formatThb(
@@ -1159,13 +1186,19 @@ function SimulatorTabContent({
                           0,
                           refiComparison.refinance.horizonNetCost -
                             refiComparison.retention.horizonNetCost
-                        )
+                        ),
+                        0,
+                        locale
                       )}
                     </strong>{' '}
-                    เพราะไม่ต้องเสียค่าจดจำนอง/ค่าประเมินก้อนใหญ่
+                    {tr(
+                      'เพราะไม่ต้องเสียค่าจดจำนอง/ค่าประเมินก้อนใหญ่',
+                      'by avoiding large mortgage and appraisal fees.',
+                      '，因为无需支付大额抵押/评估费用。'
+                    )}
                   </>
                 ) : (
-                  'อัตราดอกเบี้ยเดิมของคุณต่ำกว่าข้อเสนอใหม่ที่กรอกไว้แล้ว'
+                  tr('อัตราดอกเบี้ยเดิมของคุณต่ำกว่าข้อเสนอใหม่ที่กรอกไว้แล้ว', 'Your current rate is already lower than the new offers entered.', '您当前的利率已低于输入的新方案。')
                 )}
               </p>
             </div>
@@ -1177,15 +1210,19 @@ function SimulatorTabContent({
               [
                 {
                   id: 'stay',
-                  title: 'อยู่ต่อเรตเดิม (ไม่ดำเนินการ)',
-                  subtitle: 'ปล่อยลอยตัวตามตารางสัญญาเดิม',
+                  title: tr('อยู่ต่อเรตเดิม (ไม่ดำเนินการ)', 'Stay on Current Rate', '保持原利率（不调整）'),
+                  subtitle: tr('ปล่อยลอยตัวตามตารางสัญญาเดิม', 'Continue on original rate schedule', '按原合同利率表浮动'),
                   metrics: refiComparison.stay,
                   accent: '',
                 },
                 {
                   id: 'retention',
-                  title: 'Retention (ธนาคารเดิม)',
-                  subtitle: `ดอกเบี้ย ${retentionRateText}% นาน 3 ปี · ไม่ต้องจดจำนองใหม่`,
+                  title: tr('Retention (ธนาคารเดิม)', 'Retention (Current Bank)', 'Retention（原银行续贷）'),
+                  subtitle: tr(
+                    `ดอกเบี้ย ${retentionRateText}% นาน 3 ปี · ไม่ต้องจดจำนองใหม่`,
+                    `${retentionRateText}% for 3 yrs · no new mortgage deed`,
+                    `3 年利率 ${retentionRateText}% · 无需重新抵押`
+                  ),
                   metrics: refiComparison.retention,
                   accent:
                     refiComparison.recommended === 'retention'
@@ -1194,8 +1231,12 @@ function SimulatorTabContent({
                 },
                 {
                   id: 'refinance',
-                  title: 'Refinance (ย้ายธนาคาร)',
-                  subtitle: `ดอกเบี้ย ${refiRateText}% นาน 3 ปี · รวมค่าดำเนินการ`,
+                  title: tr('Refinance (ย้ายธนาคาร)', 'Refinance (New Bank)', 'Refinance（转贷换银行）'),
+                  subtitle: tr(
+                    `ดอกเบี้ย ${refiRateText}% นาน 3 ปี · รวมค่าดำเนินการ`,
+                    `${refiRateText}% for 3 yrs · incl. upfront fees`,
+                    `3 年利率 ${refiRateText}% · 含手续费`
+                  ),
                   metrics: refiComparison.refinance,
                   accent:
                     refiComparison.recommended === 'refinance'
@@ -1222,27 +1263,27 @@ function SimulatorTabContent({
                     </div>
                     {isBest && (
                       <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300">
-                        คุ้มที่สุด
+                        {tr('คุ้มที่สุด', 'Best Value', '最划算')}
                       </span>
                     )}
                   </div>
 
                   <div className="mt-4 space-y-2.5 text-xs tabular-nums">
                     <div className="flex items-center justify-between">
-                      <span className="text-stone-500 dark:text-slate-400">ดอกเบี้ยช่วง 3 ปี</span>
+                      <span className="text-stone-500 dark:text-slate-400">{tr('ดอกเบี้ยช่วง 3 ปี', '3-Year Interest', '3 年利息')}</span>
                       <span className="font-semibold text-stone-900 dark:text-slate-100">
-                        ฿{formatThb(opt.metrics.horizonInterest)}
+                        ฿{formatThb(opt.metrics.horizonInterest, 0, locale)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="text-stone-500 dark:text-slate-400">ค่าใช้จ่ายดำเนินการ</span>
+                      <span className="text-stone-500 dark:text-slate-400">{tr('ค่าใช้จ่ายดำเนินการ', 'Upfront Fees', '前期费用')}</span>
                       <span className="font-semibold text-stone-700 dark:text-slate-300">
-                        ฿{formatThb(opt.metrics.upfrontFee)}
+                        ฿{formatThb(opt.metrics.upfrontFee, 0, locale)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between border-t border-stone-100 pt-2 dark:border-slate-800">
                       <span className="font-semibold text-stone-700 dark:text-slate-200">
-                        ต้นทุนรวม 3 ปี
+                        {tr('ต้นทุนรวม 3 ปี', 'Total 3-Year Cost', '3 年总成本')}
                       </span>
                       <AnimatedNumber
                         value={opt.metrics.horizonNetCost}
@@ -1255,7 +1296,7 @@ function SimulatorTabContent({
                       <>
                         <div className="flex items-center justify-between">
                           <span className="text-stone-500 dark:text-slate-400">
-                            ประหยัดสุทธิ (3 ปี)
+                            {tr('ประหยัดสุทธิ (3 ปี)', 'Net Savings (3 yrs)', '3 年净省')}
                           </span>
                           <span
                             className={`font-bold ${
@@ -1265,24 +1306,24 @@ function SimulatorTabContent({
                             }`}
                           >
                             {opt.metrics.horizonNetSavingVsStay >= 0 ? '+' : ''}฿
-                            {formatThb(opt.metrics.horizonNetSavingVsStay)}
+                            {formatThb(opt.metrics.horizonNetSavingVsStay, 0, locale)}
                           </span>
                         </div>
                         <div className="flex items-center justify-between">
-                          <span className="text-stone-500 dark:text-slate-400">จุดคุ้มทุนค่าธรรมเนียม</span>
+                          <span className="text-stone-500 dark:text-slate-400">{tr('จุดคุ้มทุนค่าธรรมเนียม', 'Fee Break-Even', '手续费回本')}</span>
                           <span className="font-semibold text-stone-800 dark:text-slate-200">
                             {opt.metrics.breakEvenMonths === null
-                              ? 'ไม่คุ้มทุน'
+                              ? tr('ไม่คุ้มทุน', 'No break-even', '无法回本')
                               : opt.metrics.breakEvenMonths === 0
-                                ? 'คุ้มทันที (ไม่มีค่าธรรมเนียม)'
-                                : `${opt.metrics.breakEvenMonths} เดือน`}
+                                ? tr('คุ้มทันที (ไม่มีค่าธรรมเนียม)', 'Immediate (no fee)', '立即回本（无手续费）')
+                                : tr(`${opt.metrics.breakEvenMonths} เดือน`, `${opt.metrics.breakEvenMonths} mos`, `${opt.metrics.breakEvenMonths} 个月`)}
                           </span>
                         </div>
                       </>
                     )}
                     <div className="flex items-center justify-between text-[11px] text-stone-500 dark:text-slate-400">
-                      <span>คาดผ่อนหมด</span>
-                      <span>{formatThaiDate(opt.metrics.payoffDate)}</span>
+                      <span>{tr('คาดผ่อนหมด', 'Est. payoff', '预计还清')}</span>
+                      <span>{formatThaiDate(opt.metrics.payoffDate, locale)}</span>
                     </div>
                   </div>
 
@@ -1320,8 +1361,8 @@ function SimulatorTabContent({
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       {opt.id === 'retention'
-                        ? 'บันทึกทำ Retention จริงตามแผนนี้'
-                        : 'บันทึกทำ Refinance จริงตามแผนนี้'}
+                        ? tr('บันทึกทำ Retention จริงตามแผนนี้', 'Apply Retention Plan', '按此方案记录续贷')
+                        : tr('บันทึกทำ Refinance จริงตามแผนนี้', 'Apply Refinance Plan', '按此方案记录转贷')}
                     </button>
                   )}
                 </article>
@@ -1337,10 +1378,10 @@ function SimulatorTabContent({
                   <History className="h-4.5 w-4.5 text-[#3f7660] dark:text-emerald-400" />
                   <div>
                     <h3 className="text-sm font-bold text-stone-900 dark:text-slate-100">
-                      ประวัติการทำ Retention / Refinance ({loanEvents.length} รายการ)
+                      {tr(`ประวัติการทำ Retention / Refinance (${loanEvents.length} รายการ)`, `Retention / Refinance History (${loanEvents.length})`, `续贷 / 转贷历史（${loanEvents.length} 条）`)}
                     </h3>
                     <p className="text-[11px] text-stone-500 dark:text-slate-400">
-                      บันทึกทุกรอบการปรับอัตราดอกเบี้ยและย้ายธนาคารไว้ย้อนดูได้ตลอดสัญญา
+                      {tr('บันทึกทุกรอบการปรับอัตราดอกเบี้ยและย้ายธนาคารไว้ย้อนดูได้ตลอดสัญญา', 'Track every rate renegotiation and bank switch throughout your loan.', '全程记录历次利率调整与转贷换银行历史。')}
                     </p>
                   </div>
                 </div>
@@ -1366,7 +1407,7 @@ function SimulatorTabContent({
                               {isRefi ? 'Refinance' : 'Retention'}
                             </span>
                             <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700 dark:bg-slate-800 dark:text-slate-300">
-                              {ev.accountName}
+                              {localizeKnownDefaultLabel(ev.accountName, locale)}
                             </span>
                             {ev.bankName && (
                               <span className="text-xs font-semibold text-stone-900 dark:text-slate-100">
@@ -1376,21 +1417,22 @@ function SimulatorTabContent({
                             {ev.mrtaRefundChecked && (
                               <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300">
                                 <ShieldCheck className="h-3 w-3" />
-                                เช็กเวนคืน MRTA แล้ว
+                                {tr('เช็กเวนคืน MRTA แล้ว', 'MRTA refund checked', '已核查 MRTA 退保')}
                               </span>
                             )}
                           </div>
                           <div className="text-xs tabular-nums text-stone-600 dark:text-slate-300">
-                            เริ่มงวดที่ {ev.effectiveFromMonth} ({formatThaiDate(ev.effectiveDate)}) · โปร{' '}
-                            <strong>{formatPercent(ev.promoRate)}</strong> นาน {ev.promoMonths} งวด → หลังโปร{' '}
+                            {tr(`เริ่มงวดที่ ${ev.effectiveFromMonth}`, `From #${ev.effectiveFromMonth}`, `自第 ${ev.effectiveFromMonth} 期起`)} ({formatThaiDate(ev.effectiveDate, locale)}) · {tr('โปร', 'Promo', '优惠')}{' '}
+                            <strong>{formatPercent(ev.promoRate)}</strong>{' '}
+                            {tr(`นาน ${ev.promoMonths} งวด`, `for ${ev.promoMonths} mos`, `共 ${ev.promoMonths} 期`)} → {tr('หลังโปร', 'then', '之后')}{' '}
                             {formatPercent(ev.postRate)}
                             {ev.newScheduledPayment && (
-                              <> · ค่างวดใหม่ ฿{formatThb(ev.newScheduledPayment)}/ด.</>
+                              <> · {tr('ค่างวดใหม่', 'New payment', '新月供')} ฿{formatThb(ev.newScheduledPayment, 0, locale)}{tr('/ด.', '/mo', '/月')}</>
                             )}
                           </div>
                           <div className="text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
-                            ยอดเงินต้น ณ วันปรับสัญญา ฿{formatThb(ev.balanceAtEvent)}
-                            {ev.upfrontFee > 0 && ` · ค่าดำเนินการ ฿${formatThb(ev.upfrontFee)}`}
+                            {tr('ยอดเงินต้น ณ วันปรับสัญญา', 'Balance at event', '调整时本金余额')} ฿{formatThb(ev.balanceAtEvent, 0, locale)}
+                            {ev.upfrontFee > 0 && tr(` · ค่าดำเนินการ ฿${formatThb(ev.upfrontFee, 0, locale)}`, ` · Fee ฿${formatThb(ev.upfrontFee, 0, locale)}`, ` · 手续费 ฿${formatThb(ev.upfrontFee, 0, locale)}`)}
                             {ev.note && ` · ${ev.note}`}
                           </div>
                         </div>
@@ -1406,22 +1448,22 @@ function SimulatorTabContent({
                                 }}
                                 className="btn-interactive rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700"
                               >
-                                ยืนยันลบบันทึก
+                                {tr('ยืนยันลบบันทึก', 'Confirm Delete', '确认删除')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteEventId(null)}
                                 className="btn-interactive rounded-lg border border-stone-200 px-2 py-1 text-[11px] text-stone-600 dark:border-slate-700 dark:text-slate-300"
                               >
-                                ยกเลิก
+                                {tr('ยกเลิก', 'Cancel', '取消')}
                               </button>
                             </div>
                           ) : (
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteEventId(ev.id)}
-                              aria-label="ลบบันทึกประวัติรอบสัญญา"
-                              title="ลบบันทึกประวัติ (ไม่ย้อนตารางดอกเบี้ย)"
+                              aria-label={tr('ลบบันทึกประวัติรอบสัญญา', 'Delete loan cycle event', '删除合同调整记录')}
+                              title={tr('ลบบันทึกประวัติ (ไม่ย้อนตารางดอกเบี้ย)', 'Delete log only (does not revert rate schedule)', '仅删除记录（不回滚利率表）')}
                               className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
                             >
                               <Trash2 className="h-3.5 w-3.5" />

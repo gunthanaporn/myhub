@@ -1,6 +1,7 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useLanguage } from './LanguageProvider';
 
 interface BeforeInstallPromptEvent extends Event {
   readonly platforms: string[];
@@ -27,6 +28,11 @@ const PwaContext = createContext<PwaContextValue>({
 });
 
 export function PwaProvider({ children }: { children: React.ReactNode }) {
+  const { tr } = useLanguage();
+  const trRef = useRef(tr);
+  useEffect(() => {
+    trRef.current = tr;
+  }, [tr]);
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState(false);
@@ -77,7 +83,13 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
         .catch((err) => {
           setSwReady(false);
           setSwError(
-            err instanceof Error ? err.message : 'ไม่สามารถลงทะเบียน Service Worker ได้'
+            err instanceof Error
+              ? err.message
+              : trRef.current(
+                  'ไม่สามารถลงทะเบียน Service Worker ได้',
+                  'Unable to register Service Worker',
+                  '无法注册 Service Worker'
+                )
           );
         });
     }

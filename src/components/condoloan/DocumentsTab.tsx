@@ -14,7 +14,9 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { formatThaiDate, isValidIsoDate } from '@/lib/condoloan/dates';
+import { useLanguage } from '@/components/LanguageProvider';
+import { formatDisplayYearLabel, formatThaiDate, isValidIsoDate } from '@/lib/condoloan/dates';
+import { localizeKnownDefaultLabel } from '@/lib/i18n/messages/condoloan';
 import {
   ALLOWED_DOCUMENT_MIME_TYPES,
   MAX_DOCUMENT_BYTES,
@@ -26,8 +28,8 @@ import type {
 } from '@/lib/condoloan/types';
 import { AnimatedNumber, Reveal } from '@/components/ui/MotionPrimitives';
 import {
-  DOCUMENT_CATEGORY_META,
   formatFileSize,
+  getDocumentCategoryMeta,
 } from './formatters';
 
 interface DocumentsTabProps {
@@ -59,17 +61,32 @@ const ALL_CATEGORIES: CondoDocumentCategory[] = [
   'other',
 ];
 
-const QUICK_DOC_PRESETS: Array<{
-  category: CondoDocumentCategory;
-  title: string;
-}> = [
-  { category: 'receipt', title: 'ใบเสร็จชำระค่างวดธนาคาร' },
-  { category: 'baac_claim', title: 'หลักฐานเบิกสวัสดิการ ธ.ก.ส.' },
-  { category: 'loan_contract', title: 'สัญญากู้เงิน / สัญญารีไฟแนนซ์' },
-  { category: 'title_deed', title: 'หนังสือกรรมสิทธิ์ห้องชุด (อช.2)' },
-  { category: 'insurance', title: 'กรมธรรม์อัคคีภัย / ประกัน MRTA' },
-  { category: 'tax_cert', title: 'หนังสือรับรองดอกเบี้ยเงินกู้ประจำปี' },
-];
+const QUICK_DOC_PRESETS_BY_LOCALE = {
+  th: [
+    { category: 'receipt', title: 'ใบเสร็จชำระค่างวดธนาคาร' },
+    { category: 'baac_claim', title: 'หลักฐานเบิกสวัสดิการ ธ.ก.ส.' },
+    { category: 'loan_contract', title: 'สัญญากู้เงิน / สัญญารีไฟแนนซ์' },
+    { category: 'title_deed', title: 'หนังสือกรรมสิทธิ์ห้องชุด (อช.2)' },
+    { category: 'insurance', title: 'กรมธรรม์อัคคีภัย / ประกัน MRTA' },
+    { category: 'tax_cert', title: 'หนังสือรับรองดอกเบี้ยเงินกู้ประจำปี' },
+  ],
+  en: [
+    { category: 'receipt', title: 'Bank Payment Receipt' },
+    { category: 'baac_claim', title: 'BAAC Housing Benefit Claim' },
+    { category: 'loan_contract', title: 'Loan / Refinance Agreement' },
+    { category: 'title_deed', title: 'Condo Title Deed (Or.Chor.2)' },
+    { category: 'insurance', title: 'Fire / MRTA Insurance Policy' },
+    { category: 'tax_cert', title: 'Annual Loan Interest Tax Certificate' },
+  ],
+  zh: [
+    { category: 'receipt', title: '银行还款收据' },
+    { category: 'baac_claim', title: 'BAAC 住房补贴申领凭证' },
+    { category: 'loan_contract', title: '贷款 / 转贷合同' },
+    { category: 'title_deed', title: '公寓产权证（Or.Chor.2）' },
+    { category: 'insurance', title: '火险 / MRTA 房贷保险单' },
+    { category: 'tax_cert', title: '年度房贷利息抵税证明' },
+  ],
+} as const;
 
 export function DocumentsTab({
   mode,
@@ -80,6 +97,9 @@ export function DocumentsTab({
   onDeleteDocument,
   onPreviewDocument,
 }: DocumentsTabProps) {
+  const { locale, tr } = useLanguage();
+  const docMeta = useMemo(() => getDocumentCategoryMeta(locale), [locale]);
+  const quickPresets = QUICK_DOC_PRESETS_BY_LOCALE[locale];
   const [filterCategory, setFilterCategory] = useState<'all' | CondoDocumentCategory>('all');
   const [selectedYear, setSelectedYear] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -98,8 +118,8 @@ export function DocumentsTab({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const accountNameMap = useMemo(
-    () => new Map(accounts.map((a) => [a.id, a.name])),
-    [accounts]
+    () => new Map(accounts.map((a) => [a.id, localizeKnownDefaultLabel(a.name, locale)])),
+    [accounts, locale]
   );
 
   const availableYears = useMemo(() => {
@@ -160,11 +180,11 @@ export function DocumentsTab({
     }
     const mime = (file.type || '').toLowerCase();
     if (!ALLOWED_DOCUMENT_MIME_TYPES.has(mime)) {
-      setFormError('รองรับเฉพาะไฟล์รูปภาพ (JPG, PNG, WebP, HEIC) และไฟล์ PDF เท่านั้น');
+      setFormError(tr('รองรับเฉพาะไฟล์รูปภาพ (JPG, PNG, WebP, HEIC) และไฟล์ PDF เท่านั้น', 'Only images (JPG, PNG, WebP, HEIC) and PDF files are supported.', '仅支持图片（JPG、PNG、WebP、HEIC）和 PDF 文件。'));
       return;
     }
     if (file.size > MAX_DOCUMENT_BYTES) {
-      setFormError('ขนาดไฟล์ต้องไม่เกิน 15 MB');
+      setFormError(tr('ขนาดไฟล์ต้องไม่เกิน 15 MB', 'File size must not exceed 15 MB.', '文件大小不能超过 15 MB。'));
       return;
     }
     setSelectedFile(file);
@@ -179,15 +199,15 @@ export function DocumentsTab({
     setFormError(null);
 
     if (!selectedFile) {
-      setFormError('กรุณาเลือกไฟล์รูปภาพหรือ PDF ที่ต้องการอัปโหลด');
+      setFormError(tr('กรุณาเลือกไฟล์รูปภาพหรือ PDF ที่ต้องการอัปโหลด', 'Please select an image or PDF file to upload.', '请选择要上传的图片或 PDF 文件。'));
       return;
     }
     if (!title.trim()) {
-      setFormError('กรุณากรอกชื่อเอกสาร');
+      setFormError(tr('กรุณากรอกชื่อเอกสาร', 'Please enter a document title.', '请输入文档标题。'));
       return;
     }
     if (!isValidIsoDate(documentDate)) {
-      setFormError('กรุณาเลือกวันที่เอกสารให้ถูกต้อง');
+      setFormError(tr('กรุณาเลือกวันที่เอกสารให้ถูกต้อง', 'Please enter a valid document date.', '请选择有效的文档日期。'));
       return;
     }
 
@@ -196,7 +216,7 @@ export function DocumentsTab({
       parsedInst !== undefined &&
       (!Number.isFinite(parsedInst) || parsedInst < 1 || parsedInst > 720)
     ) {
-      setFormError('เลขงวดที่ผูกต้องอยู่ระหว่าง 1–720');
+      setFormError(tr('เลขงวดที่ผูกต้องอยู่ระหว่าง 1–720', 'Installment number must be between 1 and 720.', '关联期数必须在 1–720 之间。'));
       return;
     }
 
@@ -212,7 +232,7 @@ export function DocumentsTab({
         note: note.trim(),
       });
       if (!res.ok) {
-        setFormError(res.error ?? 'อัปโหลดเอกสารไม่สำเร็จ');
+        setFormError(res.error ?? tr('อัปโหลดเอกสารไม่สำเร็จ', 'Failed to upload document.', '上传文档失败。'));
         return;
       }
       setSelectedFile(null);
@@ -231,55 +251,55 @@ export function DocumentsTab({
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <article className="surface-card-warm hover-lift rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs text-stone-500 dark:text-slate-400">
-            <span>เอกสารในคลังทั้งหมด</span>
+            <span>{tr('เอกสารในคลังทั้งหมด', 'Total Documents', '文档总数')}</span>
             <FolderArchive className="h-4 w-4 text-[#3f7660] dark:text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-bold tabular-nums text-stone-900 dark:text-slate-50">
-            <AnimatedNumber value={counts.total} format={(v) => String(Math.round(v))} /> ไฟล์
+            <AnimatedNumber value={counts.total} format={(v) => String(Math.round(v))} /> {tr('ไฟล์', 'files', '个文件')}
           </div>
           <p className="mt-1 text-[11px] text-stone-500 dark:text-slate-400">
-            พื้นที่ใช้ไปรวม {formatFileSize(counts.totalBytes)}
+            {tr('พื้นที่ใช้ไปรวม', 'Total storage used', '已用空间')} {formatFileSize(counts.totalBytes)}
           </p>
         </article>
 
         <article className="surface-card-warm hover-lift rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs text-stone-500 dark:text-slate-400">
-            <span>ใบเสร็จค่างวดธนาคาร</span>
+            <span>{tr('ใบเสร็จค่างวดธนาคาร', 'Bank Receipts', '银行还款收据')}</span>
             <FileText className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-bold tabular-nums text-[#3f7660] dark:text-emerald-400">
-            {counts.receipts} ไฟล์
+            {counts.receipts} {tr('ไฟล์', 'files', '个文件')}
           </div>
           <p className="mt-1 text-[11px] text-stone-500 dark:text-slate-400">
-            แนบได้ทั้งจากหน้านี้และหน้าบันทึกค่างวด
+            {tr('แนบได้ทั้งจากหน้านี้และหน้าบันทึกค่างวด', 'Attach from here or when logging a payment', '可在此处或记录还款时上传附件')}
           </p>
         </article>
 
         <article className="surface-card-warm hover-lift rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs text-stone-500 dark:text-slate-400">
-            <span>หลักฐานเบิกสวัสดิการ ธ.ก.ส.</span>
+            <span>{tr('หลักฐานเบิกสวัสดิการ ธ.ก.ส.', 'BAAC Claim Proofs', 'BAAC 补贴凭证')}</span>
             <Building2 className="h-4 w-4 text-teal-600 dark:text-teal-400" />
           </div>
           <div className="mt-2 text-2xl font-bold tabular-nums text-teal-700 dark:text-teal-300">
-            {counts.baac} ไฟล์
+            {counts.baac} {tr('ไฟล์', 'files', '个文件')}
           </div>
           <p className="mt-1 text-[11px] text-stone-500 dark:text-slate-400">
-            เก็บใบเสร็จ/เอกสารเบิกย้อนหลังทุกเดือน
+            {tr('เก็บใบเสร็จ/เอกสารเบิกย้อนหลังทุกเดือน', 'Archive monthly benefit claims and receipts', '按月归档补贴申领凭证')}
           </p>
         </article>
 
         <article className="surface-card-warm hover-lift rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs text-stone-500 dark:text-slate-400">
-            <span>สัญญา / อช.2 / ประกัน / ภาษี</span>
+            <span>{tr('สัญญา / อช.2 / ประกัน / ภาษี', 'Contracts / Deed / Insurance / Tax', '合同 / 产权证 / 保险 / 税务')}</span>
             <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
           </div>
           <div className="mt-2 text-2xl font-bold tabular-nums text-indigo-700 dark:text-indigo-300">
-            {counts.coreDocs} ไฟล์
+            {counts.coreDocs} {tr('ไฟล์', 'files', '个文件')}
           </div>
           <p className="mt-1 text-[11px] text-stone-500 dark:text-slate-400">
             {mode === 'authenticated'
-              ? 'จัดเก็บแบบส่วนตัว (Private Storage + RLS)'
-              : 'โหมดพรีวิว (เก็บในเบราว์เซอร์ชั่วคราว)'}
+              ? tr('จัดเก็บแบบส่วนตัว (Private Storage + RLS)', 'Private Storage + RLS', '私密存储（Private Storage + RLS）')
+              : tr('โหมดพรีวิว (เก็บในเบราว์เซอร์ชั่วคราว)', 'Preview mode (temporary local browser)', '预览模式（仅浏览器临时保存）')}
           </p>
         </article>
       </section>
@@ -289,15 +309,15 @@ export function DocumentsTab({
           {/* Upload New Document Card */}
           <section className="surface-card-warm rounded-2xl p-5 sm:p-6">
             <h2 className="text-sm font-bold text-stone-900 dark:text-slate-100">
-              อัปโหลดใบเสร็จ / เอกสารคอนโด
+              {tr('อัปโหลดใบเสร็จ / เอกสารคอนโด', 'Upload Receipt / Document', '上传收据 / 公寓文档')}
             </h2>
             <p className="mt-0.5 text-[11px] text-stone-500 dark:text-slate-400">
-              รองรับ JPG, PNG, WebP, HEIC และ PDF ขนาดไม่เกิน 15 MB
+              {tr('รองรับ JPG, PNG, WebP, HEIC และ PDF ขนาดไม่เกิน 15 MB', 'Supports JPG, PNG, WebP, HEIC, and PDF up to 15 MB', '支持 JPG、PNG、WebP、HEIC 和 PDF，最大 15 MB')}
             </p>
 
             {/* Quick preset chips */}
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {QUICK_DOC_PRESETS.map((preset) => (
+              {quickPresets.map((preset) => (
                 <button
                   key={preset.category}
                   type="button"
@@ -307,7 +327,7 @@ export function DocumentsTab({
                   }}
                   className="rounded-lg border border-stone-200/80 bg-stone-50 px-2 py-1 text-[10px] font-semibold text-stone-600 transition hover:border-emerald-300 hover:text-[#3f7660] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                 >
-                  + {DOCUMENT_CATEGORY_META[preset.category].shortLabel}
+                  + {docMeta[preset.category].shortLabel}
                 </button>
               ))}
             </div>
@@ -316,7 +336,7 @@ export function DocumentsTab({
               {/* Drop/File Picker */}
               <div>
                 <label className="block text-xs font-semibold text-stone-700 dark:text-slate-300">
-                  เลือกไฟล์ (รูปภาพ / PDF)
+                  {tr('เลือกไฟล์ (รูปภาพ / PDF)', 'Select File (Image / PDF)', '选择文件（图片 / PDF）')}
                 </label>
                 <label
                   htmlFor="vault-file-input"
@@ -324,12 +344,12 @@ export function DocumentsTab({
                 >
                   <Upload className="h-5 w-5 text-[#3f7660] dark:text-emerald-400" />
                   <span className="mt-1.5 text-xs font-semibold text-stone-700 dark:text-slate-200">
-                    {selectedFile ? selectedFile.name : 'แตะเพื่อเลือกไฟล์จากเครื่อง'}
+                    {selectedFile ? selectedFile.name : tr('แตะเพื่อเลือกไฟล์จากเครื่อง', 'Tap to choose a file', '点击从设备选择文件')}
                   </span>
                   <span className="mt-0.5 text-[11px] text-stone-400 dark:text-slate-500">
                     {selectedFile
-                      ? `${formatFileSize(selectedFile.size)} · พร้อมอัปโหลด`
-                      : 'ใบเสร็จธนาคาร PDF, รูปสลิป, โฉนด อช.2, กรมธรรม์'}
+                      ? `${formatFileSize(selectedFile.size)} · ${tr('พร้อมอัปโหลด', 'Ready to upload', '准备上传')}`
+                      : tr('ใบเสร็จธนาคาร PDF, รูปสลิป, โฉนด อช.2, กรมธรรม์', 'Bank PDF receipts, transfer slips, title deed, policy', '银行 PDF 收据、转账凭证、产权证、保单')}
                   </span>
                   <input
                     ref={fileInputRef}
@@ -347,7 +367,7 @@ export function DocumentsTab({
                   htmlFor="vault-doc-category"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  หมวดหมู่เอกสาร
+                  {tr('หมวดหมู่เอกสาร', 'Category', '文档分类')}
                 </label>
                 <select
                   id="vault-doc-category"
@@ -357,7 +377,7 @@ export function DocumentsTab({
                 >
                   {ALL_CATEGORIES.map((cat) => (
                     <option key={cat} value={cat}>
-                      {DOCUMENT_CATEGORY_META[cat].label}
+                      {docMeta[cat].label}
                     </option>
                   ))}
                 </select>
@@ -368,14 +388,14 @@ export function DocumentsTab({
                   htmlFor="vault-doc-title"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  ชื่อเอกสาร
+                  {tr('ชื่อเอกสาร', 'Document Title', '文档标题')}
                 </label>
                 <input
                   id="vault-doc-title"
                   type="text"
                   required
                   maxLength={160}
-                  placeholder="เช่น ใบเสร็จค่างวด ธ.ค. 69, สัญญาเงินกู้หลัก"
+                  placeholder={tr('เช่น ใบเสร็จค่างวด ธ.ค. 69, สัญญาเงินกู้หลัก', 'e.g., Dec 2026 Payment Receipt, Main Loan Contract', '例如 2026年12月还款收据、主贷合同')}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -388,7 +408,7 @@ export function DocumentsTab({
                     htmlFor="vault-doc-date"
                     className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                   >
-                    วันที่เอกสาร
+                    {tr('วันที่เอกสาร', 'Document Date', '文档日期')}
                   </label>
                   <input
                     id="vault-doc-date"
@@ -404,14 +424,14 @@ export function DocumentsTab({
                     htmlFor="vault-doc-inst"
                     className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                   >
-                    ผูกงวดที่ (ไม่บังคับ)
+                    {tr('ผูกงวดที่ (ไม่บังคับ)', 'Installment # (Optional)', '关联期数（可选）')}
                   </label>
                   <input
                     id="vault-doc-inst"
                     type="number"
                     min={1}
                     max={720}
-                    placeholder="เช่น 12"
+                    placeholder={tr('เช่น 12', 'e.g., 12', '例如 12')}
                     value={linkedInstText}
                     onChange={(e) => setLinkedInstText(e.target.value)}
                     className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-2.5 py-2 text-xs tabular-nums text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -425,7 +445,7 @@ export function DocumentsTab({
                     htmlFor="vault-doc-account"
                     className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                   >
-                    ผูกบัญชีสินเชื่อ (ไม่บังคับ)
+                    {tr('ผูกบัญชีสินเชื่อ (ไม่บังคับ)', 'Loan Account (Optional)', '关联贷款账户（可选）')}
                   </label>
                   <select
                     id="vault-doc-account"
@@ -433,10 +453,10 @@ export function DocumentsTab({
                     onChange={(e) => setLinkedAccountId(e.target.value)}
                     className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
-                    <option value="">เอกสารระดับคอนโดรวม (ไม่ระบุบัญชี)</option>
+                    <option value="">{tr('เอกสารระดับคอนโดรวม (ไม่ระบุบัญชี)', 'Condo-wide (no specific account)', '公寓通用文档（不限账户）')}</option>
                     {accounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
-                        {acc.name}
+                        {localizeKnownDefaultLabel(acc.name, locale)}
                       </option>
                     ))}
                   </select>
@@ -448,13 +468,13 @@ export function DocumentsTab({
                   htmlFor="vault-doc-note"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  หมายเหตุ (ไม่บังคับ)
+                  {tr('หมายเหตุ (ไม่บังคับ)', 'Note (Optional)', '备注（可选）')}
                 </label>
                 <input
                   id="vault-doc-note"
                   type="text"
                   maxLength={300}
-                  placeholder="เช่น เลขที่กรมธรรม์, เลขที่ใบเสร็จ..."
+                  placeholder={tr('เช่น เลขที่กรมธรรม์, เลขที่ใบเสร็จ...', 'e.g., Policy no., receipt no....', '例如 保单号、收据编号…')}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-900 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -476,12 +496,12 @@ export function DocumentsTab({
                 {uploading ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    กำลังอัปโหลดเอกสาร...
+                    {tr('กำลังอัปโหลดเอกสาร...', 'Uploading document...', '正在上传文档…')}
                   </>
                 ) : (
                   <>
                     <Upload className="h-4 w-4" />
-                    อัปโหลดเก็บเข้าคลังเอกสาร
+                    {tr('อัปโหลดเก็บเข้าคลังเอกสาร', 'Upload to Vault', '上传至文档库')}
                   </>
                 )}
               </button>
@@ -494,7 +514,7 @@ export function DocumentsTab({
               <div className="flex items-center gap-2">
                 <FolderArchive className="h-4.5 w-4.5 text-[#3f7660] dark:text-emerald-400" />
                 <h2 className="text-sm font-bold text-stone-900 dark:text-slate-100">
-                  คลังเอกสารและใบเสร็จคอนโด ({filteredDocs.length})
+                  {tr('คลังเอกสารและใบเสร็จคอนโด', 'Condo Document Vault', '公寓文档与收据库')} ({filteredDocs.length})
                 </h2>
               </div>
 
@@ -503,22 +523,22 @@ export function DocumentsTab({
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
                   <input
                     type="text"
-                    placeholder="ค้นหาชื่อเอกสาร..."
+                    placeholder={tr('ค้นหาชื่อเอกสาร...', 'Search documents...', '搜索文档名称…')}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="input-smooth w-44 rounded-xl border border-stone-200 bg-white py-1.5 pr-3 pl-8 text-xs text-stone-800 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
                   />
                 </div>
                 <select
-                  aria-label="กรองตามปี พ.ศ."
+                  aria-label={tr('กรองตามปี พ.ศ.', 'Filter by year', '按年份筛选')}
                   value={selectedYear}
                   onChange={(e) => setSelectedYear(e.target.value)}
                   className="input-smooth rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
                 >
-                  <option value="all">ทุกปี</option>
+                  <option value="all">{tr('ทุกปี', 'All years', '全部年份')}</option>
                   {availableYears.map((y) => (
                     <option key={y} value={y}>
-                      พ.ศ. {Number(y) + 543}
+                      {formatDisplayYearLabel(Number(y), locale)}
                     </option>
                   ))}
                 </select>
@@ -536,7 +556,7 @@ export function DocumentsTab({
                     : 'bg-stone-100 text-stone-600 hover:bg-stone-200/70 dark:bg-slate-800 dark:text-slate-300'
                 }`}
               >
-                ทั้งหมด ({documents.length})
+                {tr('ทั้งหมด', 'All', '全部')} ({documents.length})
               </button>
               {ALL_CATEGORIES.map((cat) => {
                 const count = documents.filter((d) => d.category === cat).length;
@@ -552,7 +572,7 @@ export function DocumentsTab({
                         : 'bg-stone-100 text-stone-600 hover:bg-stone-200/70 dark:bg-slate-800 dark:text-slate-300'
                     }`}
                   >
-                    {DOCUMENT_CATEGORY_META[cat].shortLabel} ({count})
+                    {docMeta[cat].shortLabel} ({count})
                   </button>
                 );
               })}
@@ -563,14 +583,14 @@ export function DocumentsTab({
               {filteredDocs.length === 0 ? (
                 <div className="py-12 text-center text-xs text-stone-400 dark:text-slate-500">
                   <FolderArchive className="mx-auto h-8 w-8 opacity-40" />
-                  <p className="mt-2 font-medium">ยังไม่มีเอกสารตามตัวกรองที่เลือก</p>
+                  <p className="mt-2 font-medium">{tr('ยังไม่มีเอกสารตามตัวกรองที่เลือก', 'No documents match your filters', '暂无符合筛选条件的文档')}</p>
                   <p className="mt-0.5 text-[11px]">
-                    อัปโหลดใบเสร็จค่างวด, อช.2, สัญญาเงินกู้ หรือกรมธรรม์ไว้เรียกดูได้ทุกที่
+                    {tr('อัปโหลดใบเสร็จค่างวด, อช.2, สัญญาเงินกู้ หรือกรมธรรม์ไว้เรียกดูได้ทุกที่', 'Upload payment receipts, title deeds, loan contracts, or policies for anytime access.', '上传还款收据、产权证、贷款合同或保单，随时随地查阅。')}
                   </p>
                 </div>
               ) : (
                 filteredDocs.map((doc) => {
-                  const meta = DOCUMENT_CATEGORY_META[doc.category];
+                  const meta = docMeta[doc.category];
                   const isPdf =
                     doc.mimeType === 'application/pdf' ||
                     doc.fileName.toLowerCase().endsWith('.pdf');
@@ -607,19 +627,19 @@ export function DocumentsTab({
                               {meta.shortLabel}
                             </span>
                             <span className="text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
-                              {formatThaiDate(doc.documentDate)} · {formatFileSize(doc.fileSize)}
+                              {formatThaiDate(doc.documentDate, locale)} · {formatFileSize(doc.fileSize)}
                             </span>
                             {doc.linkedInstallmentNumber !== undefined && (
                               <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
                                 <Link2 className="h-2.5 w-2.5" />
-                                งวดที่ {doc.linkedInstallmentNumber}
+                                {tr(`งวดที่ ${doc.linkedInstallmentNumber}`, `#${doc.linkedInstallmentNumber}`, `第 ${doc.linkedInstallmentNumber} 期`)}
                                 {linkedAccName ? ` · ${linkedAccName}` : ''}
                               </span>
                             )}
                             {doc.linkedAdHocId && (
                               <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
                                 <Link2 className="h-2.5 w-2.5" />
-                                รายการโปะกลางเดือน
+                                {tr('รายการโปะกลางเดือน', 'Mid-month extra', '月中提前还款')}
                               </span>
                             )}
                           </div>
@@ -644,7 +664,7 @@ export function DocumentsTab({
                           className="btn-interactive inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-[11px] font-semibold text-stone-700 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                         >
                           <Eye className="h-3.5 w-3.5" />
-                          เปิดดู
+                          {tr('เปิดดู', 'View', '查看')}
                         </button>
 
                         {isConfirming ? (
@@ -657,21 +677,21 @@ export function DocumentsTab({
                               }}
                               className="btn-interactive rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-700"
                             >
-                              ยืนยันลบ
+                              {tr('ยืนยันลบ', 'Confirm', '确认删除')}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(null)}
                               className="btn-interactive rounded-lg border border-stone-200 px-2 py-1.5 text-[11px] text-stone-600 dark:border-slate-700 dark:text-slate-300"
                             >
-                              ยกเลิก
+                              {tr('ยกเลิก', 'Cancel', '取消')}
                             </button>
                           </div>
                         ) : (
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(doc.id)}
-                            aria-label={`ลบเอกสาร ${doc.title}`}
+                            aria-label={tr(`ลบเอกสาร ${doc.title}`, `Delete ${doc.title}`, `删除 ${doc.title}`)}
                             className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

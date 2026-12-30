@@ -1,5 +1,11 @@
+import { trLocale, type Locale } from '../i18n/types.ts';
 import { evaluateHousingBenefit } from './benefit.ts';
-import { getBangkokTodayIso, getIsoParts, THAI_FULL_MONTHS } from './dates.ts';
+import {
+  formatDisplayYearLabel,
+  getBangkokTodayIso,
+  getFullMonths,
+  getIsoParts,
+} from './dates.ts';
 import {
   calculatePortfolioProjection,
   round2,
@@ -23,6 +29,7 @@ export interface BuildAnnualReportParams {
   portfolio?: PortfolioProjectionResult;
   benefitEvaluation?: HousingBenefitEvaluationResult;
   todayIso?: string;
+  locale?: Locale;
 }
 
 export function getAvailableReportYears(
@@ -58,9 +65,10 @@ export function buildAnnualLoanReport({
   portfolio: providedPortfolio,
   benefitEvaluation: providedBenefit,
   todayIso,
+  locale = 'th',
 }: BuildAnnualReportParams): AnnualLoanReportData {
   const today = todayIso ?? getBangkokTodayIso();
-  const portfolio = providedPortfolio ?? calculatePortfolioProjection(state, today);
+  const portfolio = providedPortfolio ?? calculatePortfolioProjection(state, today, locale);
   const benefitEval =
     providedBenefit ??
     evaluateHousingBenefit({
@@ -71,10 +79,12 @@ export function buildAnnualLoanReport({
       referenceMonthlyInstallment:
         portfolio.summary.totalScheduledMonthlyPayment || state.config.scheduledPayment,
       todayIso: today,
+      locale,
     });
 
   const availableYears = getAvailableReportYears(state, portfolio, today);
   const yearPrefix = `${year}-`;
+  const monthNames = getFullMonths(locale);
 
   // Calculate opening principal as of start of `year` across all accounts
   const openingByAccount = new Map<string, number>();
@@ -99,7 +109,7 @@ export function buildAnnualLoanReport({
     return {
       month: m,
       yearMonth: `${year}-${String(m).padStart(2, '0')}`,
-      monthLabel: THAI_FULL_MONTHS[idx],
+      monthLabel: monthNames[idx],
       paidCount: 0,
       projectedCount: 0,
       scheduledPaid: 0,
@@ -304,24 +314,32 @@ export function buildAnnualLoanReport({
   };
 }
 
-export function exportAnnualReportToCsv(report: AnnualLoanReportData): string {
+export function exportAnnualReportToCsv(
+  report: AnnualLoanReportData,
+  locale: Locale = 'th'
+): string {
+  const yearDisplay = locale === 'th' ? report.beYear : report.year;
   const headers = [
-    'เดือน',
-    'ยอดชำระปกติ (บาท)',
-    'ยอดโปะเพิ่ม (บาท)',
-    'รวมจ่ายจริง (บาท)',
-    'ตัดเงินต้น (บาท)',
-    'ตัดดอกเบี้ย (บาท)',
-    'สวัสดิการ ธ.ก.ส. (บาท)',
-    'จ่ายเองสุทธิ (บาท)',
-    'เงินต้นคงเหลือปลายเดือน (บาท)',
+    trLocale(locale, 'เดือน', 'Month', '月份'),
+    trLocale(locale, 'ยอดชำระปกติ (บาท)', 'Regular Payment (THB)', '常规月供（泰铢）'),
+    trLocale(locale, 'ยอดโปะเพิ่ม (บาท)', 'Extra Payment (THB)', '提前还款（泰铢）'),
+    trLocale(locale, 'รวมจ่ายจริง (บาท)', 'Total Paid (THB)', '实付总额（泰铢）'),
+    trLocale(locale, 'ตัดเงินต้น (บาท)', 'Principal Paid (THB)', '本金偿还（泰铢）'),
+    trLocale(locale, 'ตัดดอกเบี้ย (บาท)', 'Interest Paid (THB)', '利息支出（泰铢）'),
+    trLocale(locale, 'สวัสดิการ ธ.ก.ส. (บาท)', 'BAAC Benefit (THB)', 'BAAC 补贴（泰铢）'),
+    trLocale(locale, 'จ่ายเองสุทธิ (บาท)', 'Net Out-of-Pocket (THB)', '实际自付（泰铢）'),
+    trLocale(locale, 'เงินต้นคงเหลือปลายเดือน (บาท)', 'Ending Principal (THB)', '月末剩余本金（泰铢）'),
   ];
   const lines = [headers.map(escapeCsvCell).join(',')];
 
   for (const m of report.monthlyRows) {
+    const monthCell =
+      locale === 'zh'
+        ? `${report.year}年${m.month}月`
+        : `${m.monthLabel} ${yearDisplay}`;
     lines.push(
       [
-        `${m.monthLabel} ${report.beYear}`,
+        monthCell,
         m.scheduledPaid.toFixed(2),
         m.extraPaid.toFixed(2),
         m.totalPaid.toFixed(2),
@@ -338,7 +356,12 @@ export function exportAnnualReportToCsv(report: AnnualLoanReportData): string {
 
   lines.push(
     [
-      `รวมทั้งปี พ.ศ. ${report.beYear}`,
+      trLocale(
+        locale,
+        `รวมทั้งปี ${formatDisplayYearLabel(report.year, 'th')}`,
+        `Annual Total ${report.year}`,
+        `${report.year}年全年合计`
+      ),
       round2(report.totalLoanPaid - report.totalExtraPaid).toFixed(2),
       report.totalExtraPaid.toFixed(2),
       report.totalLoanPaid.toFixed(2),

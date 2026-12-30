@@ -7,6 +7,9 @@ import {
 } from '@/components/condoloan/CondoLoanClient';
 import { getBangkokTodayIso } from '@/lib/condoloan/dates';
 import type { CondoLoanState } from '@/lib/condoloan/types';
+import { getCondoLoanMetadata } from '@/lib/i18n/messages/common';
+import { getServerLocale } from '@/lib/i18n/server';
+import { trLocale } from '@/lib/i18n/types';
 import { fetchLoanWorkspaceRow } from '@/lib/server/condoloan-workspace';
 import { loadHubAppsForUser } from '@/lib/server/hub-apps';
 import { getSupabasePublicConfig } from '@/lib/supabase/config';
@@ -14,11 +17,14 @@ import { getSupabaseServerClient, requireOwnerSession } from '@/lib/supabase/ser
 
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = {
-  title: 'CondoLoan Tracker — ระบบจัดการและติดตามการผ่อนคอนโด | MyHub',
-  description:
-    'ติดตามการผ่อนคอนโดแบบลดต้นลดดอกรายวัน รองรับดอกเบี้ยขั้นบันได โปะกลางเดือน เครื่องคำนวณจำลองการโปะ คลังเอกสาร และรายงานสรุปรายปี',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const locale = await getServerLocale();
+  const meta = getCondoLoanMetadata(locale);
+  return {
+    title: meta.title,
+    description: meta.description,
+  };
+}
 
 const VALID_TABS = new Set<CondoLoanTab>([
   'dashboard',
@@ -57,7 +63,7 @@ export default async function CondoLoanPage({
     redirect('/login?error=forbidden');
   }
 
-  const resolvedParams = await searchParams;
+  const [resolvedParams, locale] = await Promise.all([searchParams, getServerLocale()]);
   const initialTab = parseInitialTab(resolvedParams?.tab);
   const initialAccountId = parseInitialAccount(resolvedParams?.account);
 
@@ -72,7 +78,7 @@ export default async function CondoLoanPage({
     try {
       const loanClient = await getSupabaseServerClient(condoloanSchema);
       if (loanClient) {
-        const loaded = await fetchLoanWorkspaceRow(loanClient, session.user.id);
+        const loaded = await fetchLoanWorkspaceRow(loanClient, session.user.id, locale);
         supabaseReady = loaded.tableReady;
         initialState = loaded.state;
         initialRevision = loaded.revision;
@@ -83,7 +89,7 @@ export default async function CondoLoanPage({
     } catch (err) {
       supabaseReady = false;
       cloudLoadError =
-        err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลจาก Supabase ได้ชั่วคราว';
+        err instanceof Error ? err.message : trLocale(locale, 'ไม่สามารถโหลดข้อมูลจาก Supabase ได้ชั่วคราว', 'Temporarily unable to load data from Supabase.', '暂时无法从 Supabase 加载数据。');
     }
   }
 

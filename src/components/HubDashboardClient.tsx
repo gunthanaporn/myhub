@@ -26,6 +26,11 @@ import {
   validateAndNormalizeState,
 } from '@/lib/condoloan/storage';
 import {
+  getLocalizedAppDescription,
+  getLocalizedWidgetStatusMessage,
+} from '@/lib/i18n/messages/common';
+import { getIntlLocale, trLocale, type Locale } from '@/lib/i18n/types';
+import {
   HUB_ACCENT_OPTIONS,
   HUB_ICON_OPTIONS,
   isBuiltInInternalApp,
@@ -42,6 +47,7 @@ import {
   type HubWidgetBundle,
 } from '@/lib/widgets';
 import { AppIcon } from './AppIcon';
+import { useLanguage } from './LanguageProvider';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { AnimatedNumber, FloatingToast } from './ui/MotionPrimitives';
 
@@ -67,10 +73,10 @@ interface AttentionItem {
   external?: boolean;
 }
 
-const formatThb = (value: number) =>
-  new Intl.NumberFormat('th-TH', { maximumFractionDigits: 0 }).format(value);
-
-function getBangkokHeaderMeta(isoTimestamp: string): {
+function getBangkokHeaderMeta(
+  isoTimestamp: string,
+  locale: Locale
+): {
   greeting: string;
   dateLabel: string;
   timeLabel: string;
@@ -89,13 +95,18 @@ function getBangkokHeaderMeta(isoTimestamp: string): {
   const minute = timeParts.find((p) => p.type === 'minute')?.value ?? '00';
   const paddedHour = String(hour).padStart(2, '0');
 
-  let greeting = 'สวัสดี';
-  if (hour >= 5 && hour < 12) greeting = 'สวัสดีตอนเช้า';
-  else if (hour >= 12 && hour < 17) greeting = 'สวัสดีตอนบ่าย';
-  else if (hour >= 17 && hour < 21) greeting = 'สวัสดีตอนเย็น';
-  else greeting = 'สวัสดีตอนค่ำ';
+  let greeting = trLocale(locale, 'สวัสดี', 'Hello', '你好');
+  if (hour >= 5 && hour < 12) {
+    greeting = trLocale(locale, 'สวัสดีตอนเช้า', 'Good morning', '早上好');
+  } else if (hour >= 12 && hour < 17) {
+    greeting = trLocale(locale, 'สวัสดีตอนบ่าย', 'Good afternoon', '下午好');
+  } else if (hour >= 17 && hour < 21) {
+    greeting = trLocale(locale, 'สวัสดีตอนเย็น', 'Good evening', '晚上好');
+  } else {
+    greeting = trLocale(locale, 'สวัสดีตอนค่ำ', 'Good evening', '晚上好');
+  }
 
-  const dateLabel = new Intl.DateTimeFormat('th-TH', {
+  const dateLabel = new Intl.DateTimeFormat(getIntlLocale(locale), {
     timeZone: 'Asia/Bangkok',
     weekday: 'long',
     day: 'numeric',
@@ -134,8 +145,10 @@ function isWideWidgetKey(key: LiveWidgetKey): boolean {
   return key === 'condoLoan' || key === 'gunkey';
 }
 
-function getFriendlyExternalHost(url: string): string {
-  if (!url) return 'ยังไม่ตั้งค่าลิงก์';
+function getFriendlyExternalHost(url: string, locale: Locale): string {
+  if (!url) {
+    return trLocale(locale, 'ยังไม่ตั้งค่าลิงก์', 'URL not configured', '尚未配置链接');
+  }
   try {
     return new URL(url).hostname.replace(/^www\./, '');
   } catch {
@@ -185,6 +198,9 @@ export function HubDashboardClient({
   initialApps,
   initialWidgets,
 }: HubDashboardClientProps) {
+  const { locale, intlLocale, tr } = useLanguage();
+  const formatThb = (value: number) =>
+    new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 0 }).format(value);
   const [apps, setApps] = useState<HubApp[]>(initialApps);
   const [widgets, setWidgets] = useState<HubWidgetBundle>(initialWidgets);
   const [refreshingWidgets, setRefreshingWidgets] = useState(false);
@@ -337,9 +353,15 @@ export function HubDashboardClient({
       if (res.ok) {
         const data = (await res.json()) as HubWidgetBundle;
         setWidgets(data);
-        flashNotice('อัปเดตข้อมูลล่าสุดแล้ว');
+        flashNotice(tr('อัปเดตข้อมูลล่าสุดแล้ว', 'Widgets refreshed', '数据已更新'));
       } else {
-        flashNotice('ไม่สามารถรีเฟรชข้อมูลได้ในขณะนี้');
+        flashNotice(
+          tr(
+            'ไม่สามารถรีเฟรชข้อมูลได้ในขณะนี้',
+            'Unable to refresh data right now',
+            '暂时无法刷新数据'
+          )
+        );
       }
     } finally {
       setRefreshingWidgets(false);
@@ -384,7 +406,7 @@ export function HubDashboardClient({
 
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setFormError('กรุณากรอกชื่อแอป');
+      setFormError(tr('กรุณากรอกชื่อแอป', 'Please enter an app name.', '请输入应用名称。'));
       return;
     }
 
@@ -392,8 +414,16 @@ export function HubDashboardClient({
     if (safeUrl === null) {
       setFormError(
         kind === 'internal'
-          ? 'ลิงก์ภายในต้องขึ้นต้นด้วย / เช่น /apps/finance'
-          : 'ลิงก์ภายนอกต้องขึ้นต้นด้วย https:// หรือ http:// (หรือเว้นว่างไว้ก่อน)'
+          ? tr(
+              'ลิงก์ภายในต้องขึ้นต้นด้วย / เช่น /apps/finance',
+              'Internal paths must start with /, e.g. /apps/finance',
+              '内部路径必须以 / 开头，例如 /apps/finance'
+            )
+          : tr(
+              'ลิงก์ภายนอกต้องขึ้นต้นด้วย https:// หรือ http:// (หรือเว้นว่างไว้ก่อน)',
+              'External URLs must start with https:// or http:// (or leave blank).',
+              '外部链接必须以 https:// 或 http:// 开头（或暂时留空）。'
+            )
       );
       return;
     }
@@ -401,7 +431,13 @@ export function HubDashboardClient({
     const slug = editingApp?.slug || slugifyAppName(trimmedName);
     const cleanedSchema = schemaName.trim().toLowerCase();
     if (cleanedSchema && !/^[a-z_][a-z0-9_]*$/.test(cleanedSchema)) {
-      setFormError('ชื่อ Schema ต้องเป็นตัวพิมพ์เล็กภาษาอังกฤษ ตัวเลข หรือ _ เท่านั้น');
+      setFormError(
+        tr(
+          'ชื่อ Schema ต้องเป็นตัวพิมพ์เล็กภาษาอังกฤษ ตัวเลข หรือ _ เท่านั้น',
+          'Schema name must use lowercase letters, digits, or _ only.',
+          'Schema 名称仅限小写英文字母、数字或下划线 _。'
+        )
+      );
       return;
     }
 
@@ -426,7 +462,7 @@ export function HubDashboardClient({
               : item
           );
           persistPreviewApps(next);
-          flashNotice('อัปเดตข้อมูลแอปแล้ว');
+          flashNotice(tr('อัปเดตข้อมูลแอปแล้ว', 'App updated', '应用信息已更新'));
         } else {
           const newApp: HubApp = {
             id: `preview-${Date.now()}`,
@@ -444,7 +480,7 @@ export function HubDashboardClient({
             sortOrder: (apps.length + 1) * 10,
           };
           persistPreviewApps([...apps, newApp]);
-          flashNotice('เพิ่มแอปใหม่แล้ว');
+          flashNotice(tr('เพิ่มแอปใหม่แล้ว', 'New app added', '已添加新应用'));
         }
         setModalOpen(false);
         return;
@@ -452,7 +488,9 @@ export function HubDashboardClient({
 
       const client = getSupabaseBrowserClient(hubSchema);
       if (!client) {
-        setFormError('ไม่สามารถเชื่อมต่อฐานข้อมูลได้');
+        setFormError(
+          tr('ไม่สามารถเชื่อมต่อฐานข้อมูลได้', 'Unable to connect to database.', '无法连接数据库。')
+        );
         return;
       }
 
@@ -497,7 +535,7 @@ export function HubDashboardClient({
               : item
           )
         );
-        flashNotice('บันทึกการแก้ไขเรียบร้อย');
+        flashNotice(tr('บันทึกการแก้ไขเรียบร้อย', 'Changes saved', '修改已保存'));
       } else {
         const uniqueSlug = apps.some((a) => a.slug === slug && a.id !== editingApp?.id)
           ? `${slug}-${Date.now().toString(36)}`
@@ -536,12 +574,16 @@ export function HubDashboardClient({
         } else {
           setApps((prev) => [...prev, created]);
         }
-        flashNotice('บันทึกแอปเรียบร้อย');
+        flashNotice(tr('บันทึกแอปเรียบร้อย', 'App saved', '应用已保存'));
       }
 
       setModalOpen(false);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'บันทึกข้อมูลไม่สำเร็จ');
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : tr('บันทึกข้อมูลไม่สำเร็จ', 'Failed to save app.', '保存失败。')
+      );
     } finally {
       setSaving(false);
     }
@@ -556,7 +598,11 @@ export function HubDashboardClient({
       );
       if (mode === 'preview') persistPreviewApps(next);
       else setApps(next);
-      flashNotice(nextPinned ? `ปักหมุด "${app.name}" แล้ว` : `เลิกปักหมุด "${app.name}" แล้ว`);
+      flashNotice(
+        nextPinned
+          ? tr(`ปักหมุด "${app.name}" แล้ว`, `Pinned "${app.name}"`, `已置顶“${app.name}”`)
+          : tr(`เลิกปักหมุด "${app.name}" แล้ว`, `Unpinned "${app.name}"`, `已取消置顶“${app.name}”`)
+      );
       return;
     }
 
@@ -571,7 +617,11 @@ export function HubDashboardClient({
       setApps((prev) =>
         prev.map((item) => (item.id === app.id ? { ...item, isPinned: nextPinned } : item))
       );
-      flashNotice(nextPinned ? `ปักหมุด "${app.name}" แล้ว` : `เลิกปักหมุด "${app.name}" แล้ว`);
+      flashNotice(
+        nextPinned
+          ? tr(`ปักหมุด "${app.name}" แล้ว`, `Pinned "${app.name}"`, `已置顶“${app.name}”`)
+          : tr(`เลิกปักหมุด "${app.name}" แล้ว`, `Unpinned "${app.name}"`, `已取消置顶“${app.name}”`)
+      );
     }
   };
 
@@ -596,7 +646,11 @@ export function HubDashboardClient({
         if (mode === 'preview') persistPreviewApps(next);
         else setApps(next);
         setPendingDeleteApp(null);
-        flashNotice(builtInInternal ? 'ซ่อนแอปจากหน้าแรกแล้ว' : 'ลบแอปออกจากรายการแล้ว');
+        flashNotice(
+          builtInInternal
+            ? tr('ซ่อนแอปจากหน้าแรกแล้ว', 'App hidden from home', '已从首页隐藏该应用')
+            : tr('ลบแอปออกจากรายการแล้ว', 'App removed', '已移除应用')
+        );
         return;
       }
 
@@ -616,7 +670,7 @@ export function HubDashboardClient({
             )
           );
           setPendingDeleteApp(null);
-          flashNotice('ซ่อนแอปจากหน้า MyHub แล้ว');
+          flashNotice(tr('ซ่อนแอปจากหน้า MyHub แล้ว', 'App hidden from MyHub', '已从 MyHub 隐藏该应用'));
         }
         return;
       }
@@ -629,7 +683,7 @@ export function HubDashboardClient({
       if (!error) {
         setApps((prev) => prev.filter((item) => item.id !== app.id));
         setPendingDeleteApp(null);
-        flashNotice('ลบแอปเรียบร้อยแล้ว');
+        flashNotice(tr('ลบแอปเรียบร้อยแล้ว', 'App deleted', '应用已删除'));
       }
     } finally {
       setDeletingApp(false);
@@ -658,8 +712,8 @@ export function HubDashboardClient({
   const spanMap = useMemo(() => computeBentoSpanMap(visibleApps), [visibleApps]);
 
   const headerMeta = useMemo(
-    () => getBangkokHeaderMeta(widgets.generatedAt),
-    [widgets.generatedAt]
+    () => getBangkokHeaderMeta(widgets.generatedAt, locale),
+    [widgets.generatedAt, locale]
   );
 
   const gunkeyApp = activeApps.find((a) => getLiveWidgetKey(a) === 'gunkey');
@@ -672,7 +726,11 @@ export function HubDashboardClient({
       if (widgets.condoLoan.overdueCount > 0) {
         items.push({
           id: 'condoloan-overdue',
-          label: `ผ่อนคอนโดเลยกำหนด ${widgets.condoLoan.overdueCount} งวด`,
+          label: tr(
+            `ผ่อนคอนโดเลยกำหนด ${widgets.condoLoan.overdueCount} งวด`,
+            `${widgets.condoLoan.overdueCount} overdue condo installment${widgets.condoLoan.overdueCount > 1 ? 's' : ''}`,
+            `房贷已逾期 ${widgets.condoLoan.overdueCount} 期`
+          ),
           tone: 'rose',
           href: '/apps/condo-loan',
         });
@@ -680,7 +738,11 @@ export function HubDashboardClient({
       if (widgets.condoLoan.refinanceStatus === 'due') {
         items.push({
           id: 'condoloan-refinance',
-          label: 'ถึงรอบรีไฟแนนซ์คอนโดแล้ว',
+          label: tr(
+            'ถึงรอบรีไฟแนนซ์คอนโดแล้ว',
+            'Condo refinance milestone reached',
+            '公寓房贷已到转贷节点'
+          ),
           tone: 'amber',
           href: '/apps/condo-loan',
         });
@@ -691,7 +753,11 @@ export function HubDashboardClient({
       if (widgets.gunkey.unpaidInvoicesCount > 0) {
         items.push({
           id: 'gunkey-unpaid',
-          label: `GunKey ค้างชำระ ${widgets.gunkey.unpaidInvoicesCount} บิล`,
+          label: tr(
+            `GunKey ค้างชำระ ${widgets.gunkey.unpaidInvoicesCount} บิล`,
+            `GunKey: ${widgets.gunkey.unpaidInvoicesCount} unpaid invoice${widgets.gunkey.unpaidInvoicesCount > 1 ? 's' : ''}`,
+            `GunKey 有 ${widgets.gunkey.unpaidInvoicesCount} 张待缴账单`
+          ),
           tone: widgets.gunkey.overdueInvoicesCount > 0 ? 'rose' : 'amber',
           href: gunkeyApp?.url || null,
           external: true,
@@ -705,8 +771,12 @@ export function HubDashboardClient({
           id: 'gunkey-lease',
           label:
             widgets.gunkey.leaseDaysRemaining <= 0
-              ? 'สัญญาเช่า GunKey ครบกำหนดแล้ว'
-              : `สัญญาเช่าเหลืออีก ${widgets.gunkey.leaseDaysRemaining} วัน`,
+              ? tr('สัญญาเช่า GunKey ครบกำหนดแล้ว', 'GunKey lease expired', 'GunKey 租约已到期')
+              : tr(
+                  `สัญญาเช่าเหลืออีก ${widgets.gunkey.leaseDaysRemaining} วัน`,
+                  `Lease ends in ${widgets.gunkey.leaseDaysRemaining} days`,
+                  `租约剩余 ${widgets.gunkey.leaseDaysRemaining} 天`
+                ),
           tone: 'amber',
           href: gunkeyApp?.url || null,
           external: true,
@@ -718,7 +788,11 @@ export function HubDashboardClient({
       if (widgets.subtrack.unpaidMembersCount > 0) {
         items.push({
           id: 'subtrack-unpaid',
-          label: `ตี้หาร SubTrack ค้างจ่าย ${widgets.subtrack.unpaidMembersCount} คน`,
+          label: tr(
+            `ตี้หาร SubTrack ค้างจ่าย ${widgets.subtrack.unpaidMembersCount} คน`,
+            `SubTrack: ${widgets.subtrack.unpaidMembersCount} unpaid member${widgets.subtrack.unpaidMembersCount > 1 ? 's' : ''}`,
+            `SubTrack 有 ${widgets.subtrack.unpaidMembersCount} 位成员未付`
+          ),
           tone: 'amber',
           href: subtrackApp?.url || null,
           external: true,
@@ -730,8 +804,16 @@ export function HubDashboardClient({
           id: 'subtrack-renewal',
           label:
             nextRenewal.daysUntil === 0
-              ? `${nextRenewal.name} ตัดรอบวันนี้`
-              : `${nextRenewal.name} ตัดรอบใน ${nextRenewal.daysUntil} วัน`,
+              ? tr(
+                  `${nextRenewal.name} ตัดรอบวันนี้`,
+                  `${nextRenewal.name} renews today`,
+                  `${nextRenewal.name} 今日续费`
+                )
+              : tr(
+                  `${nextRenewal.name} ตัดรอบใน ${nextRenewal.daysUntil} วัน`,
+                  `${nextRenewal.name} renews in ${nextRenewal.daysUntil}d`,
+                  `${nextRenewal.name} 将于 ${nextRenewal.daysUntil} 天后续费`
+                ),
           tone: 'sky',
           href: subtrackApp?.url || null,
           external: true,
@@ -740,7 +822,7 @@ export function HubDashboardClient({
     }
 
     return items;
-  }, [widgets, gunkeyApp?.url, subtrackApp?.url]);
+  }, [widgets, gunkeyApp?.url, subtrackApp?.url, tr]);
 
   const filterCounts = useMemo(
     () => ({
@@ -756,26 +838,42 @@ export function HubDashboardClient({
       if (widgets.condoLoan.status === 'ready' && widgets.condoLoan.condoName) {
         return widgets.condoLoan.condoName;
       }
-      return 'ติดตามการผ่อนคอนโดและดอกเบี้ย';
+      return tr(
+        'ติดตามการผ่อนคอนโดและดอกเบี้ย',
+        'Track condo mortgage & interest',
+        '追踪公寓房贷与利息'
+      );
     }
     if (widgetKey === 'gunkey') {
       if (widgets.gunkey.status === 'ready') {
+        const displayName =
+          widgets.gunkey.condoName === 'คอนโดของคุณ'
+            ? tr('คอนโดของคุณ', 'Your Condo', '您的公寓')
+            : widgets.gunkey.condoName;
         return widgets.gunkey.roomNumber
-          ? `${widgets.gunkey.condoName} · ห้อง ${widgets.gunkey.roomNumber}`
-          : widgets.gunkey.condoName;
+          ? tr(
+              `${displayName} · ห้อง ${widgets.gunkey.roomNumber}`,
+              `${displayName} · Room ${widgets.gunkey.roomNumber}`,
+              `${displayName} · ${widgets.gunkey.roomNumber}室`
+            )
+          : displayName;
       }
-      return 'จัดการคอนโดปล่อยเช่า';
+      return tr('จัดการคอนโดปล่อยเช่า', 'Rental condo management', '出租公寓管理');
     }
     if (widgetKey === 'subtrack') {
-      return 'ค่าสมาชิกรายเดือน & ตี้หาร';
+      return tr(
+        'ค่าสมาชิกรายเดือน & ตี้หาร',
+        'Monthly subscriptions & splits',
+        '月度订阅与拼车分摊'
+      );
     }
     if (widgetKey === 'notes') {
-      return 'สมุดโน้ตส่วนตัว';
+      return tr('สมุดโน้ตส่วนตัว', 'Personal quick notes', '个人快捷记事本');
     }
     if (app.kind === 'external') {
-      return getFriendlyExternalHost(app.url);
+      return getFriendlyExternalHost(app.url, locale);
     }
-    return 'แอปใน MyHub';
+    return tr('แอปใน MyHub', 'Built-in MyHub app', 'MyHub 内置应用');
   };
 
   const renderCardBody = (app: HubApp, widgetKey: LiveWidgetKey | null) => {
@@ -784,7 +882,7 @@ export function HubDashboardClient({
       if (c.status !== 'ready') {
         return (
           <p className="mt-5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            {c.message ?? 'เปิดเพื่อเริ่มติดตามการผ่อนคอนโด'}
+            {getLocalizedWidgetStatusMessage('condoLoan', c.status, locale, c.message)}
           </p>
         );
       }
@@ -801,8 +899,12 @@ export function HubDashboardClient({
               <div className="min-w-0">
                 <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                   {(c.accountsCount ?? 1) > 1
-                    ? `เงินต้นคงเหลือรวม (${c.accountsCount} บัญชี)`
-                    : 'เงินต้นคงเหลือ'}
+                    ? tr(
+                        `เงินต้นคงเหลือรวม (${c.accountsCount} บัญชี)`,
+                        `Total Remaining Principal (${c.accountsCount} accounts)`,
+                        `剩余本金合计（${c.accountsCount} 个账户）`
+                      )
+                    : tr('เงินต้นคงเหลือ', 'Remaining Principal', '剩余本金')}
                 </div>
                 <div className="mt-1 flex items-baseline gap-2">
                   <AnimatedNumber
@@ -823,7 +925,11 @@ export function HubDashboardClient({
               aria-valuenow={Math.round(c.payoffProgressPercent)}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-label="ความคืบหน้าการตัดเงินต้นคอนโด"
+              aria-label={tr(
+                'ความคืบหน้าการตัดเงินต้นคอนโด',
+                'Condo loan principal payoff progress',
+                '公寓房贷本金偿还进度'
+              )}
               className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"
             >
               <div
@@ -832,14 +938,28 @@ export function HubDashboardClient({
               />
             </div>
             <div className="mt-1.5 flex items-center justify-between text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-              <span>ชำระแล้ว {c.paidInstallmentsCount} งวด</span>
-              <span>เหลือ {c.remainingInstallmentsCount} งวด</span>
+              <span>
+                {tr(
+                  `ชำระแล้ว ${c.paidInstallmentsCount} งวด`,
+                  `Paid ${c.paidInstallmentsCount}`,
+                  `已还 ${c.paidInstallmentsCount} 期`
+                )}
+              </span>
+              <span>
+                {tr(
+                  `เหลือ ${c.remainingInstallmentsCount} งวด`,
+                  `${c.remainingInstallmentsCount} left`,
+                  `剩余 ${c.remainingInstallmentsCount} 期`
+                )}
+              </span>
             </div>
           </div>
 
           <div className="grid grid-cols-3 gap-3 border-t border-slate-100 pt-3.5 text-xs dark:border-slate-800/80">
             <div className="min-w-0">
-              <div className="text-[11px] text-slate-400 dark:text-slate-500">งวดถัดไป</div>
+              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                {tr('งวดถัดไป', 'Next Due', '下期还款')}
+              </div>
               <div
                 className={`mt-0.5 truncate font-semibold tabular-nums ${
                   c.overdueCount > 0
@@ -849,15 +969,23 @@ export function HubDashboardClient({
               >
                 {c.nextDueDate
                   ? c.overdueCount > 0
-                    ? `เลย ${c.overdueCount} งวด`
-                    : formatThaiDate(c.nextDueDate)
-                  : 'ผ่อนครบแล้ว'}
+                    ? tr(
+                        `เลย ${c.overdueCount} งวด`,
+                        `${c.overdueCount} overdue`,
+                        `逾期 ${c.overdueCount} 期`
+                      )
+                    : formatThaiDate(c.nextDueDate, locale)
+                  : tr('ผ่อนครบแล้ว', 'Paid off', '已还清')}
               </div>
             </div>
 
             <div className="min-w-0">
               <div className="text-[11px] text-slate-400 dark:text-slate-500">
-                รีไฟแนนซ์ {formatMilestoneLabel(c.refinanceMilestoneMonths)}
+                {tr(
+                  `รีไฟแนนซ์ ${formatMilestoneLabel(c.refinanceMilestoneMonths, locale)}`,
+                  `Refinance ${formatMilestoneLabel(c.refinanceMilestoneMonths, locale)}`,
+                  `${formatMilestoneLabel(c.refinanceMilestoneMonths, locale)}转贷`
+                )}
               </div>
               <div
                 className={`mt-0.5 truncate font-semibold tabular-nums ${
@@ -871,8 +999,12 @@ export function HubDashboardClient({
                 {c.refinanceDaysRemaining === null
                   ? '—'
                   : c.refinanceDaysRemaining <= 0
-                    ? 'ถึงกำหนดแล้ว'
-                    : `อีก ${c.refinanceDaysRemaining} วัน`}
+                    ? tr('ถึงกำหนดแล้ว', 'Due now', '已到期')
+                    : tr(
+                        `อีก ${c.refinanceDaysRemaining} วัน`,
+                        `In ${c.refinanceDaysRemaining}d`,
+                        `${c.refinanceDaysRemaining} 天后`
+                      )}
               </div>
             </div>
 
@@ -880,7 +1012,7 @@ export function HubDashboardClient({
               {showBenefit ? (
                 <>
                   <div className="truncate text-[11px] text-teal-600 dark:text-teal-400">
-                    จ่ายเอง/เดือน
+                    {tr('จ่ายเอง/เดือน', 'Out-of-pocket/mo', '月均自付')}
                   </div>
                   <div className="privacy-sensitive mt-0.5 truncate font-semibold tabular-nums text-slate-800 dark:text-slate-200">
                     ฿{formatThb(c.monthlyOutOfPocket ?? 0)}
@@ -889,7 +1021,7 @@ export function HubDashboardClient({
               ) : (
                 <>
                   <div className="truncate text-[11px] text-slate-400 dark:text-slate-500">
-                    ประหยัดดอกเบี้ย
+                    {tr('ประหยัดดอกเบี้ย', 'Interest Saved', '节省利息')}
                   </div>
                   <div className="privacy-sensitive mt-0.5 truncate font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
                     ฿{formatThb(c.estimatedInterestSaved)}
@@ -907,7 +1039,7 @@ export function HubDashboardClient({
       if (s.status !== 'ready') {
         return (
           <p className="mt-5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            {s.message ?? 'ติดตามค่าสมาชิกรายเดือนและวันตัดรอบ'}
+            {getLocalizedWidgetStatusMessage('subtrack', s.status, locale, s.message)}
           </p>
         );
       }
@@ -928,7 +1060,7 @@ export function HubDashboardClient({
             <div className="flex items-baseline justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  ยอดเฉลี่ยสุทธิต่อเดือน
+                  {tr('ยอดเฉลี่ยสุทธิต่อเดือน', 'Net Monthly Average', '月均净支出')}
                 </div>
                 <div className="mt-1 flex items-baseline gap-1.5">
                   <AnimatedNumber
@@ -937,11 +1069,13 @@ export function HubDashboardClient({
                     format={(v) => formatThb(Math.round(v))}
                     className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-slate-50"
                   />
-                  <span className="text-xs font-medium text-slate-400">/เดือน</span>
+                  <span className="text-xs font-medium text-slate-400">
+                    {tr('/เดือน', '/mo', '/月')}
+                  </span>
                 </div>
               </div>
               <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold tabular-nums text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                {s.activeCount} บริการ
+                {tr(`${s.activeCount} บริการ`, `${s.activeCount} active`, `${s.activeCount} 项订阅`)}
               </span>
             </div>
 
@@ -961,9 +1095,21 @@ export function HubDashboardClient({
                 </div>
                 <div className="mt-1.5 flex items-center justify-between text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
                   <span>
-                    {isOverBudget ? 'เกินงบที่ตั้งไว้' : `ใช้ไป ${budgetPercent}% ของงบ`}
+                    {isOverBudget
+                      ? tr('เกินงบที่ตั้งไว้', 'Over budget', '超出预算')
+                      : tr(
+                          `ใช้ไป ${budgetPercent}% ของงบ`,
+                          `${budgetPercent}% of budget`,
+                          `已用预算 ${budgetPercent}%`
+                        )}
                   </span>
-                  <span className="privacy-sensitive">งบ ฿{formatThb(s.monthlyBudgetThb)}</span>
+                  <span className="privacy-sensitive">
+                    {tr(
+                      `งบ ฿${formatThb(s.monthlyBudgetThb)}`,
+                      `Budget ฿${formatThb(s.monthlyBudgetThb)}`,
+                      `预算 ฿${formatThb(s.monthlyBudgetThb)}`
+                    )}
+                  </span>
                 </div>
               </div>
             )}
@@ -971,7 +1117,9 @@ export function HubDashboardClient({
 
           <div className="grid grid-cols-2 gap-3 border-t border-slate-100 pt-3.5 text-xs dark:border-slate-800/80">
             <div className="min-w-0">
-              <div className="text-[11px] text-slate-400 dark:text-slate-500">ตี้หารค้างจ่าย</div>
+              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                {tr('ตี้หารค้างจ่าย', 'Unpaid Shares', '待收分摊')}
+              </div>
               <div
                 className={`mt-0.5 truncate font-semibold tabular-nums ${
                   s.unpaidMembersCount > 0
@@ -979,16 +1127,28 @@ export function HubDashboardClient({
                     : 'text-emerald-600 dark:text-emerald-400'
                 }`}
               >
-                {s.unpaidMembersCount > 0 ? `${s.unpaidMembersCount} คน` : 'ครบทุกคน'}
+                {s.unpaidMembersCount > 0
+                  ? tr(
+                      `${s.unpaidMembersCount} คน`,
+                      `${s.unpaidMembersCount} member${s.unpaidMembersCount > 1 ? 's' : ''}`,
+                      `${s.unpaidMembersCount} 人`
+                    )
+                  : tr('ครบทุกคน', 'All paid', '全部已付')}
               </div>
             </div>
 
             <div className="min-w-0">
-              <div className="text-[11px] text-slate-400 dark:text-slate-500">ตัดรอบใน 7 วัน</div>
+              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                {tr('ตัดรอบใน 7 วัน', 'Due in 7 Days', '7天内续费')}
+              </div>
               <div className="mt-0.5 truncate font-semibold text-slate-800 dark:text-slate-200">
                 {nextRenewal
-                  ? `${nextRenewal.name} (${nextRenewal.daysUntil === 0 ? 'วันนี้' : `${nextRenewal.daysUntil} วัน`})`
-                  : 'ไม่มีรายการ'}
+                  ? `${nextRenewal.name} (${
+                      nextRenewal.daysUntil === 0
+                        ? tr('วันนี้', 'Today', '今天')
+                        : tr(`${nextRenewal.daysUntil} วัน`, `${nextRenewal.daysUntil}d`, `${nextRenewal.daysUntil}天`)
+                    })`
+                  : tr('ไม่มีรายการ', 'None', '暂无')}
               </div>
             </div>
           </div>
@@ -1001,7 +1161,7 @@ export function HubDashboardClient({
       if (g.status !== 'ready') {
         return (
           <p className="mt-5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            {g.message ?? 'จัดการคอนโดปล่อยเช่า สัญญาเช่า และใบแจ้งหนี้'}
+            {getLocalizedWidgetStatusMessage('gunkey', g.status, locale, g.message)}
           </p>
         );
       }
@@ -1015,7 +1175,11 @@ export function HubDashboardClient({
               {hasUnpaid ? (
                 <>
                   <div className="text-xs font-medium text-rose-600 dark:text-rose-400">
-                    บิลค้างชำระ ({g.unpaidInvoicesCount} บิล)
+                    {tr(
+                      `บิลค้างชำระ (${g.unpaidInvoicesCount} บิล)`,
+                      `Unpaid Invoices (${g.unpaidInvoicesCount})`,
+                      `待缴账单（${g.unpaidInvoicesCount} 张）`
+                    )}
                   </div>
                   <div className="mt-1">
                     <AnimatedNumber
@@ -1029,7 +1193,11 @@ export function HubDashboardClient({
               ) : g.activeTenantName ? (
                 <>
                   <div className="truncate text-xs font-medium text-slate-500 dark:text-slate-400">
-                    ค่าเช่า · ผู้เช่า {g.activeTenantName}
+                    {tr(
+                      `ค่าเช่า · ผู้เช่า ${g.activeTenantName}`,
+                      `Rent · Tenant ${g.activeTenantName}`,
+                      `月租 · 租客 ${g.activeTenantName}`
+                    )}
                   </div>
                   <div className="mt-1 flex items-baseline gap-1.5">
                     <AnimatedNumber
@@ -1038,16 +1206,18 @@ export function HubDashboardClient({
                       format={(v) => formatThb(Math.round(v))}
                       className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-slate-50"
                     />
-                    <span className="text-xs font-medium text-slate-400">/เดือน</span>
+                    <span className="text-xs font-medium text-slate-400">
+                      {tr('/เดือน', '/mo', '/月')}
+                    </span>
                   </div>
                 </>
               ) : (
                 <>
                   <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    สถานะห้องปล่อยเช่า
+                    {tr('สถานะห้องปล่อยเช่า', 'Rental Status', '出租状态')}
                   </div>
                   <div className="mt-1 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-                    ห้องว่าง
+                    {tr('ห้องว่าง', 'Vacant', '空置')}
                   </div>
                 </>
               )}
@@ -1066,17 +1236,19 @@ export function HubDashboardClient({
             >
               {hasUnpaid
                 ? g.overdueInvoicesCount > 0
-                  ? 'เกินกำหนด'
-                  : 'รอชำระ'
+                  ? tr('เกินกำหนด', 'Overdue', '已逾期')
+                  : tr('รอชำระ', 'Pending', '待支付')
                 : g.activeTenantName
-                  ? 'ชำระครบแล้ว'
-                  : 'พร้อมเช่า'}
+                  ? tr('ชำระครบแล้ว', 'All Paid', '已结清')
+                  : tr('พร้อมเช่า', 'Available', '可出租')}
             </span>
           </div>
 
           <div className="grid grid-cols-3 gap-3 border-t border-slate-100 pt-3.5 text-xs dark:border-slate-800/80">
             <div className="min-w-0">
-              <div className="text-[11px] text-slate-400 dark:text-slate-500">สัญญาเช่า</div>
+              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                {tr('สัญญาเช่า', 'Lease', '租约')}
+              </div>
               <div
                 className={`mt-0.5 truncate font-semibold tabular-nums ${
                   g.leaseDaysRemaining !== null && g.leaseDaysRemaining <= 30
@@ -1087,13 +1259,19 @@ export function HubDashboardClient({
                 {g.leaseDaysRemaining === null
                   ? '—'
                   : g.leaseDaysRemaining <= 0
-                    ? 'ครบกำหนดแล้ว'
-                    : `เหลือ ${g.leaseDaysRemaining} วัน`}
+                    ? tr('ครบกำหนดแล้ว', 'Expired', '已到期')
+                    : tr(
+                        `เหลือ ${g.leaseDaysRemaining} วัน`,
+                        `${g.leaseDaysRemaining}d left`,
+                        `剩 ${g.leaseDaysRemaining} 天`
+                      )}
               </div>
             </div>
 
             <div className="min-w-0">
-              <div className="text-[11px] text-slate-400 dark:text-slate-500">งานแจ้งซ่อม</div>
+              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                {tr('งานแจ้งซ่อม', 'Maintenance', '维修工单')}
+              </div>
               <div
                 className={`mt-0.5 truncate font-semibold tabular-nums ${
                   g.openMaintenanceCount > 0
@@ -1101,14 +1279,28 @@ export function HubDashboardClient({
                     : 'text-slate-800 dark:text-slate-200'
                 }`}
               >
-                {g.openMaintenanceCount > 0 ? `${g.openMaintenanceCount} รายการ` : 'ไม่มีค้าง'}
+                {g.openMaintenanceCount > 0
+                  ? tr(
+                      `${g.openMaintenanceCount} รายการ`,
+                      `${g.openMaintenanceCount} open`,
+                      `${g.openMaintenanceCount} 项`
+                    )
+                  : tr('ไม่มีค้าง', 'None', '无待办')}
               </div>
             </div>
 
             <div className="min-w-0">
-              <div className="text-[11px] text-slate-400 dark:text-slate-500">เตือนใน 7 วัน</div>
+              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                {tr('เตือนใน 7 วัน', 'Alerts (7d)', '7天内提醒')}
+              </div>
               <div className="mt-0.5 truncate font-semibold tabular-nums text-slate-800 dark:text-slate-200">
-                {g.upcomingRemindersCount > 0 ? `${g.upcomingRemindersCount} รายการ` : 'ไม่มี'}
+                {g.upcomingRemindersCount > 0
+                  ? tr(
+                      `${g.upcomingRemindersCount} รายการ`,
+                      `${g.upcomingRemindersCount} alert${g.upcomingRemindersCount > 1 ? 's' : ''}`,
+                      `${g.upcomingRemindersCount} 项`
+                    )
+                  : tr('ไม่มี', 'None', '无')}
               </div>
             </div>
           </div>
@@ -1121,7 +1313,7 @@ export function HubDashboardClient({
       if (n.status !== 'ready') {
         return (
           <p className="mt-5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            {n.message ?? 'เปิดเพื่อจดไอเดียและบันทึกด่วนส่วนตัว'}
+            {getLocalizedWidgetStatusMessage('notes', n.status, locale, n.message)}
           </p>
         );
       }
@@ -1131,7 +1323,7 @@ export function HubDashboardClient({
           <div className="flex items-baseline justify-between gap-3">
             <div>
               <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                โน้ตที่บันทึกไว้
+                {tr('โน้ตที่บันทึกไว้', 'Saved Notes', '已保存笔记')}
               </div>
               <div className="mt-1 flex items-baseline gap-1.5">
                 <AnimatedNumber
@@ -1139,23 +1331,32 @@ export function HubDashboardClient({
                   format={(v) => String(Math.round(v))}
                   className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-slate-50"
                 />
-                <span className="text-xs font-medium text-slate-400">รายการ</span>
+                <span className="text-xs font-medium text-slate-400">
+                  {tr('รายการ', 'notes', '条')}
+                </span>
               </div>
             </div>
 
             {n.pinnedCount > 0 && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold tabular-nums text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
                 <Pin className="h-3 w-3" />
-                ปักหมุด {n.pinnedCount}
+                {tr(`ปักหมุด ${n.pinnedCount}`, `${n.pinnedCount} pinned`, `已置顶 ${n.pinnedCount}`)}
               </span>
             )}
           </div>
 
           <div className="border-t border-slate-100 pt-3.5 dark:border-slate-800/80">
             <div className="border-l-2 border-amber-400/80 pl-3">
-              <div className="text-[11px] text-slate-400 dark:text-slate-500">ล่าสุด</div>
+              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                {tr('ล่าสุด', 'Latest', '最新')}
+              </div>
               <div className="mt-0.5 line-clamp-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                {n.latestTitle ?? 'ยังไม่มีโน้ต — กดเพื่อเริ่มจดโน้ตแรก'}
+                {n.latestTitle ??
+                  tr(
+                    'ยังไม่มีโน้ต — กดเพื่อเริ่มจดโน้ตแรก',
+                    'No notes yet — click to write your first note',
+                    '暂无笔记 — 点击写下第一条'
+                  )}
               </div>
             </div>
           </div>
@@ -1165,7 +1366,8 @@ export function HubDashboardClient({
 
     return (
       <p className="mt-4 flex-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-        {app.description || 'คลิกเพื่อเปิดใช้งานแอปนี้'}
+        {getLocalizedAppDescription(app, locale) ||
+          tr('คลิกเพื่อเปิดใช้งานแอปนี้', 'Click to open this app', '点击打开此应用')}
       </p>
     );
   };
@@ -1178,9 +1380,16 @@ export function HubDashboardClient({
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <div>
-              <span className="font-semibold">กำลังใช้งานโหมดทดลอง</span>
+              <span className="font-semibold">
+                {tr('กำลังใช้งานโหมดทดลอง', 'Preview Mode Active', '当前为预览模式')}
+              </span>
               <span className="text-amber-800/90 dark:text-amber-200/80">
-                {' '}— ข้อมูลจะบันทึกชั่วคราวบนอุปกรณ์นี้ เชื่อมต่อบัญชีเพื่อซิงก์ข้อมูลจริงข้ามทุกอุปกรณ์
+                {' '}—{' '}
+                {tr(
+                  'ข้อมูลจะบันทึกชั่วคราวบนอุปกรณ์นี้ เชื่อมต่อบัญชีเพื่อซิงก์ข้อมูลจริงข้ามทุกอุปกรณ์',
+                  'Data is stored locally on this device. Connect your account to sync across all devices.',
+                  '数据仅暂存于当前设备，连接账号即可多端云同步。'
+                )}
               </span>
             </div>
           </div>
@@ -1189,7 +1398,7 @@ export function HubDashboardClient({
             className="btn-interactive inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-amber-700"
           >
             <Settings className="h-3.5 w-3.5" />
-            ตั้งค่าการเชื่อมต่อ
+            {tr('ตั้งค่าการเชื่อมต่อ', 'Setup Connection', '配置连接')}
           </Link>
         </div>
       )}
@@ -1206,8 +1415,13 @@ export function HubDashboardClient({
             {headerMeta.greeting}
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            รวม {activeApps.length} แอปของคุณไว้หน้าเดียว · อัปเดตล่าสุด{' '}
-            <span className="tabular-nums">{headerMeta.timeLabel}</span> น.
+            {tr(
+              `รวม ${activeApps.length} แอปของคุณไว้หน้าเดียว · อัปเดตล่าสุด `,
+              `${activeApps.length} apps in one dashboard · Updated `,
+              `共汇总 ${activeApps.length} 个应用 · 最近更新 `
+            )}
+            <span className="tabular-nums">{headerMeta.timeLabel}</span>
+            {tr(' น.', '', '')}
           </p>
         </div>
 
@@ -1220,7 +1434,9 @@ export function HubDashboardClient({
             className="btn-interactive inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-3.5 text-xs font-semibold text-slate-700 shadow-2xs hover:border-slate-300 hover:bg-white disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-200 dark:hover:border-slate-600"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshingWidgets ? 'animate-spin' : ''}`} />
-            {refreshingWidgets ? 'กำลังอัปเดต...' : 'รีเฟรช'}
+            {refreshingWidgets
+              ? tr('กำลังอัปเดต...', 'Refreshing...', '刷新中...')
+              : tr('รีเฟรช', 'Refresh', '刷新')}
           </button>
           <button
             type="button"
@@ -1229,14 +1445,17 @@ export function HubDashboardClient({
             className="btn-interactive inline-flex h-9 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
           >
             <Plus className="h-4 w-4" />
-            เพิ่มแอป
+            {tr('เพิ่มแอป', 'Add App', '添加应用')}
           </button>
         </div>
       </section>
 
       {/* Contextual Attention Strip (rendered only when there are actionable items) */}
       {attentionItems.length > 0 && (
-        <section aria-label="รายการที่ควรติดตาม" className="flex flex-wrap items-center gap-2">
+        <section
+          aria-label={tr('รายการที่ควรติดตาม', 'Items needing attention', '需要关注的事项')}
+          className="flex flex-wrap items-center gap-2"
+        >
           {attentionItems.map((item) => {
             const toneClass =
               item.tone === 'rose'
@@ -1301,14 +1520,14 @@ export function HubDashboardClient({
       <section className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-            พื้นที่ทำงานของคุณ
+            {tr('พื้นที่ทำงานของคุณ', 'Your Workspace', '我的工作台')}
           </h2>
           <div className="inline-flex w-fit items-center gap-1 rounded-xl border border-slate-200/70 bg-slate-100/80 p-1 text-xs font-semibold dark:border-slate-800 dark:bg-slate-900/80">
             {(
               [
-                { id: 'all', label: `ทั้งหมด (${filterCounts.all})` },
-                { id: 'internal', label: `ใน MyHub (${filterCounts.internal})` },
-                { id: 'external', label: `เว็บภายนอก (${filterCounts.external})` },
+                { id: 'all', label: tr(`ทั้งหมด (${filterCounts.all})`, `All (${filterCounts.all})`, `全部 (${filterCounts.all})`) },
+                { id: 'internal', label: tr(`ใน MyHub (${filterCounts.internal})`, `Internal (${filterCounts.internal})`, `内置应用 (${filterCounts.internal})`) },
+                { id: 'external', label: tr(`เว็บภายนอก (${filterCounts.external})`, `External (${filterCounts.external})`, `外部应用 (${filterCounts.external})`) },
               ] as Array<{ id: FilterMode; label: string }>
             ).map((tab) => (
               <button
@@ -1352,7 +1571,7 @@ export function HubDashboardClient({
                 {app.kind === 'internal' ? (
                   <Link
                     href={app.url || '/'}
-                    aria-label={`เปิด ${app.name}`}
+                    aria-label={tr(`เปิด ${app.name}`, `Open ${app.name}`, `打开 ${app.name}`)}
                     className="absolute inset-0 z-10 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 dark:focus-visible:ring-slate-200"
                   />
                 ) : hasUrl ? (
@@ -1360,14 +1579,22 @@ export function HubDashboardClient({
                     href={app.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    aria-label={`เปิด ${app.name} ในแท็บใหม่`}
+                    aria-label={tr(
+                      `เปิด ${app.name} ในแท็บใหม่`,
+                      `Open ${app.name} in a new tab`,
+                      `在新标签页打开 ${app.name}`
+                    )}
                     className="absolute inset-0 z-10 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 dark:focus-visible:ring-slate-200"
                   />
                 ) : (
                   <button
                     type="button"
                     onClick={() => openEditModal(app)}
-                    aria-label={`ตั้งค่าลิงก์สำหรับ ${app.name}`}
+                    aria-label={tr(
+                      `ตั้งค่าลิงก์สำหรับ ${app.name}`,
+                      `Configure URL for ${app.name}`,
+                      `配置 ${app.name} 的链接`
+                    )}
                     className="absolute inset-0 z-10 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 dark:focus-visible:ring-slate-200"
                   />
                 )}
@@ -1389,7 +1616,7 @@ export function HubDashboardClient({
                         {hasMixedPinState && app.isPinned && (
                           <Pin
                             className="h-3 w-3 shrink-0 text-slate-400"
-                            aria-label="ปักหมุดไว้"
+                            aria-label={tr('ปักหมุดไว้', 'Pinned', '已置顶')}
                           />
                         )}
                       </div>
@@ -1403,7 +1630,7 @@ export function HubDashboardClient({
                   <div className="relative z-20 flex shrink-0 items-center gap-1">
                     {!hasUrl && app.kind === 'external' ? (
                       <span className="rounded-lg border border-dashed border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                        ตั้งค่าลิงก์
+                        {tr('ตั้งค่าลิงก์', 'Set URL', '设置链接')}
                       </span>
                     ) : (
                       <span
@@ -1425,7 +1652,7 @@ export function HubDashboardClient({
                           e.stopPropagation();
                           setOpenMenuAppId((curr) => (curr === app.id ? null : app.id));
                         }}
-                        aria-label={`ตัวเลือกสำหรับ ${app.name}`}
+                        aria-label={tr(`ตัวเลือกสำหรับ ${app.name}`, `Options for ${app.name}`, `${app.name} 的选项`)}
                         aria-expanded={isMenuOpen}
                         aria-haspopup="menu"
                         className={`btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 ${
@@ -1449,7 +1676,9 @@ export function HubDashboardClient({
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                           >
                             <Pin className="h-3.5 w-3.5 text-slate-400" />
-                            {app.isPinned ? 'เลิกปักหมุด' : 'ปักหมุดไว้บนสุด'}
+                            {app.isPinned
+                              ? tr('เลิกปักหมุด', 'Unpin', '取消置顶')
+                              : tr('ปักหมุดไว้บนสุด', 'Pin to top', '置顶显示')}
                           </button>
                           <button
                             type="button"
@@ -1458,7 +1687,7 @@ export function HubDashboardClient({
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                           >
                             <Pencil className="h-3.5 w-3.5 text-slate-400" />
-                            แก้ไขข้อมูลแอป
+                            {tr('แก้ไขข้อมูลแอป', 'Edit app', '编辑应用')}
                           </button>
                           <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
                           <button
@@ -1468,7 +1697,9 @@ export function HubDashboardClient({
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-rose-600 transition-colors hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
-                            {builtInInternal ? 'ซ่อนจากหน้าแรก' : 'ลบแอป'}
+                            {builtInInternal
+                              ? tr('ซ่อนจากหน้าแรก', 'Hide from home', '从首页隐藏')
+                              : tr('ลบแอป', 'Delete app', '删除应用')}
                           </button>
                         </div>
                       )}
@@ -1495,10 +1726,14 @@ export function HubDashboardClient({
             </span>
             <div>
               <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                เพิ่มแอปหรือทางลัดใหม่
+                {tr('เพิ่มแอปหรือทางลัดใหม่', 'Add a new app or shortcut', '添加新应用或快捷方式')}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                เชื่อมต่อเว็บแอปภายนอกหรือเพิ่มหน้าเครื่องมือใหม่เข้าพื้นที่ทำงานของคุณ
+                {tr(
+                  'เชื่อมต่อเว็บแอปภายนอกหรือเพิ่มหน้าเครื่องมือใหม่เข้าพื้นที่ทำงานของคุณ',
+                  'Link an external web app or register a new internal tool in your workspace.',
+                  '连接外部 Web 应用或在工作台中添加新的内部工具。'
+                )}
               </div>
             </div>
           </div>
@@ -1527,12 +1762,14 @@ export function HubDashboardClient({
                 id="hub-app-modal-title"
                 className="text-lg font-bold text-slate-900 dark:text-slate-100"
               >
-                {editingApp ? `แก้ไข ${editingApp.name}` : 'เพิ่มแอปใหม่เข้า MyHub'}
+                {editingApp
+                  ? tr(`แก้ไข ${editingApp.name}`, `Edit ${editingApp.name}`, `编辑 ${editingApp.name}`)
+                  : tr('เพิ่มแอปใหม่เข้า MyHub', 'Add New App to MyHub', '向 MyHub 添加新应用')}
               </h3>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                aria-label="ปิดหน้าต่าง"
+                aria-label={tr('ปิดหน้าต่าง', 'Close dialog', '关闭对话框')}
                 className="btn-interactive rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
               >
                 <X className="h-5 w-5" />
@@ -1553,7 +1790,7 @@ export function HubDashboardClient({
                       : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                   }`}
                 >
-                  แอปใน MyHub
+                  {tr('แอปใน MyHub', 'Internal App', '内置应用')}
                 </button>
                 <button
                   type="button"
@@ -1567,33 +1804,33 @@ export function HubDashboardClient({
                       : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                   }`}
                 >
-                  เว็บภายนอก
+                  {tr('เว็บภายนอก', 'External Web App', '外部应用')}
                 </button>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    ชื่อแอป *
+                    {tr('ชื่อแอป *', 'App Name *', '应用名称 *')}
                   </label>
                   <input
                     type="text"
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="เช่น Finance Tracker"
+                    placeholder={tr('เช่น Finance Tracker', 'e.g. Finance Tracker', '例如 Finance Tracker')}
                     className="input-smooth w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-500 dark:focus:ring-slate-700/50"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    ชื่อ Schema (ถ้ามี)
+                    {tr('ชื่อ Schema (ถ้ามี)', 'Schema Name (optional)', 'Schema 名称（可选）')}
                   </label>
                   <input
                     type="text"
                     value={schemaName}
                     onChange={(e) => setSchemaName(e.target.value)}
-                    placeholder="เช่น finance"
+                    placeholder={tr('เช่น finance', 'e.g. finance', '例如 finance')}
                     className="input-smooth w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-500 dark:focus:ring-slate-700/50"
                   />
                 </div>
@@ -1601,7 +1838,9 @@ export function HubDashboardClient({
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  {kind === 'internal' ? 'เส้นทางในแอป *' : 'ลิงก์เว็บแอป (เว้นว่างไว้ก่อนได้)'}
+                  {kind === 'internal'
+                    ? tr('เส้นทางในแอป *', 'Internal Route *', '内部路由路径 *')
+                    : tr('ลิงก์เว็บแอป (เว้นว่างไว้ก่อนได้)', 'Web App URL (optional)', '应用链接（可先留空）')}
                 </label>
                 <input
                   type="text"
@@ -1619,13 +1858,13 @@ export function HubDashboardClient({
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  คำอธิบายสั้นๆ
+                  {tr('คำอธิบายสั้นๆ', 'Short Description', '简短描述')}
                 </label>
                 <input
                   type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="สรุปหน้าที่ของแอปนี้"
+                  placeholder={tr('สรุปหน้าที่ของแอปนี้', 'Brief summary of what this app does', '简要说明该应用的用途')}
                   className="input-smooth w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-500 dark:focus:ring-slate-700/50"
                 />
               </div>
@@ -1633,7 +1872,7 @@ export function HubDashboardClient({
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    ไอคอน
+                    {tr('ไอคอน', 'Icon', '图标')}
                   </label>
                   <div className="flex flex-wrap gap-1.5">
                     {HUB_ICON_OPTIONS.map((iconKey) => (
@@ -1655,7 +1894,7 @@ export function HubDashboardClient({
 
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    สีประจำแอป
+                    {tr('สีประจำแอป', 'Accent Color', '主题色')}
                   </label>
                   <div className="flex flex-wrap gap-2">
                     {HUB_ACCENT_OPTIONS.map((color) => (
@@ -1669,7 +1908,7 @@ export function HubDashboardClient({
                             : 'opacity-80 hover:opacity-100'
                         }`}
                         style={{ backgroundColor: color }}
-                        aria-label={`เลือกสี ${color}`}
+                        aria-label={tr(`เลือกสี ${color}`, `Select color ${color}`, `选择颜色 ${color}`)}
                       />
                     ))}
                   </div>
@@ -1683,7 +1922,7 @@ export function HubDashboardClient({
                   onChange={(e) => setIsPinned(e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-500"
                 />
-                ปักหมุดไว้ด้านบนสุดของหน้าแรก
+                {tr('ปักหมุดไว้ด้านบนสุดของหน้าแรก', 'Pin to the top of the dashboard', '置顶显示在首页顶部')}
               </label>
 
               {formError && (
@@ -1698,14 +1937,14 @@ export function HubDashboardClient({
                   onClick={() => setModalOpen(false)}
                   className="btn-interactive rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  ยกเลิก
+                  {tr('ยกเลิก', 'Cancel', '取消')}
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
                   className="btn-interactive rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
                 >
-                  {saving ? 'กำลังบันทึก...' : 'บันทึก'}
+                  {saving ? tr('กำลังบันทึก...', 'Saving...', '保存中...') : tr('บันทึก', 'Save', '保存')}
                 </button>
               </div>
             </form>
@@ -1718,20 +1957,36 @@ export function HubDashboardClient({
         open={Boolean(pendingDeleteApp)}
         title={
           pendingDeleteApp && isBuiltInInternalApp(pendingDeleteApp)
-            ? `ซ่อน "${pendingDeleteApp.name}" จากหน้าแรก?`
-            : `ลบ "${pendingDeleteApp?.name ?? ''}" ออกจาก MyHub?`
+            ? tr(
+                `ซ่อน "${pendingDeleteApp.name}" จากหน้าแรก?`,
+                `Hide "${pendingDeleteApp.name}" from home?`,
+                `从首页隐藏“${pendingDeleteApp.name}”？`
+              )
+            : tr(
+                `ลบ "${pendingDeleteApp?.name ?? ''}" ออกจาก MyHub?`,
+                `Delete "${pendingDeleteApp?.name ?? ''}" from MyHub?`,
+                `从 MyHub 删除“${pendingDeleteApp?.name ?? ''}”？`
+              )
         }
         description={
           pendingDeleteApp && isBuiltInInternalApp(pendingDeleteApp)
-            ? 'แอปจะถูกซ่อนออกจากหน้าแรกชั่วคราว แต่ข้อมูลภายในแอปยังคงอยู่ครบถ้วน'
-            : 'รายการทางลัดแอปนี้จะถูกลบออกจากหน้าแรกของคุณ'
+            ? tr(
+                'แอปจะถูกซ่อนออกจากหน้าแรกชั่วคราว แต่ข้อมูลภายในแอปยังคงอยู่ครบถ้วน',
+                'The app will be hidden from the dashboard, but all data inside remains intact.',
+                '该应用将暂时从首页隐藏，但应用内数据会完整保留。'
+              )
+            : tr(
+                'รายการทางลัดแอปนี้จะถูกลบออกจากหน้าแรกของคุณ',
+                'This app shortcut will be removed from your dashboard.',
+                '此应用快捷方式将从首页移除。'
+              )
         }
         confirmLabel={
           pendingDeleteApp && isBuiltInInternalApp(pendingDeleteApp)
-            ? 'ซ่อนแอป'
-            : 'ลบแอป'
+            ? tr('ซ่อนแอป', 'Hide App', '隐藏应用')
+            : tr('ลบแอป', 'Delete App', '删除应用')
         }
-        cancelLabel="ยกเลิก"
+        cancelLabel={tr('ยกเลิก', 'Cancel', '取消')}
         tone={
           pendingDeleteApp && isBuiltInInternalApp(pendingDeleteApp)
             ? 'warning'

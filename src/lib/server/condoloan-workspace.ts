@@ -1,3 +1,4 @@
+import { trLocale, type Locale } from '../i18n/types.ts';
 import type { SchemaSupabaseClient } from '../supabase/client.ts';
 import {
   deserializeLoanWorkspaceRow,
@@ -26,7 +27,8 @@ export interface LoadedLoanWorkspace {
  */
 export async function fetchLoanWorkspaceRow(
   client: SchemaSupabaseClient,
-  userId: string
+  userId: string,
+  locale: Locale = 'th'
 ): Promise<LoadedLoanWorkspace> {
   const primary = await client
     .from('loan_workspaces')
@@ -52,7 +54,7 @@ export async function fetchLoanWorkspaceRow(
       revision: extractWorkspaceRevision(row) ?? 1,
       updatedAt: row.updated_at ? String(row.updated_at) : state?.updatedAt ?? null,
       schemaMode: 'metadata',
-      error: state ? null : 'ข้อมูลสินเชื่อที่บันทึกไว้ใน Supabase ไม่สมบูรณ์',
+      error: state ? null : trLocale(locale, 'ข้อมูลสินเชื่อที่บันทึกไว้ใน Supabase ไม่สมบูรณ์', 'Loan data saved in Supabase is incomplete or invalid.', '保存在 Supabase 中的房贷数据不完整或无效。'),
       tableReady: true,
     };
   }
@@ -82,7 +84,7 @@ export async function fetchLoanWorkspaceRow(
         revision: null,
         updatedAt: row.updated_at ? String(row.updated_at) : state?.updatedAt ?? null,
         schemaMode: 'legacy',
-        error: state ? null : 'ข้อมูลสินเชื่อที่บันทึกไว้ใน Supabase ไม่สมบูรณ์',
+        error: state ? null : trLocale(locale, 'ข้อมูลสินเชื่อที่บันทึกไว้ใน Supabase ไม่สมบูรณ์', 'Loan data saved in Supabase is incomplete or invalid.', '保存在 Supabase 中的房贷数据不完整或无效。'),
         tableReady: true,
       };
     }
@@ -139,12 +141,13 @@ export async function saveLoanWorkspaceWithLock(
   options: {
     expectedRevision: number | null;
     forceOverwrite?: boolean;
+    locale?: Locale;
   }
 ): Promise<SaveLoanWorkspaceResult> {
-  const { expectedRevision, forceOverwrite = false } = options;
+  const { expectedRevision, forceOverwrite = false, locale = 'th' } = options;
 
   if (forceOverwrite) {
-    const latest = await fetchLoanWorkspaceRow(client, userId);
+    const latest = await fetchLoanWorkspaceRow(client, userId, locale);
     if (!latest.tableReady && latest.error) {
       return { status: 'error', error: latest.error };
     }
@@ -203,7 +206,7 @@ export async function saveLoanWorkspaceWithLock(
 
     // PostgreSQL unique violation (23505) => another device created the workspace concurrently
     if (error && (error.code === '23505' || /duplicate key/i.test(error.message))) {
-      const remote = await fetchLoanWorkspaceRow(client, userId);
+      const remote = await fetchLoanWorkspaceRow(client, userId, locale);
       return {
         status: 'conflict',
         remoteState: remote.state,
@@ -214,7 +217,9 @@ export async function saveLoanWorkspaceWithLock(
 
     return {
       status: 'error',
-      error: error?.message ?? 'บันทึกข้อมูลสินเชื่อไม่สำเร็จ',
+      error:
+        error?.message ??
+        trLocale(locale, 'บันทึกข้อมูลสินเชื่อไม่สำเร็จ', 'Failed to save loan data.', '保存房贷数据失败。'),
     };
   }
 
@@ -243,12 +248,13 @@ export async function saveLoanWorkspaceWithLock(
 
   if (!data) {
     // Either another device already bumped `revision`, or the row was deleted remotely.
-    const remote = await fetchLoanWorkspaceRow(client, userId);
+    const remote = await fetchLoanWorkspaceRow(client, userId, locale);
     if (remote.tableReady && remote.state === null && remote.revision === null) {
       // Row does not exist on server; insert fresh with revision 1
       return saveLoanWorkspaceWithLock(client, userId, state, {
         expectedRevision: null,
         forceOverwrite: false,
+        locale,
       });
     }
     return {

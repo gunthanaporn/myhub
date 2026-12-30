@@ -7,11 +7,14 @@ import {
   ArrowLeft,
   CheckCircle2,
   Database,
+  Languages,
   RefreshCw,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
 
+import { useLanguage } from './LanguageProvider';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import { PwaPushCard } from './PwaPushCard';
 import { Reveal } from './ui/MotionPrimitives';
 
@@ -56,6 +59,7 @@ export function SettingsClient({
   gunkeyUrl,
   subtrackUrl,
 }: SettingsClientProps) {
+  const { tr } = useLanguage();
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<HealthResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -71,7 +75,11 @@ export function SettingsClient({
       const data = (await res.json()) as HealthResponse;
       setResult(data);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'ตรวจสอบสถานะไม่สำเร็จ');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : tr('ตรวจสอบสถานะไม่สำเร็จ', 'Failed to check system status', '检查系统状态失败')
+      );
     } finally {
       setLoading(false);
     }
@@ -85,15 +93,47 @@ export function SettingsClient({
           className="group inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 transition-colors hover:text-indigo-700 dark:text-indigo-400"
         >
           <ArrowLeft className="h-3.5 w-3.5 transition-transform duration-150 group-hover:-translate-x-0.5" />
-          กลับหน้า MyHub
+          {tr('กลับหน้า MyHub', 'Back to MyHub', '返回 MyHub')}
         </Link>
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-          ตั้งค่า &amp; ตรวจสอบ Supabase กลาง
+          {tr(
+            'ตั้งค่า & ตรวจสอบ Supabase กลาง',
+            'Settings & Central Supabase Diagnostics',
+            '设置与中心 Supabase 诊断'
+          )}
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          เช็กการเชื่อมต่อทั้ง 4 Schema (`{hubSchema}`, `{gunkeySchema}`, `{subtrackSchema}`, `{condoloanSchema}`), ติดตั้งแอป PWA และเปิดการแจ้งเตือน
+          {tr(
+            `เช็กการเชื่อมต่อทั้ง 4 Schema (\`${hubSchema}\`, \`${gunkeySchema}\`, \`${subtrackSchema}\`, \`${condoloanSchema}\`), ภาษาของระบบ, ติดตั้งแอป PWA และเปิดการแจ้งเตือน`,
+            `Manage interface language, check all 4 schemas (\`${hubSchema}\`, \`${gunkeySchema}\`, \`${subtrackSchema}\`, \`${condoloanSchema}\`), install the PWA, and enable notifications.`,
+            `管理界面语言、检查 4 个 Schema（\`${hubSchema}\`, \`${gunkeySchema}\`, \`${subtrackSchema}\`, \`${condoloanSchema}\`）、安装 PWA 并开启通知。`
+          )}
         </p>
       </div>
+
+      {/* Language selector */}
+      <Reveal delay={20}>
+        <section className="surface-card rounded-2xl p-6 space-y-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-100/90 text-violet-700 shadow-2xs dark:bg-violet-500/15 dark:text-violet-300">
+              <Languages className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                {tr('ภาษาของระบบ', 'Display Language', '界面语言')}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {tr(
+                  'ภาษาไทยแสดงปี พ.ศ. ส่วนภาษาอังกฤษและภาษาจีนแสดงปี ค.ศ. และ AI Payoff Advisor จะตอบตามภาษาที่เลือก',
+                  'Thai uses Buddhist Era (BE) years; English and Chinese use Gregorian (CE) years. The AI Payoff Advisor responds in your selected language.',
+                  '泰语显示佛历年份，英语与简体中文显示公历年份；AI 还款顾问也会使用所选语言回复。'
+                )}
+              </p>
+            </div>
+          </div>
+          <LanguageSwitcher variant="segmented" />
+        </section>
+      </Reveal>
 
       {/* PWA & Central Push Notifications panel */}
       <PwaPushCard mode={mode} />
@@ -108,10 +148,18 @@ export function SettingsClient({
               </span>
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  ทดสอบการเชื่อมต่อทุก Schema
+                  {tr(
+                    'ทดสอบการเชื่อมต่อทุก Schema',
+                    'Test All Schema Connections',
+                    '测试所有 Schema 连接'
+                  )}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  เรียก `/api/health` เพื่อตรวจสอบ Environment Variables และสิทธิ์เข้าถึงตารางจริง
+                  {tr(
+                    'เรียก `/api/health` เพื่อตรวจสอบ Environment Variables และสิทธิ์เข้าถึงตารางจริง',
+                    'Calls `/api/health` to verify environment variables and live table access.',
+                    '调用 `/api/health` 检查环境变量与数据表访问权限。'
+                  )}
                 </p>
               </div>
             </div>
@@ -123,7 +171,9 @@ export function SettingsClient({
               className="btn-interactive inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-indigo-500/20 hover:brightness-110 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              {loading ? 'กำลังตรวจสอบ...' : 'ทดสอบการเชื่อมต่อ'}
+              {loading
+                ? tr('กำลังตรวจสอบ...', 'Checking...', '检查中...')
+                : tr('ทดสอบการเชื่อมต่อ', 'Run Health Check', '测试连接')}
             </button>
           </div>
 
@@ -179,7 +229,14 @@ export function SettingsClient({
                 {[
                   { label: 'NEXT_PUBLIC_SUPABASE_URL & ANON_KEY', ok: result.env.supabaseConfigured },
                   { label: 'SUPABASE_SERVICE_ROLE_KEY', ok: result.env.serviceRoleConfigured },
-                  { label: 'MYHUB_OWNER_EMAIL (ล็อกสิทธิ์เจ้าของ)', ok: result.env.ownerEmailConfigured },
+                  {
+                    label: tr(
+                      'MYHUB_OWNER_EMAIL (ล็อกสิทธิ์เจ้าของ)',
+                      'MYHUB_OWNER_EMAIL (Owner lock)',
+                      'MYHUB_OWNER_EMAIL（所有者限制）'
+                    ),
+                    ok: result.env.ownerEmailConfigured,
+                  },
                   { label: 'CRON_SECRET (Keepalive & Push)', ok: result.env.cronSecretConfigured },
                   { label: 'VAPID_PUBLIC/PRIVATE_KEY (Push)', ok: result.env.vapidConfigured },
                   { label: 'NEXT_PUBLIC_GUNKEY_URL', ok: result.env.gunkeyUrlConfigured },
@@ -199,7 +256,9 @@ export function SettingsClient({
                           : 'text-amber-600 dark:text-amber-400'
                       }`}
                     >
-                      {item.ok ? 'ตั้งค่าแล้ว' : 'ยังไม่ตั้ง'}
+                      {item.ok
+                        ? tr('ตั้งค่าแล้ว', 'Configured', '已配置')
+                        : tr('ยังไม่ตั้ง', 'Not set', '未配置')}
                     </span>
                   </div>
                 ))}
@@ -215,7 +274,7 @@ export function SettingsClient({
           <div className="surface-card hover-lift rounded-2xl p-6 space-y-3">
             <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
               <ShieldCheck className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400" />
-              Schema &amp; URL ปัจจุบัน
+              {tr('Schema & URL ปัจจุบัน', 'Current Schema & URL Mapping', '当前 Schema 与 URL 映射')}
             </div>
             <dl className="space-y-2 text-xs">
               <div className="flex justify-between gap-2">
@@ -243,13 +302,13 @@ export function SettingsClient({
               <div className="flex justify-between gap-2">
                 <dt className="text-slate-500">GunKey URL</dt>
                 <dd className="truncate font-mono text-indigo-600 dark:text-indigo-300">
-                  {gunkeyUrl || '(ยังไม่ตั้งค่า)'}
+                  {gunkeyUrl || tr('(ยังไม่ตั้งค่า)', '(Not set)', '（未配置）')}
                 </dd>
               </div>
               <div className="flex justify-between gap-2">
                 <dt className="text-slate-500">SubTrack URL</dt>
                 <dd className="truncate font-mono text-indigo-600 dark:text-indigo-300">
-                  {subtrackUrl || '(ยังไม่ตั้งค่า)'}
+                  {subtrackUrl || tr('(ยังไม่ตั้งค่า)', '(Not set)', '（未配置）')}
                 </dd>
               </div>
             </dl>
@@ -257,7 +316,11 @@ export function SettingsClient({
 
           <div className="surface-card hover-lift rounded-2xl p-6 space-y-3">
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              ลำดับไฟล์ SQL สำหรับ Supabase กลาง
+              {tr(
+                'ลำดับไฟล์ SQL สำหรับ Supabase กลาง',
+                'SQL Setup Order for Central Supabase',
+                '中心 Supabase SQL 初始化顺序'
+              )}
             </h2>
             <ol className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 list-decimal list-inside">
               <li>
@@ -280,10 +343,22 @@ export function SettingsClient({
               </li>
             </ol>
             <p className="rounded-xl bg-indigo-50/90 p-3 text-[11px] leading-relaxed text-indigo-800 dark:bg-indigo-500/10 dark:text-indigo-200">
-              หลังรันเสร็จ อย่าลืมไปที่ <strong>Settings → Data API → Exposed schemas</strong> แล้วเพิ่ม:{' '}
+              {tr(
+                'หลังรันเสร็จ อย่าลืมไปที่',
+                'After running the SQL files, go to',
+                '执行完 SQL 后，请前往'
+              )}{' '}
+              <strong>Settings → Data API → Exposed schemas</strong>{' '}
+              {tr('แล้วเพิ่ม:', 'and add:', '并添加：')}{' '}
               <code className="font-mono font-bold">public, hub, gunkey, subtrack, condoloan</code>
               <br />
-              รายละเอียดครบทุกขั้นตอนอยู่ใน <code>SUPABASE_MIGRATION_GUIDE.md</code> และวิธีเพิ่มแอปใหม่อยู่ใน{' '}
+              {tr(
+                'รายละเอียดครบทุกขั้นตอนอยู่ใน',
+                'Full instructions are in',
+                '完整步骤见'
+              )}{' '}
+              <code>SUPABASE_MIGRATION_GUIDE.md</code>{' '}
+              {tr('และวิธีเพิ่มแอปใหม่อยู่ใน', 'and adding new apps is documented in', '，新增应用说明见')}{' '}
               <code>NEW_APP_GUIDE.md</code>
             </p>
           </div>

@@ -3,6 +3,12 @@ import type {
   ExpenseCategory,
   LoanAccountCategory,
 } from '@/lib/condoloan/types';
+import {
+  getDocumentCategoryLabels,
+  getExpenseCategoryLabels,
+  getLoanAccountLabels,
+} from '@/lib/i18n/messages/condoloan';
+import { getIntlLocale, type Locale } from '@/lib/i18n/types';
 
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -17,73 +23,78 @@ export interface DocumentCategoryMeta {
   badgeClass: string;
 }
 
-export const DOCUMENT_CATEGORY_META: Record<CondoDocumentCategory, DocumentCategoryMeta> = {
-  receipt: {
-    label: 'ใบเสร็จชำระค่างวด / สลิปโปะ',
-    shortLabel: 'ใบเสร็จค่างวด',
-    badgeClass:
-      'bg-emerald-50 text-emerald-800 border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60',
-  },
-  baac_claim: {
-    label: 'หลักฐานเบิกสวัสดิการ ธ.ก.ส.',
-    shortLabel: 'เบิก ธ.ก.ส.',
-    badgeClass:
-      'bg-teal-50 text-teal-800 border-teal-200/80 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800/60',
-  },
-  loan_contract: {
-    label: 'สัญญาเงินกู้ / รีไฟแนนซ์',
-    shortLabel: 'สัญญาเงินกู้',
-    badgeClass:
-      'bg-sky-50 text-sky-800 border-sky-200/80 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/60',
-  },
-  title_deed: {
-    label: 'โฉนด / หนังสือกรรมสิทธิ์ห้องชุด (อช.2)',
-    shortLabel: 'โฉนด / อช.2',
-    badgeClass:
-      'bg-indigo-50 text-indigo-800 border-indigo-200/80 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/60',
-  },
-  insurance: {
-    label: 'กรมธรรม์อัคคีภัย / ประกัน MRTA',
-    shortLabel: 'กรมธรรม์ประกัน',
-    badgeClass:
-      'bg-violet-50 text-violet-800 border-violet-200/80 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800/60',
-  },
-  tax_cert: {
-    label: 'หนังสือรับรองดอกเบี้ย / ลดหย่อนภาษี',
-    shortLabel: 'รับรองภาษี',
-    badgeClass:
-      'bg-amber-50 text-amber-800 border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60',
-  },
-  expense_receipt: {
-    label: 'ใบเสร็จค่าส่วนกลาง / ซ่อมแซม',
-    shortLabel: 'ใบเสร็จค่าใช้จ่าย',
-    badgeClass:
-      'bg-orange-50 text-orange-800 border-orange-200/80 dark:bg-orange-950/50 dark:text-orange-300 dark:border-orange-800/60',
-  },
-  other: {
-    label: 'เอกสารคอนโดอื่นๆ',
-    shortLabel: 'อื่นๆ',
-    badgeClass:
-      'bg-stone-100 text-stone-700 border-stone-200/80 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
-  },
+const DOCUMENT_CATEGORY_BADGES: Record<CondoDocumentCategory, string> = {
+  receipt:
+    'bg-emerald-50 text-emerald-800 border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60',
+  baac_claim:
+    'bg-teal-50 text-teal-800 border-teal-200/80 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800/60',
+  loan_contract:
+    'bg-sky-50 text-sky-800 border-sky-200/80 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/60',
+  title_deed:
+    'bg-indigo-50 text-indigo-800 border-indigo-200/80 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/60',
+  insurance:
+    'bg-violet-50 text-violet-800 border-violet-200/80 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800/60',
+  tax_cert:
+    'bg-amber-50 text-amber-800 border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60',
+  expense_receipt:
+    'bg-orange-50 text-orange-800 border-orange-200/80 dark:bg-orange-950/50 dark:text-orange-300 dark:border-orange-800/60',
+  other:
+    'bg-stone-100 text-stone-700 border-stone-200/80 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
 };
 
-export function formatThb(value: number, decimals = 0): string {
+export function getDocumentCategoryMeta(
+  locale: Locale = 'th'
+): Record<CondoDocumentCategory, DocumentCategoryMeta> {
+  const labels = getDocumentCategoryLabels(locale);
+  return {
+    receipt: { ...labels.receipt, badgeClass: DOCUMENT_CATEGORY_BADGES.receipt },
+    baac_claim: { ...labels.baac_claim, badgeClass: DOCUMENT_CATEGORY_BADGES.baac_claim },
+    loan_contract: { ...labels.loan_contract, badgeClass: DOCUMENT_CATEGORY_BADGES.loan_contract },
+    title_deed: { ...labels.title_deed, badgeClass: DOCUMENT_CATEGORY_BADGES.title_deed },
+    insurance: { ...labels.insurance, badgeClass: DOCUMENT_CATEGORY_BADGES.insurance },
+    tax_cert: { ...labels.tax_cert, badgeClass: DOCUMENT_CATEGORY_BADGES.tax_cert },
+    expense_receipt: {
+      ...labels.expense_receipt,
+      badgeClass: DOCUMENT_CATEGORY_BADGES.expense_receipt,
+    },
+    other: { ...labels.other, badgeClass: DOCUMENT_CATEGORY_BADGES.other },
+  };
+}
+
+export const DOCUMENT_CATEGORY_META: Record<CondoDocumentCategory, DocumentCategoryMeta> =
+  getDocumentCategoryMeta('th');
+
+export function formatThb(value: number, decimals = 0, locale: Locale = 'th'): string {
   const safe = Number.isFinite(value) ? value : 0;
-  return new Intl.NumberFormat('th-TH', {
+  return new Intl.NumberFormat(getIntlLocale(locale), {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   }).format(safe);
 }
 
-export function formatBaht(value: number, decimals = 0): string {
-  return `${formatThb(value, decimals)} บาท`;
+export function formatBaht(value: number, decimals = 0, locale: Locale = 'th'): string {
+  const formatted = formatThb(value, decimals, locale);
+  if (locale === 'en') return `${formatted} THB`;
+  if (locale === 'zh') return `${formatted} 泰铢`;
+  return `${formatted} บาท`;
 }
 
-export function formatThbCompact(value: number): string {
+export function formatThbCompact(value: number, locale: Locale = 'th'): string {
   const safe = Number.isFinite(value) ? value : 0;
+  if (locale === 'zh') {
+    if (Math.abs(safe) >= 100_000_000) {
+      return `${(safe / 100_000_000).toFixed(2)}亿`;
+    }
+    if (Math.abs(safe) >= 10_000) {
+      const wan = safe / 10_000;
+      return `${Math.abs(wan) >= 100 ? Math.round(wan) : wan.toFixed(1)}万`;
+    }
+    return String(Math.round(safe));
+  }
   if (Math.abs(safe) >= 1_000_000) {
-    return `${(safe / 1_000_000).toFixed(2)} ล.`;
+    return locale === 'en'
+      ? `${(safe / 1_000_000).toFixed(2)}M`
+      : `${(safe / 1_000_000).toFixed(2)} ล.`;
   }
   if (Math.abs(safe) >= 1_000) {
     return `${Math.round(safe / 1_000)}k`;
@@ -107,11 +118,11 @@ export interface LoanAccountCategoryMeta {
   dotColor: string;
 }
 
-export const LOAN_ACCOUNT_META: Record<LoanAccountCategory, LoanAccountCategoryMeta> = {
+const LOAN_ACCOUNT_STYLES: Record<
+  LoanAccountCategory,
+  Omit<LoanAccountCategoryMeta, 'label' | 'shortLabel' | 'description'>
+> = {
   main: {
-    label: 'สินเชื่อคอนโดหลัก',
-    shortLabel: 'คอนโดหลัก',
-    description: 'วงเงินหลักซื้อที่อยู่อาศัย (ลดหย่อนภาษีดอกเบี้ยบ้านได้)',
     badgeClass:
       'bg-emerald-50 text-emerald-800 border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60',
     pillActiveClass:
@@ -121,9 +132,6 @@ export const LOAN_ACCOUNT_META: Record<LoanAccountCategory, LoanAccountCategoryM
     dotColor: '#3f7660',
   },
   decoration: {
-    label: 'สินเชื่อตกแต่งเพิ่มเติม',
-    shortLabel: 'ตกแต่งเพิ่ม',
-    description: 'วงเงินกู้ตกแต่ง / เฟอร์นิเจอร์ แยกสัญญาและอัตราดอกเบี้ย',
     badgeClass:
       'bg-amber-50 text-amber-800 border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60',
     pillActiveClass:
@@ -133,9 +141,6 @@ export const LOAN_ACCOUNT_META: Record<LoanAccountCategory, LoanAccountCategoryM
     dotColor: '#d97706',
   },
   insurance: {
-    label: 'สินเชื่อซื้อประกัน (MRTA)',
-    shortLabel: 'ประกัน MRTA',
-    description: 'วงเงินกู้เบี้ยประกันชีวิตคุ้มครองสินเชื่อ แยกสัญญาผ่อนชำระ',
     badgeClass:
       'bg-indigo-50 text-indigo-800 border-indigo-200/80 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/60',
     pillActiveClass:
@@ -146,6 +151,20 @@ export const LOAN_ACCOUNT_META: Record<LoanAccountCategory, LoanAccountCategoryM
   },
 };
 
+export function getLoanAccountMeta(
+  locale: Locale = 'th'
+): Record<LoanAccountCategory, LoanAccountCategoryMeta> {
+  const labels = getLoanAccountLabels(locale);
+  return {
+    main: { ...labels.main, ...LOAN_ACCOUNT_STYLES.main },
+    decoration: { ...labels.decoration, ...LOAN_ACCOUNT_STYLES.decoration },
+    insurance: { ...labels.insurance, ...LOAN_ACCOUNT_STYLES.insurance },
+  };
+}
+
+export const LOAN_ACCOUNT_META: Record<LoanAccountCategory, LoanAccountCategoryMeta> =
+  getLoanAccountMeta('th');
+
 export interface ExpenseCategoryMeta {
   label: string;
   shortLabel: string;
@@ -153,36 +172,46 @@ export interface ExpenseCategoryMeta {
   dotColor: string;
 }
 
-export const EXPENSE_CATEGORY_META: Record<ExpenseCategory, ExpenseCategoryMeta> = {
+const EXPENSE_CATEGORY_STYLES: Record<
+  ExpenseCategory,
+  Omit<ExpenseCategoryMeta, 'label' | 'shortLabel'>
+> = {
   common_fee: {
-    label: 'ค่าส่วนกลาง',
-    shortLabel: 'ส่วนกลาง',
     badgeClass:
       'bg-emerald-50 text-emerald-800 border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60',
     dotColor: '#4a7c66',
   },
   fire_insurance: {
-    label: 'ประกันอัคคีภัย',
-    shortLabel: 'ประกันอัคคีภัย',
     badgeClass:
       'bg-sky-50 text-sky-800 border-sky-200/80 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/60',
     dotColor: '#4b6b84',
   },
   renovation: {
-    label: 'ค่าตกแต่ง / ซ่อมแซม',
-    shortLabel: 'ตกแต่ง/ซ่อมแซม',
     badgeClass:
       'bg-amber-50 text-amber-800 border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60',
     dotColor: '#b47b3a',
   },
   other: {
-    label: 'ค่าใช้จ่ายอื่นๆ',
-    shortLabel: 'อื่นๆ',
     badgeClass:
       'bg-stone-100 text-stone-700 border-stone-200/80 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
     dotColor: '#78716c',
   },
 };
+
+export function getExpenseCategoryMeta(
+  locale: Locale = 'th'
+): Record<ExpenseCategory, ExpenseCategoryMeta> {
+  const labels = getExpenseCategoryLabels(locale);
+  return {
+    common_fee: { ...labels.common_fee, ...EXPENSE_CATEGORY_STYLES.common_fee },
+    fire_insurance: { ...labels.fire_insurance, ...EXPENSE_CATEGORY_STYLES.fire_insurance },
+    renovation: { ...labels.renovation, ...EXPENSE_CATEGORY_STYLES.renovation },
+    other: { ...labels.other, ...EXPENSE_CATEGORY_STYLES.other },
+  };
+}
+
+export const EXPENSE_CATEGORY_META: Record<ExpenseCategory, ExpenseCategoryMeta> =
+  getExpenseCategoryMeta('th');
 
 export interface ChartPalette {
   grid: string;

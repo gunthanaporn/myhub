@@ -1,10 +1,12 @@
 'use client';
 
 import { Eye, EyeOff } from 'lucide-react';
+import { useLanguage } from './LanguageProvider';
 import { usePrivacy } from './PrivacyProvider';
 
 export function PrivacyToggle() {
   const { isPrivate, togglePrivacy } = usePrivacy();
+  const { tr } = useLanguage();
 
   return (
     <button
@@ -12,8 +14,20 @@ export function PrivacyToggle() {
       id="myhub-privacy-toggle"
       onClick={togglePrivacy}
       aria-pressed={isPrivate}
-      aria-label={isPrivate ? 'แสดงตัวเลขการเงิน' : 'ซ่อนตัวเลขการเงิน'}
-      title={isPrivate ? 'กำลังซ่อนตัวเลขการเงิน (กดเพื่อแสดง)' : 'ซ่อนตัวเลขการเงิน'}
+      aria-label={
+        isPrivate
+          ? tr('แสดงตัวเลขการเงิน', 'Show financial amounts', '显示金额')
+          : tr('ซ่อนตัวเลขการเงิน', 'Hide financial amounts', '隐藏金额')
+      }
+      title={
+        isPrivate
+          ? tr(
+              'กำลังซ่อนตัวเลขการเงิน (กดเพื่อแสดง)',
+              'Financial amounts are hidden (click to show)',
+              '金额已隐藏（点击显示）'
+            )
+          : tr('ซ่อนตัวเลขการเงิน', 'Hide financial amounts', '隐藏金额')
+      }
       className={`btn-interactive group relative inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-2xs ${
         isPrivate
           ? 'w-9 px-0 sm:w-auto sm:px-2.5 border-amber-300/90 bg-amber-50/90 text-amber-800 hover:bg-amber-100/80 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25'
@@ -23,7 +37,7 @@ export function PrivacyToggle() {
       {isPrivate ? (
         <>
           <EyeOff className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:scale-105" />
-          <span className="hidden sm:inline">ซ่อนยอด</span>
+          <span className="hidden sm:inline">{tr('ซ่อนยอด', 'Hidden', '已隐藏')}</span>
         </>
       ) : (
         <Eye className="h-4 w-4 transition-transform duration-200 group-hover:scale-110" />

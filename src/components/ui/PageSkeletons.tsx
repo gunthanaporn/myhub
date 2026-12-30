@@ -16,7 +16,7 @@ function ShellSkeletonFrame({
       className="min-h-screen flex flex-col"
       role="status"
       aria-busy="true"
-      aria-label="กำลังโหลดหน้า..."
+      aria-label="Loading..."
     >
       <header className="surface-glass sticky top-0 z-30 border-b border-slate-200/65 pt-[env(safe-area-inset-top)] dark:border-slate-800/65">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">

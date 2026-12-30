@@ -52,14 +52,16 @@ import type {
   ReceiptScanResult,
   ScheduleRow,
 } from '@/lib/condoloan/types';
+import { useLanguage } from '@/components/LanguageProvider';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { localizeKnownDefaultLabel } from '@/lib/i18n/messages/condoloan';
 import {
-  DOCUMENT_CATEGORY_META,
   formatBaht,
   formatFileSize,
   formatPercent,
   formatThb,
-  LOAN_ACCOUNT_META,
+  getDocumentCategoryMeta,
+  getLoanAccountMeta,
 } from './formatters';
 
 const MAX_SCAN_UPLOAD_BYTES = Math.round(4.2 * 1024 * 1024);
@@ -255,6 +257,9 @@ function PaymentModalContent({
   onDeleteDocument,
   onPreviewDocument,
 }: Omit<PaymentModalProps, 'target'> & { target: PaymentModalTarget }) {
+  const { locale, tr } = useLanguage();
+  const accountMetaMap = getLoanAccountMeta(locale);
+  const docCatMetaMap = getDocumentCategoryMeta(locale);
   const [selectedAccountId, setSelectedAccountId] = useState(target.accountId);
 
   const scheduledRowByAccount = useMemo<Record<string, ScheduleRow | null>>(() => {
@@ -370,8 +375,8 @@ function PaymentModalContent({
   const scanFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const parsedTextReceipt = useMemo(
-    () => (quickFillText.trim() ? parseBankReceiptText(quickFillText) : null),
-    [quickFillText]
+    () => (quickFillText.trim() ? parseBankReceiptText(quickFillText, locale) : null),
+    [quickFillText, locale]
   );
 
   // Linked receipt attachments
@@ -490,11 +495,11 @@ function PaymentModalContent({
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
     const isAllowedExt = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'].includes(ext);
     if (!ALLOWED_DOCUMENT_MIME_TYPES.has(mime) && !isAllowedExt) {
-      setAttachError('รองรับเฉพาะไฟล์รูปภาพ (JPG, PNG, WebP, HEIC) และไฟล์ PDF เท่านั้น');
+      setAttachError(tr('รองรับเฉพาะไฟล์รูปภาพ (JPG, PNG, WebP, HEIC) และไฟล์ PDF เท่านั้น', 'Only images (JPG, PNG, WebP, HEIC) and PDF files are supported.', '仅支持图片文件（JPG、PNG、WebP、HEIC）和 PDF 文件。'));
       return false;
     }
     if (file.size <= 0 || file.size > MAX_DOCUMENT_BYTES) {
-      setAttachError('ขนาดไฟล์ต้องไม่เกิน 15 MB');
+      setAttachError(tr('ขนาดไฟล์ต้องไม่เกิน 15 MB', 'File size must not exceed 15 MB.', '文件大小不得超过 15 MB。'));
       return false;
     }
 
@@ -505,9 +510,9 @@ function PaymentModalContent({
     const defaultTitle =
       target.mode === 'scheduled' && activeRow && activeRow.installmentNumber !== null
         ? isBaac
-          ? `หลักฐานเบิก ธ.ก.ส. งวดที่ ${activeRow.installmentNumber}`
-          : `ใบเสร็จงวดที่ ${activeRow.installmentNumber} (${activeAccount.name})`
-        : `สลิปโปะกลางเดือน ${formatThaiDate(docDate)}`;
+          ? tr(`หลักฐานเบิก ธ.ก.ส. งวดที่ ${activeRow.installmentNumber}`, `BAAC Claim #${activeRow.installmentNumber}`, `BAAC 补贴凭证 第${activeRow.installmentNumber}期`)
+          : tr(`ใบเสร็จงวดที่ ${activeRow.installmentNumber} (${activeAccount.name})`, `Receipt #${activeRow.installmentNumber} (${localizeKnownDefaultLabel(activeAccount.name, locale)})`, `收据 第${activeRow.installmentNumber}期（${localizeKnownDefaultLabel(activeAccount.name, locale)}）`)
+        : tr(`สลิปโปะกลางเดือน ${formatThaiDate(docDate, locale)}`, `Prepayment Slip ${formatThaiDate(docDate, locale)}`, `月中提前还款凭证 ${formatThaiDate(docDate, locale)}`);
 
     setUploadingDoc(true);
     try {
@@ -525,7 +530,7 @@ function PaymentModalContent({
         note: (options?.overrideNote ?? note).trim(),
       });
       if (!res.ok) {
-        setAttachError(res.error ?? 'อัปโหลดไฟล์ไม่สำเร็จ');
+        setAttachError(res.error ?? tr('อัปโหลดไฟล์ไม่สำเร็จ', 'Upload failed.', '文件上传失败。'));
         return false;
       }
       return true;
@@ -569,13 +574,14 @@ function PaymentModalContent({
         setScanResult({
           ok: false,
           aiVisionConfigured: true,
-          error: 'ขนาดไฟล์เกิน 4.2 MB สำหรับสแกน (แนะนำครอปภาพหรือลดขนาดไฟล์ PDF ก่อนลองใหม่)',
+          error: tr('ขนาดไฟล์เกิน 4.2 MB สำหรับสแกน (แนะนำครอปภาพหรือลดขนาดไฟล์ PDF ก่อนลองใหม่)', 'File exceeds 4.2 MB scan limit (crop image or compress PDF and retry).', '文件超过 4.2 MB 扫描上限（请裁剪图片或压缩 PDF 后重试）。'),
         });
         return;
       }
 
       const fd = new FormData();
       fd.append('file', prepared);
+      fd.append('locale', locale);
       if (preferAi) fd.append('preferAi', 'true');
       if (effectivePassword) fd.append('pdfPassword', effectivePassword);
 
@@ -588,7 +594,7 @@ function PaymentModalContent({
         setScanResult({
           ok: false,
           aiVisionConfigured: true,
-          error: `ไม่สามารถอ่านผลลัพธ์จากเซิร์ฟเวอร์ได้ (HTTP ${res.status})`,
+          error: tr(`ไม่สามารถอ่านผลลัพธ์จากเซิร์ฟเวอร์ได้ (HTTP ${res.status})`, `Unable to parse server response (HTTP ${res.status}).`, `无法解析服务器响应（HTTP ${res.status}）。`),
         });
         return;
       }
@@ -613,8 +619,8 @@ function PaymentModalContent({
         aiVisionConfigured: true,
         error:
           err instanceof Error
-            ? `เชื่อมต่อระบบสแกนไม่สำเร็จ: ${err.message}`
-            : 'เชื่อมต่อระบบสแกนไม่สำเร็จ',
+            ? tr(`เชื่อมต่อระบบสแกนไม่สำเร็จ: ${err.message}`, `Failed to connect to scanner: ${err.message}`, `连接扫描服务失败：${err.message}`)
+            : tr('เชื่อมต่อระบบสแกนไม่สำเร็จ', 'Failed to connect to scanner.', '连接扫描服务失败。'),
       });
     } finally {
       setScanningReceipt(false);
@@ -657,10 +663,10 @@ function PaymentModalContent({
     if (!note.trim()) {
       const noteParts: string[] = [];
       if (receipt.annualRate !== undefined) {
-        noteParts.push(`ดอกเบี้ยใบเสร็จ ${receipt.annualRate.toFixed(2)}%`);
+        noteParts.push(tr(`ดอกเบี้ยใบเสร็จ ${receipt.annualRate.toFixed(2)}%`, `Receipt rate ${receipt.annualRate.toFixed(2)}%`, `收据利率 ${receipt.annualRate.toFixed(2)}%`));
       }
       if (receipt.accountNumber) {
-        noteParts.push(`บช. ${receipt.accountNumber}`);
+        noteParts.push(tr(`บช. ${receipt.accountNumber}`, `Acct ${receipt.accountNumber}`, `账号 ${receipt.accountNumber}`));
       }
       if (noteParts.length > 0) {
         appliedNote = noteParts.join(' · ');
@@ -748,7 +754,7 @@ function PaymentModalContent({
           hasOverride: true,
           validActualInterest: null,
           impliedPrincipal: null,
-          error: 'ยอดดอกเบี้ยตามใบเสร็จต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป',
+          error: tr('ยอดดอกเบี้ยตามใบเสร็จต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป', 'Receipt interest must be 0 THB or higher.', '收据利息金额必须大于或等于 0。'),
         };
       }
       return {
@@ -775,7 +781,7 @@ function PaymentModalContent({
         hasOverride: true,
         validActualInterest: null,
         impliedPrincipal: null,
-        error: 'ยอดเงินต้นคงเหลือตามแอปธนาคารต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป',
+        error: tr('ยอดเงินต้นคงเหลือตามแอปธนาคารต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป', 'Bank app balance must be 0 THB or higher.', '银行 App 剩余本金必须大于或等于 0。'),
       };
     }
     if (!basePreview || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
@@ -793,7 +799,7 @@ function PaymentModalContent({
         hasOverride: true,
         validActualInterest: null,
         impliedPrincipal: null,
-        error: `ยอดคงเหลือตามแอปต้องไม่สูงกว่าเงินต้นก่อนจ่าย (฿${formatThb(prevBal, 2)})`,
+        error: tr(`ยอดคงเหลือตามแอปต้องไม่สูงกว่าเงินต้นก่อนจ่าย (฿${formatThb(prevBal, 2, locale)})`, `Bank app balance cannot exceed prior principal (฿${formatThb(prevBal, 2, locale)}).`, `银行 App 余额不能高于还款前本金（฿${formatThb(prevBal, 2, locale)}）。`),
       };
     }
     const impliedPrincipal = round2(Math.max(0, prevBal - targetBal));
@@ -803,7 +809,7 @@ function PaymentModalContent({
         hasOverride: true,
         validActualInterest: null,
         impliedPrincipal,
-        error: `เงินต้นลดลง (฿${formatThb(impliedPrincipal, 2)}) มากกว่ายอดที่จ่ายครั้งนี้ (฿${formatThb(parsedAmount, 2)}) กรุณาตรวจสอบตัวเลข`,
+        error: tr(`เงินต้นลดลง (฿${formatThb(impliedPrincipal, 2, locale)}) มากกว่ายอดที่จ่ายครั้งนี้ (฿${formatThb(parsedAmount, 2, locale)}) กรุณาตรวจสอบตัวเลข`, `Principal reduction (฿${formatThb(impliedPrincipal, 2, locale)}) exceeds payment amount (฿${formatThb(parsedAmount, 2, locale)}). Please verify.`, `本金减少额（฿${formatThb(impliedPrincipal, 2, locale)}）大于本次实付金额（฿${formatThb(parsedAmount, 2, locale)}），请核对数字。`),
       };
     }
 
@@ -813,7 +819,7 @@ function PaymentModalContent({
       impliedPrincipal,
       error: null,
     };
-  }, [reconcileMode, actualInterestInput, bankBalanceInput, basePreview, parsedAmount]);
+  }, [reconcileMode, actualInterestInput, bankBalanceInput, basePreview, parsedAmount, locale, tr]);
 
   const validActualInterest = reconciliation.validActualInterest;
 
@@ -865,17 +871,17 @@ function PaymentModalContent({
     setErrorMsg(null);
 
     if (!isValidIsoDate(paidDate)) {
-      setErrorMsg('กรุณาเลือกวันที่ชำระให้ถูกต้อง');
+      setErrorMsg(tr('กรุณาเลือกวันที่ชำระให้ถูกต้อง', 'Please choose a valid payment date.', '请选择有效的还款日期。'));
       return;
     }
     if (paidDate < config.startDate) {
       setErrorMsg(
-        `วันที่ชำระต้องไม่ก่อนวันเริ่มสัญญา (${formatThaiDate(config.startDate)})`
+        tr(`วันที่ชำระต้องไม่ก่อนวันเริ่มสัญญา (${formatThaiDate(config.startDate, locale)})`, `Payment date cannot precede loan start (${formatThaiDate(config.startDate, locale)}).`, `还款日期不能早于起贷日期（${formatThaiDate(config.startDate, locale)}）。`)
       );
       return;
     }
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setErrorMsg('กรุณาระบุจำนวนเงินที่มากกว่า 0 บาท');
+      setErrorMsg(tr('กรุณาระบุจำนวนเงินที่มากกว่า 0 บาท', 'Please enter an amount greater than 0 THB.', '请输入大于 0 的金额。'));
       return;
     }
     if (reconciliation.error) {
@@ -924,7 +930,7 @@ function PaymentModalContent({
     setAmountInput(String(round2(current + delta)));
   };
 
-  const activeAccountMeta = LOAN_ACCOUNT_META[activeAccount.category];
+  const activeAccountMeta = accountMetaMap[activeAccount.category];
 
   return (
     <div
@@ -951,7 +957,7 @@ function PaymentModalContent({
                   className="h-1.5 w-1.5 rounded-full"
                   style={{ backgroundColor: activeAccountMeta.dotColor }}
                 />
-                {activeAccount.name}
+                {localizeKnownDefaultLabel(activeAccount.name, locale)}
               </span>
             )}
             <h2
@@ -960,22 +966,22 @@ function PaymentModalContent({
             >
               {target.mode === 'scheduled'
                 ? (activeRow ?? target.row).status === 'paid'
-                  ? `แก้ไขการชำระ · งวดที่ ${(activeRow ?? target.row).installmentNumber}`
-                  : `บันทึกการชำระ · งวดที่ ${(activeRow ?? target.row).installmentNumber}`
+                  ? tr(`แก้ไขการชำระ · งวดที่ ${(activeRow ?? target.row).installmentNumber}`, `Edit Payment · Installment #${(activeRow ?? target.row).installmentNumber}`, `编辑还款 · 第 ${(activeRow ?? target.row).installmentNumber} 期`)
+                  : tr(`บันทึกการชำระ · งวดที่ ${(activeRow ?? target.row).installmentNumber}`, `Record Payment · Installment #${(activeRow ?? target.row).installmentNumber}`, `记录还款 · 第 ${(activeRow ?? target.row).installmentNumber} 期`)
                 : target.existing
-                  ? 'แก้ไขการโปะกลางเดือน'
-                  : 'บันทึกการโปะกลางเดือน (Ad-hoc)'}
+                  ? tr('แก้ไขการโปะกลางเดือน', 'Edit Mid-month Prepayment', '编辑月中提前还款')
+                  : tr('บันทึกการโปะกลางเดือน (Ad-hoc)', 'Add Mid-month Prepayment', '记录月中提前还款')}
             </h2>
             <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
               {target.mode === 'scheduled'
-                ? `วันครบกำหนด ${formatThaiDate((activeRow ?? target.row).dueDate)} · ค่างวดปกติ ฿${formatThb(tierScheduledPayment)}`
-                : 'ระบบจะคำนวณดอกเบี้ยตามจำนวนวันจริงถึงวันที่โปะ และส่วนที่เหลือจะตัดเงินต้น 100% ทันที'}
+                ? tr(`วันครบกำหนด ${formatThaiDate((activeRow ?? target.row).dueDate, locale)} · ค่างวดปกติ ฿${formatThb(tierScheduledPayment, 0, locale)}`, `Due ${formatThaiDate((activeRow ?? target.row).dueDate, locale)} · Scheduled ฿${formatThb(tierScheduledPayment, 0, locale)}`, `应还日 ${formatThaiDate((activeRow ?? target.row).dueDate, locale)} · 常规月供 ฿${formatThb(tierScheduledPayment, 0, locale)}`)
+                : tr('ระบบจะคำนวณดอกเบี้ยตามจำนวนวันจริงถึงวันที่โปะ และส่วนที่เหลือจะตัดเงินต้น 100% ทันที', 'Accrued interest is calculated up to the payment date; the remainder goes 100% to principal.', '系统将按实际天数计息至提前还款日，其余金额 100% 冲抵本金。')}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="ปิดหน้าต่าง"
+            aria-label={tr('ปิดหน้าต่าง', 'Close dialog', '关闭窗口')}
             className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           >
             <X className="h-4 w-4" />
@@ -987,12 +993,12 @@ function PaymentModalContent({
             <div>
               <label className="block text-xs font-semibold text-stone-700 dark:text-slate-300">
                 {target.mode === 'scheduled'
-                  ? 'เลือกบัญชีเงินกู้ที่ต้องการบันทึกค่างวด'
-                  : 'เลือกบัญชีเงินกู้ที่ต้องการโปะ'}
+                  ? tr('เลือกบัญชีเงินกู้ที่ต้องการบันทึกค่างวด', 'Select account for installment payment', '选择要记录月供的贷款账户')
+                  : tr('เลือกบัญชีเงินกู้ที่ต้องการโปะ', 'Select account for extra payment', '选择要提前还款的贷款账户')}
               </label>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {accounts.map((acc) => {
-                  const meta = LOAN_ACCOUNT_META[acc.category];
+                  const meta = accountMetaMap[acc.category];
                   const selected = acc.id === activeAccount.id;
                   const rowForAcc =
                     target.mode === 'scheduled' ? scheduledRowByAccount[acc.id] ?? null : null;
@@ -1025,7 +1031,7 @@ function PaymentModalContent({
                               : meta.dotColor,
                         }}
                       />
-                      <span>{acc.name}</span>
+                      <span>{localizeKnownDefaultLabel(acc.name, locale)}</span>
                       {target.mode === 'scheduled' && (
                         <span
                           className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
@@ -1039,8 +1045,8 @@ function PaymentModalContent({
                           }`}
                         >
                           {rowForAcc && rowForAcc.installmentNumber !== null
-                            ? `งวด ${rowForAcc.installmentNumber}`
-                            : 'ผ่อนครบแล้ว'}
+                            ? tr(`งวด ${rowForAcc.installmentNumber}`, `#${rowForAcc.installmentNumber}`, `第${rowForAcc.installmentNumber}期`)
+                            : tr('ผ่อนครบแล้ว', 'Paid Off', '已还清')}
                         </span>
                       )}
                     </button>
@@ -1060,9 +1066,9 @@ function PaymentModalContent({
             >
               <span className="inline-flex flex-wrap items-center gap-1.5">
                 <ScanLine className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-                <span>สแกนใบเสร็จ / วางข้อความช่วยกรอก</span>
+                <span>{tr('สแกนใบเสร็จ / วางข้อความช่วยกรอก', 'Scan Receipt / Paste Text Auto-fill', '扫描收据 / 粘贴文本自动填写')}</span>
                 <span className="rounded-full bg-sky-100/90 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-900/60 dark:text-sky-300">
-                  PDF ฟรี + AI รูปภาพ
+                  {tr('PDF ฟรี + AI รูปภาพ', 'Free PDF + AI Vision', 'PDF 免费解析 + AI 识图')}
                 </span>
               </span>
               {quickFillOpen ? (
@@ -1090,7 +1096,7 @@ function PaymentModalContent({
                     }`}
                   >
                     <ImageUp className="h-3.5 w-3.5" />
-                    สแกนจากรูป / PDF
+                    {tr('สแกนจากรูป / PDF', 'Scan Image / PDF', '扫描图片 / PDF')}
                   </button>
                   <button
                     type="button"
@@ -1106,7 +1112,7 @@ function PaymentModalContent({
                     }`}
                   >
                     <ClipboardPaste className="h-3.5 w-3.5" />
-                    วางข้อความสลิป
+                    {tr('วางข้อความสลิป', 'Paste Receipt Text', '粘贴凭证文本')}
                   </button>
                 </div>
 
@@ -1156,10 +1162,10 @@ function PaymentModalContent({
                         <div className="flex flex-col items-center gap-1.5 text-sky-700 dark:text-sky-300">
                           <Loader2 className="h-5 w-5 animate-spin" />
                           <span className="text-xs font-semibold">
-                            กำลังอ่านข้อมูลจากใบเสร็จ...
+                            {tr('กำลังอ่านข้อมูลจากใบเสร็จ...', 'Reading receipt data...', '正在识别收据数据...')}
                           </span>
                           <span className="text-[10px] text-stone-500 dark:text-slate-400">
-                            {scannedFile?.name} (ระบบจะปลดล็อก/อ่านข้อความ PDF ฟรีก่อน และใช้ Gemini Vision อัตโนมัติสำหรับรูปภาพ)
+                            {scannedFile?.name} ({tr('ระบบจะปลดล็อก/อ่านข้อความ PDF ฟรีก่อน และใช้ Gemini Vision อัตโนมัติสำหรับรูปภาพ', 'Reads PDF text free first, then escalates images/scans to Gemini Vision', '优先免费提取 PDF 文本，图片/扫描件自动转交 Gemini Vision')})
                           </span>
                         </div>
                       ) : (
@@ -1170,11 +1176,11 @@ function PaymentModalContent({
                           </div>
                           <p className="mt-1.5 text-xs font-semibold text-stone-800 dark:text-slate-100">
                             {scannedFile
-                              ? `สแกนไฟล์ใหม่ (ล่าสุด: ${scannedFile.name})`
-                              : 'แตะเพื่อเลือกรูปใบเสร็จ / e-Receipt PDF หรือวางไฟล์ที่นี่'}
+                              ? tr(`สแกนไฟล์ใหม่ (ล่าสุด: ${scannedFile.name})`, `Scan another file (last: ${scannedFile.name})`, `重新扫描文件（上次：${scannedFile.name}）`)
+                              : tr('แตะเพื่อเลือกรูปใบเสร็จ / e-Receipt PDF หรือวางไฟล์ที่นี่', 'Tap to choose receipt image / e-Receipt PDF, or drop here', '点击选择收据图片 / PDF 电子收据，或拖放至此')}
                           </p>
                           <p className="mt-0.5 text-[10px] text-stone-500 dark:text-slate-400">
-                            รองรับ PDF เข้ารหัสจากอีเมล (อ่านฟรี) · รูปภาพ (JPG/PNG/WebP/HEIC) อ่านด้วย Gemini Vision
+                            {tr('รองรับ PDF เข้ารหัสจากอีเมล (อ่านฟรี) · รูปภาพ (JPG/PNG/WebP/HEIC) อ่านด้วย Gemini Vision', 'Supports encrypted email PDFs (free) · Images (JPG/PNG/WebP/HEIC) via Gemini Vision', '支持银行加密 PDF（免费）· 图片（JPG/PNG/WebP/HEIC）由 Gemini Vision 识别')}
                           </p>
                         </>
                       )}
@@ -1185,14 +1191,14 @@ function PaymentModalContent({
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200/70 bg-emerald-50/55 px-2.5 py-1.5 text-[10px] text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
                         <span className="inline-flex items-center gap-1.5 font-medium">
                           <KeyRound className="h-3 w-3 shrink-0" />
-                          จำรหัสผ่าน PDF ไว้ในเครื่องนี้แล้ว (ปลดล็อกอัตโนมัติ · ไม่เก็บบนคลาวด์)
+                          {tr('จำรหัสผ่าน PDF ไว้ในเครื่องนี้แล้ว (ปลดล็อกอัตโนมัติ · ไม่เก็บบนคลาวด์)', 'PDF password saved on this device only (auto-unlock · never uploaded)', 'PDF 密码仅保存于本机（自动解锁 · 不上传云端）')}
                         </span>
                         <button
                           type="button"
                           onClick={handleClearSavedPdfPassword}
                           className="font-semibold underline hover:text-emerald-950 dark:hover:text-emerald-100"
                         >
-                          ล้างรหัสที่จำไว้
+                          {tr('ล้างรหัสที่จำไว้', 'Clear Saved Password', '清除已存密码')}
                         </button>
                       </div>
                     )}
@@ -1205,13 +1211,13 @@ function PaymentModalContent({
                           <div>
                             <p className="font-semibold">
                               {scanResult.passwordIncorrect
-                                ? 'รหัสผ่านเปิดไฟล์ PDF ไม่ถูกต้อง'
-                                : 'ไฟล์ PDF นี้มีการใส่รหัสผ่าน (Encrypted PDF)'}
+                                ? tr('รหัสผ่านเปิดไฟล์ PDF ไม่ถูกต้อง', 'Incorrect PDF Password', 'PDF 密码错误')
+                                : tr('ไฟล์ PDF นี้มีการใส่รหัสผ่าน (Encrypted PDF)', 'Password-Protected PDF', '已加密的 PDF 文件')}
                             </p>
                             <p className="mt-0.5 text-[11px] text-amber-800/90 dark:text-amber-300">
                               {scanResult.passwordIncorrect
-                                ? 'รหัสผ่านที่กรอกหรือที่จำไว้ในเครื่องไม่ตรงกับไฟล์นี้ กรุณากรอกรหัสผ่านใหม่ (เช่น วันเดือนปีเกิด หรือเลขท้ายบัตรตามที่ธนาคารกำหนด)'
-                                : 'กรอกรหัสผ่านเปิดไฟล์ PDF จากอีเมลธนาคาร ระบบจะปลดล็อกในหน่วยความจำชั่วคราวเพื่อดึงตัวเลขลงฟอร์มทันที'}
+                                ? tr('รหัสผ่านที่กรอกหรือที่จำไว้ในเครื่องไม่ตรงกับไฟล์นี้ กรุณากรอกรหัสผ่านใหม่ (เช่น วันเดือนปีเกิด หรือเลขท้ายบัตรตามที่ธนาคารกำหนด)', 'The entered or saved password did not match this file. Try again (e.g. birth date or card suffix set by your bank).', '输入或已保存的密码不匹配，请重新输入（例如生日或银行指定的证件后几位）。')
+                                : tr('กรอกรหัสผ่านเปิดไฟล์ PDF จากอีเมลธนาคาร ระบบจะปลดล็อกในหน่วยความจำชั่วคราวเพื่อดึงตัวเลขลงฟอร์มทันที', 'Enter the PDF open password from your bank email. It unlocks temporarily in memory to extract receipt fields.', '请输入银行邮件中 PDF 的打开密码，系统仅在内存中临时解锁以提取数据。')}
                             </p>
                           </div>
                         </div>
@@ -1222,7 +1228,7 @@ function PaymentModalContent({
                               id="modal-pdf-password-input"
                               type={showPdfPassword ? 'text' : 'password'}
                               autoComplete="off"
-                              placeholder="กรอกรหัสผ่าน PDF เช่น 15082535"
+                              placeholder={tr('กรอกรหัสผ่าน PDF เช่น 15082535', 'Enter PDF password', '输入 PDF 密码')}
                               value={pdfPasswordInput}
                               onChange={(e) => setPdfPasswordInput(e.target.value)}
                               onKeyDown={(e) => {
@@ -1240,7 +1246,7 @@ function PaymentModalContent({
                             <button
                               type="button"
                               onClick={() => setShowPdfPassword((v) => !v)}
-                              aria-label={showPdfPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                              aria-label={showPdfPassword ? tr('ซ่อนรหัสผ่าน', 'Hide password', '隐藏密码') : tr('แสดงรหัสผ่าน', 'Show password', '显示密码')}
                               className="absolute top-1/2 right-2 -translate-y-1/2 text-stone-400 hover:text-stone-700 dark:hover:text-slate-200"
                             >
                               {showPdfPassword ? (
@@ -1267,7 +1273,7 @@ function PaymentModalContent({
                             ) : (
                               <Unlock className="h-3.5 w-3.5" />
                             )}
-                            ปลดล็อกและอ่านใบเสร็จ
+                            {tr('ปลดล็อกและอ่านใบเสร็จ', 'Unlock & Scan Receipt', '解锁并识别收据')}
                           </button>
                         </div>
 
@@ -1279,7 +1285,7 @@ function PaymentModalContent({
                             className="h-3.5 w-3.5 rounded border-amber-400 accent-amber-700"
                           />
                           <span>
-                            จำรหัสผ่าน PDF ไว้ในเครื่องนี้เท่านั้น (ไม่เก็บบนคลาวด์ · เดือนหน้าไม่ต้องกรอกใหม่)
+                            {tr('จำรหัสผ่าน PDF ไว้ในเครื่องนี้เท่านั้น (ไม่เก็บบนคลาวด์ · เดือนหน้าไม่ต้องกรอกใหม่)', 'Remember PDF password on this device only (never stored in cloud)', '仅在此设备记住 PDF 密码（不保存至云端）')}
                           </span>
                         </label>
                       </div>
@@ -1292,14 +1298,14 @@ function PaymentModalContent({
                         {!scanResult.aiVisionConfigured && (
                           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-200/70 pt-2 dark:border-amber-800/50">
                             <span className="text-[10px] text-amber-800/90 dark:text-amber-300">
-                              ทิป: เพิ่ม <code className="rounded bg-amber-100 px-1 dark:bg-amber-900/60">GEMINI_API_KEY</code> ใน Vercel Settings → Environment Variables เพื่อเปิด AI อ่านรูปภาพฟรี
+                              {tr('ทิป: เพิ่ม', 'Tip: add', '提示：在 Vercel Settings → Environment Variables 添加')} <code className="rounded bg-amber-100 px-1 dark:bg-amber-900/60">GEMINI_API_KEY</code> {tr('ใน Vercel Settings → Environment Variables เพื่อเปิด AI อ่านรูปภาพฟรี', 'in Vercel Settings → Environment Variables to enable free AI image scanning', '即可免费启用 AI 图片识别')}
                             </span>
                             <button
                               type="button"
                               onClick={() => setQuickFillTab('text')}
                               className="rounded-lg bg-amber-700 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-amber-800"
                             >
-                              สลับไปวางข้อความ
+                              {tr('สลับไปวางข้อความ', 'Switch to Paste Text', '切换至粘贴文本')}
                             </button>
                           </div>
                         )}
@@ -1319,23 +1325,23 @@ function PaymentModalContent({
                             >
                               <Sparkles className="h-2.5 w-2.5" />
                               {scanResult.method === 'pdf_text'
-                                ? 'อ่านจาก PDF โดยตรง (ฟรี)'
-                                : 'อ่านด้วย Gemini AI Vision'}
+                                ? tr('อ่านจาก PDF โดยตรง (ฟรี)', 'Direct PDF Text (Free)', 'PDF 直接提取（免费）')
+                                : tr('อ่านด้วย Gemini AI Vision', 'Gemini AI Vision', 'Gemini AI Vision 识别')}
                             </span>
                             {scanResult.wasEncryptedPdf && (
                               <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700 ring-1 ring-teal-200/80 dark:bg-teal-950/60 dark:text-teal-300 dark:ring-teal-800/60">
                                 <Unlock className="h-2.5 w-2.5" />
-                                ปลดล็อก PDF แล้ว
+                                {tr('ปลดล็อก PDF แล้ว', 'PDF Unlocked', 'PDF 已解锁')}
                               </span>
                             )}
                             <span className="text-[11px] font-semibold text-stone-700 dark:text-slate-300">
-                              พบ {scanResult.parsed.matchedFieldsCount} รายการ
+                              {tr(`พบ ${scanResult.parsed.matchedFieldsCount} รายการ`, `${scanResult.parsed.matchedFieldsCount} fields found`, `已识别 ${scanResult.parsed.matchedFieldsCount} 项`)}
                             </span>
                           </div>
                           {scanResult.parsed.mathVerified && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/60">
                               <CheckCircle2 className="h-2.5 w-2.5" />
-                              ยอดตรงเป๊ะ (ต้น+ดอก = รวม)
+                              {tr('ยอดตรงเป๊ะ (ต้น+ดอก = รวม)', 'Math Verified (P+I = Total)', '金额校验一致（本+息=总额）')}
                             </span>
                           )}
                         </div>
@@ -1349,37 +1355,37 @@ function PaymentModalContent({
                         <div className="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
                           {scanResult.parsed.totalPaid !== undefined && (
                             <span className="rounded-lg bg-stone-100 px-2 py-0.5 font-semibold text-stone-900 dark:bg-slate-800 dark:text-slate-100">
-                              รวมชำระ: ฿{formatThb(scanResult.parsed.totalPaid, 2)}
+                              {tr('รวมชำระ:', 'Total:', '实付：')} ฿{formatThb(scanResult.parsed.totalPaid, 2)}
                             </span>
                           )}
                           {scanResult.parsed.interestPaid !== undefined && (
                             <span className="rounded-lg bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                              ดอกเบี้ย: ฿{formatThb(scanResult.parsed.interestPaid, 2)}
+                              {tr('ดอกเบี้ย:', 'Interest:', '利息：')} ฿{formatThb(scanResult.parsed.interestPaid, 2)}
                             </span>
                           )}
                           {scanResult.parsed.principalPaid !== undefined && (
                             <span className="rounded-lg bg-emerald-50 px-2 py-0.5 font-semibold text-[#3f7660] dark:bg-emerald-950/60 dark:text-emerald-300">
-                              เงินต้น: ฿{formatThb(scanResult.parsed.principalPaid, 2)}
+                              {tr('เงินต้น:', 'Principal:', '本金：')} ฿{formatThb(scanResult.parsed.principalPaid, 2)}
                             </span>
                           )}
                           {scanResult.parsed.remainingPrincipal !== undefined && (
                             <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-700 dark:bg-slate-800 dark:text-slate-300">
-                              คงเหลือหลังจ่าย: ฿{formatThb(scanResult.parsed.remainingPrincipal, 2)}
+                              {tr('คงเหลือหลังจ่าย:', 'Balance After:', '还后余额：')} ฿{formatThb(scanResult.parsed.remainingPrincipal, 2)}
                             </span>
                           )}
                           {scanResult.parsed.paidDate && (
                             <span className="rounded-lg bg-sky-50 px-2 py-0.5 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
-                              วันที่ชำระ: {formatThaiDate(scanResult.parsed.paidDate)}
+                              {tr('วันที่ชำระ:', 'Paid:', '日期：')} {formatThaiDate(scanResult.parsed.paidDate, locale)}
                             </span>
                           )}
                           {scanResult.parsed.annualRate !== undefined && (
                             <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-600 dark:bg-slate-800 dark:text-slate-300">
-                              อัตราดอกเบี้ย: {scanResult.parsed.annualRate.toFixed(3)}%
+                              {tr('อัตราดอกเบี้ย:', 'Rate:', '利率：')} {scanResult.parsed.annualRate.toFixed(3)}%
                             </span>
                           )}
                           {scanResult.parsed.nextDueDate && (
                             <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-500 dark:bg-slate-800 dark:text-slate-400">
-                              งวดถัดไป: {formatThaiDate(scanResult.parsed.nextDueDate)}
+                              {tr('งวดถัดไป:', 'Next Due:', '下期：')} {formatThaiDate(scanResult.parsed.nextDueDate, locale)}
                               {scanResult.parsed.nextDueAmount !== undefined
                                 ? ` (฿${formatThb(scanResult.parsed.nextDueAmount, 2)})`
                                 : ''}
@@ -1401,7 +1407,7 @@ function PaymentModalContent({
                               onChange={(e) => setAutoAttachScanned(e.target.checked)}
                               className="h-3.5 w-3.5 rounded border-stone-300 accent-[#3f7660]"
                             />
-                            <span>แนบไฟล์ใบเสร็จนี้เข้าคลังเอกสารของงวดนี้ด้วยเลย</span>
+                            <span>{tr('แนบไฟล์ใบเสร็จนี้เข้าคลังเอกสารของงวดนี้ด้วยเลย', 'Also attach this receipt file to the Documents Vault', '同时将该收据文件归档至本期文档库')}</span>
                           </label>
                         )}
 
@@ -1427,8 +1433,8 @@ function PaymentModalContent({
                               scannedFile &&
                               autoAttachScanned &&
                               !scannedFileAttached
-                                ? 'กรอกฟอร์ม + แนบใบเสร็จ'
-                                : 'นำข้อมูลมากรอกฟอร์ม'}
+                                ? tr('กรอกฟอร์ม + แนบใบเสร็จ', 'Fill Form + Attach', '填入表单并附件归档')
+                                : tr('นำข้อมูลมากรอกฟอร์ม', 'Apply to Form', '填入表单')}
                             </button>
 
                             {scanResult.method === 'pdf_text' &&
@@ -1443,7 +1449,7 @@ function PaymentModalContent({
                                   className="btn-interactive inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                                 >
                                   <RefreshCw className="h-3 w-3" />
-                                  อ่านใหม่ด้วย AI
+                                  {tr('อ่านใหม่ด้วย AI', 'Rescan with AI', '使用 AI 重扫')}
                                 </button>
                               )}
                           </div>
@@ -1451,8 +1457,8 @@ function PaymentModalContent({
                           {quickFillApplied && (
                             <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
                               {scannedFileAttached
-                                ? 'กรอกฟอร์มและแนบใบเสร็จแล้ว'
-                                : 'กรอกลงฟอร์มแล้ว — ตรวจสอบก่อนบันทึก'}
+                                ? tr('กรอกฟอร์มและแนบใบเสร็จแล้ว', 'Applied & attached receipt', '已填入并附加收据')
+                                : tr('กรอกลงฟอร์มแล้ว — ตรวจสอบก่อนบันทึก', 'Applied — verify before saving', '已填入表单 — 保存前请核对')}
                             </span>
                           )}
                         </div>
@@ -1469,7 +1475,7 @@ function PaymentModalContent({
                         setQuickFillText(e.target.value);
                         setQuickFillApplied(false);
                       }}
-                      placeholder="คัดลอกข้อความจากใบเสร็จ PDF / แอปธนาคาร / SMS มาวางที่นี่ เช่น จำนวนต้นเงิน 3,306.70 ดอกเบี้ย 2,693.30 รวมจำนวนเงินที่ชำระ 6,000.00..."
+                      placeholder={tr('คัดลอกข้อความจากใบเสร็จ PDF / แอปธนาคาร / SMS มาวางที่นี่ เช่น จำนวนต้นเงิน 3,306.70 ดอกเบี้ย 2,693.30 รวมจำนวนเงินที่ชำระ 6,000.00...', 'Paste text from bank e-Receipt PDF, banking app, or SMS (Thai or English)...', '请粘贴银行电子收据 PDF、手机银行或短信文本（支持泰语银行收据格式）...')}
                       className="input-smooth w-full rounded-xl border border-sky-200/90 bg-white px-3 py-2 text-xs text-stone-800 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                     />
 
@@ -1478,12 +1484,12 @@ function PaymentModalContent({
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-800 dark:text-sky-300">
                             <Sparkles className="h-3 w-3" />
-                            ตรวจพบ {parsedTextReceipt.matchedFieldsCount} รายการจากใบเสร็จ
+                            {tr(`ตรวจพบ ${parsedTextReceipt.matchedFieldsCount} รายการจากใบเสร็จ`, `Detected ${parsedTextReceipt.matchedFieldsCount} receipt fields`, `已从收据中识别 ${parsedTextReceipt.matchedFieldsCount} 项`)}
                           </span>
                           {parsedTextReceipt.mathVerified && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/60">
                               <CheckCircle2 className="h-2.5 w-2.5" />
-                              ยอดตรงเป๊ะ (ต้น+ดอก = รวม)
+                              {tr('ยอดตรงเป๊ะ (ต้น+ดอก = รวม)', 'Math Verified (P+I = Total)', '金额校验一致（本+息=总额）')}
                             </span>
                           )}
                         </div>
@@ -1491,37 +1497,37 @@ function PaymentModalContent({
                         <div className="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
                           {parsedTextReceipt.totalPaid !== undefined && (
                             <span className="rounded-lg bg-stone-100 px-2 py-0.5 font-semibold text-stone-900 dark:bg-slate-800 dark:text-slate-100">
-                              รวมชำระ: ฿{formatThb(parsedTextReceipt.totalPaid, 2)}
+                              {tr('รวมชำระ:', 'Total:', '实付：')} ฿{formatThb(parsedTextReceipt.totalPaid, 2)}
                             </span>
                           )}
                           {parsedTextReceipt.interestPaid !== undefined && (
                             <span className="rounded-lg bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                              ดอกเบี้ย: ฿{formatThb(parsedTextReceipt.interestPaid, 2)}
+                              {tr('ดอกเบี้ย:', 'Interest:', '利息：')} ฿{formatThb(parsedTextReceipt.interestPaid, 2)}
                             </span>
                           )}
                           {parsedTextReceipt.principalPaid !== undefined && (
                             <span className="rounded-lg bg-emerald-50 px-2 py-0.5 font-semibold text-[#3f7660] dark:bg-emerald-950/60 dark:text-emerald-300">
-                              เงินต้น: ฿{formatThb(parsedTextReceipt.principalPaid, 2)}
+                              {tr('เงินต้น:', 'Principal:', '本金：')} ฿{formatThb(parsedTextReceipt.principalPaid, 2)}
                             </span>
                           )}
                           {parsedTextReceipt.remainingPrincipal !== undefined && (
                             <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-700 dark:bg-slate-800 dark:text-slate-300">
-                              คงเหลือหลังจ่าย: ฿{formatThb(parsedTextReceipt.remainingPrincipal, 2)}
+                              {tr('คงเหลือหลังจ่าย:', 'Balance After:', '还后余额：')} ฿{formatThb(parsedTextReceipt.remainingPrincipal, 2)}
                             </span>
                           )}
                           {parsedTextReceipt.paidDate && (
                             <span className="rounded-lg bg-sky-50 px-2 py-0.5 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
-                              วันที่ชำระ: {formatThaiDate(parsedTextReceipt.paidDate)}
+                              {tr('วันที่ชำระ:', 'Paid:', '日期：')} {formatThaiDate(parsedTextReceipt.paidDate, locale)}
                             </span>
                           )}
                           {parsedTextReceipt.annualRate !== undefined && (
                             <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-600 dark:bg-slate-800 dark:text-slate-300">
-                              อัตราดอกเบี้ย: {parsedTextReceipt.annualRate.toFixed(3)}%
+                              {tr('อัตราดอกเบี้ย:', 'Rate:', '利率：')} {parsedTextReceipt.annualRate.toFixed(3)}%
                             </span>
                           )}
                           {parsedTextReceipt.nextDueDate && (
                             <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-stone-500 dark:bg-slate-800 dark:text-slate-400">
-                              งวดถัดไป: {formatThaiDate(parsedTextReceipt.nextDueDate)}
+                              {tr('งวดถัดไป:', 'Next Due:', '下期：')} {formatThaiDate(parsedTextReceipt.nextDueDate, locale)}
                               {parsedTextReceipt.nextDueAmount !== undefined
                                 ? ` (฿${formatThb(parsedTextReceipt.nextDueAmount, 2)})`
                                 : ''}
@@ -1543,22 +1549,22 @@ function PaymentModalContent({
                             className="btn-interactive inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-700 dark:bg-sky-600 dark:hover:bg-sky-500"
                           >
                             <Sparkles className="h-3 w-3" />
-                            นำข้อมูลมากรอกฟอร์ม
+                            {tr('นำข้อมูลมากรอกฟอร์ม', 'Apply to Form', '填入表单')}
                           </button>
                           {quickFillApplied && (
                             <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                              กรอกลงฟอร์มแล้ว — ตรวจสอบก่อนกดบันทึก
+                              {tr('กรอกลงฟอร์มแล้ว — ตรวจสอบก่อนกดบันทึก', 'Applied — verify before saving', '已填入表单 — 保存前请核对')}
                             </span>
                           )}
                         </div>
                       </div>
                     ) : quickFillText.trim() ? (
                       <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                        ยังไม่พบตัวเลขยอดชำระหรือดอกเบี้ยในข้อความนี้ ลองคัดลอกส่วนตารางรายละเอียดการชำระเงินกู้จากใบเสร็จ PDF หรือสลิปอีกครั้ง
+                        {tr('ยังไม่พบตัวเลขยอดชำระหรือดอกเบี้ยในข้อความนี้ ลองคัดลอกส่วนตารางรายละเอียดการชำระเงินกู้จากใบเสร็จ PDF หรือสลิปอีกครั้ง', 'No payment or interest amounts detected yet. Try pasting the payment details section from your PDF or bank slip.', '尚未识别到还款或利息金额，请尝试复制 PDF 或凭证中的“还款明细”部分重新粘贴。')}
                       </p>
                     ) : (
                       <p className="text-[11px] text-sky-800/75 dark:text-sky-300/75">
-                        รองรับใบเสร็จ e-Receipt ธนาคาร (ทั้งแบบตาราง 2 คอลัมน์, ตัวเลขไทย และวันที่ พ.ศ.) และข้อความสลิป/SMS ทั่วไป
+                        {tr('รองรับใบเสร็จ e-Receipt ธนาคาร (ทั้งแบบตาราง 2 คอลัมน์, ตัวเลขไทย และวันที่ พ.ศ.) และข้อความสลิป/SMS ทั่วไป', 'Supports Thai bank e-Receipts (2-column tables, Thai numerals, BE dates) and standard slip/SMS text.', '支持泰国银行电子收据（双栏表格、泰文数字与佛历日期）及常规短信/凭证文本。')}
                       </p>
                     )}
                   </>
@@ -1572,7 +1578,7 @@ function PaymentModalContent({
                 htmlFor="modal-paid-date"
                 className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
               >
-                {target.mode === 'scheduled' ? 'วันที่จ่ายจริง' : 'วันที่โปะเพิ่ม'}
+                {target.mode === 'scheduled' ? tr('วันที่จ่ายจริง', 'Actual Paid Date', '实际还款日期') : tr('วันที่โปะเพิ่ม', 'Prepayment Date', '提前还款日期')}
               </label>
               <input
                 id="modal-paid-date"
@@ -1590,7 +1596,7 @@ function PaymentModalContent({
                 htmlFor="modal-total-paid"
                 className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
               >
-                {target.mode === 'scheduled' ? 'รวมยอดที่จ่ายจริง (บาท)' : 'จำนวนเงินที่โปะ (บาท)'}
+                {target.mode === 'scheduled' ? tr('รวมยอดที่จ่ายจริง (บาท)', 'Total Paid (THB)', '实付总额（泰铢）') : tr('จำนวนเงินที่โปะ (บาท)', 'Prepayment Amount (THB)', '提前还款金额（泰铢）')}
               </label>
               <input
                 id="modal-total-paid"
@@ -1613,7 +1619,7 @@ function PaymentModalContent({
                 onClick={() => setAmountInput(String(tierScheduledPayment))}
                 className="btn-interactive rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-medium text-stone-600 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
               >
-                ตามค่างวด (฿{formatThb(tierScheduledPayment)})
+                {tr('ตามค่างวด', 'Scheduled', '常规月供')} (฿{formatThb(tierScheduledPayment, 0, locale)})
               </button>
             )}
             {[5_000, 10_000, 20_000, 50_000].map((val) => (
@@ -1637,7 +1643,7 @@ function PaymentModalContent({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700 dark:text-slate-300">
                 <ReceiptText className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                ปรับยอดให้ตรงธนาคาร (ไม่บังคับ)
+                {tr('ปรับยอดให้ตรงธนาคาร (ไม่บังคับ)', 'Bank Reconciliation (Optional)', '银行账单核对（选填）')}
               </span>
               {reconciliation.hasOverride && (
                 <button
@@ -1648,7 +1654,7 @@ function PaymentModalContent({
                   }}
                   className="text-[11px] font-medium text-stone-500 underline transition hover:text-stone-800 dark:text-slate-400"
                 >
-                  ใช้สูตรอัตโนมัติ
+                  {tr('ใช้สูตรอัตโนมัติ', 'Use Auto Formula', '恢复自动计算')}
                 </button>
               )}
             </div>
@@ -1670,7 +1676,7 @@ function PaymentModalContent({
                     : 'text-stone-500 hover:text-stone-800 dark:text-slate-400'
                 }`}
               >
-                กรอกดอกเบี้ยตามใบเสร็จ
+                {tr('กรอกดอกเบี้ยตามใบเสร็จ', 'Enter Receipt Interest', '按收据填写利息')}
               </button>
               <button
                 type="button"
@@ -1691,7 +1697,7 @@ function PaymentModalContent({
                     : 'text-stone-500 hover:text-stone-800 dark:text-slate-400'
                 }`}
               >
-                กรอกเงินต้นคงเหลือตามแอปธนาคาร
+                {tr('กรอกเงินต้นคงเหลือตามแอปธนาคาร', 'Enter Bank App Balance', '按银行 App 填写余额')}
               </button>
             </div>
 
@@ -1704,15 +1710,15 @@ function PaymentModalContent({
                   min="0"
                   placeholder={
                     basePreview
-                      ? `เว้นว่างเพื่อคำนวณอัตโนมัติ (฿${formatThb(basePreview.calculatedInterest, 2)})`
-                      : 'เว้นว่างเพื่อคำนวณอัตโนมัติตามจำนวนวัน'
+                      ? tr(`เว้นว่างเพื่อคำนวณอัตโนมัติ (฿${formatThb(basePreview.calculatedInterest, 2, locale)})`, `Leave blank for auto (฿${formatThb(basePreview.calculatedInterest, 2, locale)})`, `留空则自动计算（฿${formatThb(basePreview.calculatedInterest, 2, locale)}）`)
+                      : tr('เว้นว่างเพื่อคำนวณอัตโนมัติตามจำนวนวัน', 'Leave blank to calculate by exact days', '留空则按实际天数自动计算')
                   }
                   value={actualInterestInput}
                   onChange={(e) => setActualInterestInput(e.target.value)}
                   className="input-smooth w-full rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium tabular-nums text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                 />
                 <p className="mt-1 text-[11px] text-stone-400 dark:text-slate-500">
-                  ระบุยอดตัดดอกเบี้ยจากใบเสร็จธนาคาร เพื่อให้ยอดเงินต้นตรงกับธนาคาร 100%
+                  {tr('ระบุยอดตัดดอกเบี้ยจากใบเสร็จธนาคาร เพื่อให้ยอดเงินต้นตรงกับธนาคาร 100%', 'Enter exact interest from your bank receipt so remaining principal matches 100%.', '填写银行收据上的实扣利息，确保剩余本金与银行 100% 一致。')}
                 </p>
               </div>
             ) : (
@@ -1724,8 +1730,8 @@ function PaymentModalContent({
                   min="0"
                   placeholder={
                     basePreview
-                      ? `กรอกยอดเงินต้นคงเหลือในแอปธนาคาร (สูตรคาดว่า ฿${formatThb(basePreview.remainingPrincipal, 2)})`
-                      : 'กรอกยอดเงินต้นคงเหลือล่าสุดในแอปธนาคาร'
+                      ? tr(`กรอกยอดเงินต้นคงเหลือในแอปธนาคาร (สูตรคาดว่า ฿${formatThb(basePreview.remainingPrincipal, 2, locale)})`, `Enter bank app balance (est. ฿${formatThb(basePreview.remainingPrincipal, 2, locale)})`, `输入银行 App 余额（公式预计 ฿${formatThb(basePreview.remainingPrincipal, 2, locale)}）`)
+                      : tr('กรอกยอดเงินต้นคงเหลือล่าสุดในแอปธนาคาร', 'Enter latest remaining principal from bank app', '输入银行 App 显示的最新剩余本金')
                   }
                   value={bankBalanceInput}
                   onChange={(e) => setBankBalanceInput(e.target.value)}
@@ -1733,10 +1739,10 @@ function PaymentModalContent({
                 />
                 {basePreview && (
                   <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
-                    <span>เงินต้นก่อนจ่ายงวดนี้: ฿{formatThb(basePreview.previousPrincipal, 2)}</span>
+                    <span>{tr('เงินต้นก่อนจ่ายงวดนี้:', 'Prior principal:', '还前本金：')} ฿{formatThb(basePreview.previousPrincipal, 2, locale)}</span>
                     {validActualInterest !== null && !reconciliation.error && (
                       <span className="font-semibold text-amber-700 dark:text-amber-300">
-                        คำนวณย้อนกลับ → ดอกเบี้ยจริง ฿{formatThb(validActualInterest, 2)}
+                        {tr('คำนวณย้อนกลับ → ดอกเบี้ยจริง', 'Implied actual interest', '反推实际利息')} ฿{formatThb(validActualInterest, 2, locale)}
                       </span>
                     )}
                   </div>
@@ -1747,7 +1753,7 @@ function PaymentModalContent({
                   </p>
                 )}
                 <p className="text-[11px] text-stone-400 dark:text-slate-500">
-                  กรอกแค่ยอดคงเหลือล่าสุดที่เห็นในแอปธนาคาร ระบบจะคำนวณย้อนกลับหาดอกเบี้ยและปรับยอดให้ตรงเป๊ะทันที
+                  {tr('กรอกแค่ยอดคงเหลือล่าสุดที่เห็นในแอปธนาคาร ระบบจะคำนวณย้อนกลับหาดอกเบี้ยและปรับยอดให้ตรงเป๊ะทันที', 'Just enter your bank app balance—the calculator back-solves exact interest automatically.', '只需填入银行 App 最新余额，系统即可自动反推实际利息并精确对齐本金。')}
                 </p>
               </div>
             )}
@@ -1759,42 +1765,42 @@ function PaymentModalContent({
               <div className="flex items-center justify-between text-stone-600 dark:text-slate-300">
                 <span className="inline-flex items-center gap-1.5 font-semibold">
                   <Calculator className="h-3.5 w-3.5 text-[#3f7660] dark:text-emerald-400" />
-                  ประมาณการตัดยอดทันที
+                  {tr('ประมาณการตัดยอดทันที', 'Instant Impact Preview', '即时分摊预览')}
                   {validActualInterest !== null && (
                     <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
-                      ตามใบเสร็จ
+                      {tr('ตามใบเสร็จ', 'Receipt', '按收据')}
                     </span>
                   )}
                 </span>
                 <span className="tabular-nums text-[11px] text-stone-500 dark:text-slate-400">
-                  {preview.days} วัน · {formatPercent(preview.effectiveAnnualRate)}/ปี
+                  {tr(`${preview.days} วัน`, `${preview.days} days`, `${preview.days} 天`)} · {formatPercent(preview.effectiveAnnualRate)}{tr('/ปี', '/yr', '/年')}
                 </span>
               </div>
 
               {preview.unpaidInterestCarryIn > 0 && validActualInterest === null && (
                 <div className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-                  รวมดอกเบี้ยค้างชำระยกยอดมา ฿{formatThb(preview.unpaidInterestCarryIn, 2)}
+                  {tr('รวมดอกเบี้ยค้างชำระยกยอดมา', 'Includes carried unpaid interest', '含结转未付利息')} ฿{formatThb(preview.unpaidInterestCarryIn, 2, locale)}
                 </div>
               )}
 
               {preview.isBeforeStartDate && (
                 <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
                   <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                  วันที่เลือกอยู่ก่อนวันเริ่มสัญญา ({formatThaiDate(config.startDate)})
+                  {tr('วันที่เลือกอยู่ก่อนวันเริ่มสัญญา', 'Selected date precedes loan start', '所选日期早于起贷日期')} ({formatThaiDate(config.startDate, locale)})
                 </div>
               )}
 
               {preview.isOverpayingLoan && preview.cappedPayoffAmount > 0 && (
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-sky-50 px-2.5 py-1.5 text-[11px] text-sky-800 dark:bg-sky-950/40 dark:text-sky-200">
                   <span>
-                    ยอดที่กรอกสูงกว่ายอดปิดบัญชีคงเหลือ (฿{formatThb(preview.cappedPayoffAmount, 2)})
+                    {tr('ยอดที่กรอกสูงกว่ายอดปิดบัญชีคงเหลือ', 'Amount exceeds payoff balance', '输入金额高于结清总额')} (฿{formatThb(preview.cappedPayoffAmount, 2, locale)})
                   </span>
                   <button
                     type="button"
                     onClick={() => setAmountInput(String(preview.cappedPayoffAmount))}
                     className="font-semibold underline hover:text-sky-950 dark:hover:text-white"
                   >
-                    ใช้ยอดปิดพอดี
+                    {tr('ใช้ยอดปิดพอดี', 'Use exact payoff', '填入结清金额')}
                   </button>
                 </div>
               )}
@@ -1802,26 +1808,26 @@ function PaymentModalContent({
               <div className="mt-2.5 grid grid-cols-2 gap-2 tabular-nums">
                 <div className="rounded-lg bg-white px-2.5 py-2 dark:bg-slate-900">
                   <div className="text-[11px] text-stone-500 dark:text-slate-400">
-                    {target.mode === 'scheduled' ? 'ยอดโปะเพิ่ม' : 'ยอดจ่ายครั้งนี้'}
+                    {target.mode === 'scheduled' ? tr('ยอดโปะเพิ่ม', 'Extra Payment', '提前还款额') : tr('ยอดจ่ายครั้งนี้', 'This Prepayment', '本次还款额')}
                   </div>
                   <div className="mt-0.5 font-bold text-[#3f7660] dark:text-emerald-400">
                     ฿{formatThb(preview.extraPayment, 2)}
                   </div>
                 </div>
                 <div className="rounded-lg bg-white px-2.5 py-2 dark:bg-slate-900">
-                  <div className="text-[11px] text-stone-500 dark:text-slate-400">ตัดดอกเบี้ย</div>
+                  <div className="text-[11px] text-stone-500 dark:text-slate-400">{tr('ตัดดอกเบี้ย', 'Interest', '利息')}</div>
                   <div className="mt-0.5 font-semibold text-amber-700 dark:text-amber-400">
                     ฿{formatThb(preview.interestPaid, 2)}
                   </div>
                 </div>
                 <div className="rounded-lg bg-white px-2.5 py-2 dark:bg-slate-900">
-                  <div className="text-[11px] text-stone-500 dark:text-slate-400">ตัดเงินต้น</div>
+                  <div className="text-[11px] text-stone-500 dark:text-slate-400">{tr('ตัดเงินต้น', 'Principal', '本金')}</div>
                   <div className="mt-0.5 font-semibold text-stone-900 dark:text-slate-100">
                     ฿{formatThb(preview.principalPaid, 2)}
                   </div>
                 </div>
                 <div className="rounded-lg bg-white px-2.5 py-2 dark:bg-slate-900">
-                  <div className="text-[11px] text-stone-500 dark:text-slate-400">เงินต้นคงเหลือหลังจ่าย</div>
+                  <div className="text-[11px] text-stone-500 dark:text-slate-400">{tr('เงินต้นคงเหลือหลังจ่าย', 'Balance After', '还后剩余本金')}</div>
                   <div className="mt-0.5 font-bold text-stone-900 dark:text-slate-100">
                     ฿{formatThb(preview.remainingPrincipal, 2)}
                   </div>
@@ -1844,10 +1850,10 @@ function PaymentModalContent({
                     className="h-4 w-4 rounded border-stone-300 accent-teal-600 disabled:opacity-40"
                   />
                   <Building2 className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
-                  <span>รับสวัสดิการ ธ.ก.ส. งวดนี้ ({formatThaiMonthYearFromYm(benefitMonth)})</span>
+                  <span>{tr('รับสวัสดิการ ธ.ก.ส. งวดนี้', 'Claim BAAC benefit', '领取本期 BAAC 补贴')} ({formatThaiMonthYearFromYm(benefitMonth, locale)})</span>
                 </label>
                 <span className="tabular-nums text-[11px] font-semibold text-teal-700 dark:text-teal-300">
-                  อัตรา {formatBaht(applicableBenefitRate)}/ด.
+                  {tr('อัตรา', 'Rate', '额度')} {formatBaht(applicableBenefitRate, 0, locale)}{tr('/ด.', '/mo', '/月')}
                 </span>
               </div>
 
@@ -1863,11 +1869,11 @@ function PaymentModalContent({
                     return (
                       <>
                         <span className="text-teal-800 dark:text-teal-300">
-                          สวัสดิการช่วยผ่อน: <strong>{formatBaht(effectiveBen, 2)}</strong> (
+                          {tr('สวัสดิการช่วยผ่อน:', 'Subsidy:', '补贴金额：')} <strong>{formatBaht(effectiveBen, 2, locale)}</strong> (
                           {formatPercent(pct, 1)})
                         </span>
                         <span className="font-bold text-stone-900 dark:text-slate-100">
-                          จ่ายเองสุทธิ: {formatBaht(oop, 2)}
+                          {tr('จ่ายเองสุทธิ:', 'Net out-of-pocket:', '实际自付：')} {formatBaht(oop, 2, locale)}
                         </span>
                       </>
                     );
@@ -1875,7 +1881,7 @@ function PaymentModalContent({
                 </div>
               )}
               <p className="mt-1.5 text-[10px] text-teal-800/75 dark:text-teal-300/75">
-                ลดเฉพาะยอดจ่ายเงินสดของตัวเอง ไม่มีผลต่อยอดเงินต้น ดอกเบี้ย หรือหนี้คงเหลือธนาคาร
+                {tr('ลดเฉพาะยอดจ่ายเงินสดของตัวเอง ไม่มีผลต่อยอดเงินต้น ดอกเบี้ย หรือหนี้คงเหลือธนาคาร', 'Lowers your personal cash outlay only—does not affect bank principal, interest, or loan balance.', '仅降低您的个人现金实付支出，不影响银行本金、利息或贷款余额。')}
               </p>
             </div>
           )}
@@ -1885,13 +1891,13 @@ function PaymentModalContent({
               htmlFor="modal-payment-note"
               className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
             >
-              หมายเหตุ (ไม่บังคับ)
+              {tr('หมายเหตุ (ไม่บังคับ)', 'Note (Optional)', '备注（选填）')}
             </label>
             <input
               id="modal-payment-note"
               type="text"
               maxLength={300}
-              placeholder="เช่น โปะเพิ่มจากโบนัส / หักบัญชีอัตโนมัติ"
+              placeholder={tr('เช่น โปะเพิ่มจากโบนัส / หักบัญชีอัตโนมัติ', 'e.g. Bonus prepayment / auto-debit', '例如：奖金提前还款 / 自动扣款')}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               className="input-smooth mt-1.5 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -1904,20 +1910,20 @@ function PaymentModalContent({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-stone-700 dark:text-slate-200">
                   <Paperclip className="h-3.5 w-3.5 text-[#3f7660] dark:text-emerald-400" />
-                  แนบใบเสร็จ / เอกสารงวดนี้ ({attachedDocs.length})
+                  {tr('แนบใบเสร็จ / เอกสารงวดนี้', 'Receipts / Documents', '附件收据 / 文档')} ({attachedDocs.length})
                 </span>
                 <div className="flex items-center gap-1.5">
                   {isMainScheduled && benefitConfig.enabled && (
                     <select
-                      aria-label="ประเภทไฟล์ที่จะแนบ"
+                      aria-label={tr('ประเภทไฟล์ที่จะแนบ', 'Attachment category', '附件分类')}
                       value={attachCategory}
                       onChange={(e) =>
                         setAttachCategory(e.target.value as CondoDocumentCategory)
                       }
                       className="rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                     >
-                      <option value="receipt">ใบเสร็จธนาคาร</option>
-                      <option value="baac_claim">หลักฐานเบิก ธ.ก.ส.</option>
+                      <option value="receipt">{tr('ใบเสร็จธนาคาร', 'Bank Receipt', '银行收据')}</option>
+                      <option value="baac_claim">{tr('หลักฐานเบิก ธ.ก.ส.', 'BAAC Claim', 'BAAC 报销凭证')}</option>
                     </select>
                   )}
                   <input
@@ -1937,12 +1943,12 @@ function PaymentModalContent({
                     {uploadingDoc ? (
                       <>
                         <Loader2 className="h-3 w-3 animate-spin" />
-                        กำลังอัปโหลด...
+                        {tr('กำลังอัปโหลด...', 'Uploading...', '上传中...')}
                       </>
                     ) : (
                       <>
                         <Upload className="h-3 w-3" />
-                        แนบไฟล์ (รูป / PDF)
+                        {tr('แนบไฟล์ (รูป / PDF)', 'Attach (Image / PDF)', '上传附件（图片 / PDF）')}
                       </>
                     )}
                   </button>
@@ -1958,7 +1964,7 @@ function PaymentModalContent({
               {attachedDocs.length > 0 ? (
                 <ul className="mt-2.5 space-y-1.5">
                   {attachedDocs.map((doc) => {
-                    const catMeta = DOCUMENT_CATEGORY_META[doc.category];
+                    const catMeta = docCatMetaMap[doc.category];
                     return (
                       <li
                         key={doc.id}
@@ -1987,13 +1993,13 @@ function PaymentModalContent({
                               className="inline-flex items-center gap-1 rounded-md border border-stone-200 px-2 py-1 text-[10px] font-semibold text-stone-700 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                             >
                               <Eye className="h-3 w-3" />
-                              ดูไฟล์
+                              {tr('ดูไฟล์', 'View', '查看')}
                             </button>
                           )}
                           {onDeleteDocument && (
                             <button
                               type="button"
-                              aria-label={`ลบไฟล์ ${doc.title}`}
+                              aria-label={tr(`ลบไฟล์ ${doc.title}`, `Delete ${doc.title}`, `删除 ${doc.title}`)}
                               onClick={() => setPendingDeleteDoc(doc)}
                               className="inline-flex h-6 w-6 items-center justify-center rounded-md text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
                             >
@@ -2007,7 +2013,7 @@ function PaymentModalContent({
                 </ul>
               ) : (
                 <p className="mt-1.5 text-[11px] text-stone-400 dark:text-slate-500">
-                  เก็บใบเสร็จ PDF หรือสลิปรูปภาพไว้ผูกกับงวดนี้ได้ทันที (ไม่เกิน 15 MB · แสดงในคลังเอกสารอัตโนมัติ)
+                  {tr('เก็บใบเสร็จ PDF หรือสลิปรูปภาพไว้ผูกกับงวดนี้ได้ทันที (ไม่เกิน 15 MB · แสดงในคลังเอกสารอัตโนมัติ)', 'Store PDF receipts or slip images linked to this payment (up to 15 MB · shown in Documents Vault).', '可立即将 PDF 收据或凭证图片绑定至此笔还款（不超过 15 MB · 自动同步至文档库）。')}
                 </p>
               )}
             </div>
@@ -2032,7 +2038,7 @@ function PaymentModalContent({
                     className="btn-interactive inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                   >
                     <Undo2 className="h-3.5 w-3.5" />
-                    ยกเลิกสถานะชำระแล้ว
+                    {tr('ยกเลิกสถานะชำระแล้ว', 'Mark as Unpaid', '撤销已付状态')}
                   </button>
                 ) : (
                   <div className="animate-fade-in flex items-center gap-1.5">
@@ -2044,14 +2050,14 @@ function PaymentModalContent({
                       }}
                       className="btn-interactive rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
                     >
-                      ยืนยันยกเลิก
+                      {tr('ยืนยันยกเลิก', 'Confirm Revert', '确认撤销')}
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmDestructive(false)}
                       className="btn-interactive rounded-xl border border-stone-200 px-2.5 py-1.5 text-xs text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
-                      ไม่ยกเลิก
+                      {tr('ไม่ยกเลิก', 'Keep Paid', '保留')}
                     </button>
                   </div>
                 ))}
@@ -2064,7 +2070,7 @@ function PaymentModalContent({
                     className="btn-interactive inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    ลบรายการโปะนี้
+                    {tr('ลบรายการโปะนี้', 'Delete Prepayment', '删除此记录')}
                   </button>
                 ) : (
                   <div className="animate-fade-in flex items-center gap-1.5">
@@ -2076,14 +2082,14 @@ function PaymentModalContent({
                       }}
                       className="btn-interactive rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
                     >
-                      ยืนยันลบ
+                      {tr('ยืนยันลบ', 'Confirm Delete', '确认删除')}
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmDestructive(false)}
                       className="btn-interactive rounded-xl border border-stone-200 px-2.5 py-1.5 text-xs text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
-                      ยกเลิก
+                      {tr('ยกเลิก', 'Cancel', '取消')}
                     </button>
                   </div>
                 ))}
@@ -2095,14 +2101,14 @@ function PaymentModalContent({
                 onClick={onClose}
                 className="btn-interactive rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                ยกเลิก
+                {tr('ยกเลิก', 'Cancel', '取消')}
               </button>
               <button
                 type="submit"
                 id="modal-save-payment-btn"
                 className="btn-interactive rounded-xl bg-gradient-to-r from-[#3f7660] to-[#2e624d] px-4 py-2 text-xs font-semibold text-white shadow-md shadow-emerald-900/15 hover:brightness-105 dark:from-emerald-600 dark:to-teal-600"
               >
-                บันทึกและคำนวณใหม่
+                {tr('บันทึกและคำนวณใหม่', 'Save & Recalculate', '保存并重新计算')}
               </button>
             </div>
           </div>
@@ -2111,14 +2117,14 @@ function PaymentModalContent({
 
       <ConfirmDialog
         open={Boolean(pendingDeleteDoc)}
-        title="ลบไฟล์แนบนี้?"
+        title={tr('ลบไฟล์แนบนี้?', 'Delete attachment?', '删除此附件？')}
         description={
           pendingDeleteDoc
-            ? `ต้องการลบไฟล์ "${pendingDeleteDoc.title}" ออกจากรายการชำระและคลังเอกสารใช่ไหม?`
+            ? tr(`ต้องการลบไฟล์ "${pendingDeleteDoc.title}" ออกจากรายการชำระและคลังเอกสารใช่ไหม?`, `Remove "${pendingDeleteDoc.title}" from this payment and Documents Vault?`, `确定要从该还款记录和文档库中删除“${pendingDeleteDoc.title}”吗？`)
             : undefined
         }
-        confirmLabel="ลบไฟล์"
-        cancelLabel="ยกเลิก"
+        confirmLabel={tr('ลบไฟล์', 'Delete File', '删除文件')}
+        cancelLabel={tr('ยกเลิก', 'Cancel', '取消')}
         tone="danger"
         busy={deletingDoc}
         onCancel={() => setPendingDeleteDoc(null)}

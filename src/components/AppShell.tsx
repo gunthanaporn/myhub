@@ -14,8 +14,16 @@ import {
   Settings,
   StickyNote,
 } from 'lucide-react';
+import {
+  getLocalizedAppDescription,
+  getPageTitle,
+} from '@/lib/i18n/messages/common';
+import type { Locale } from '@/lib/i18n/types';
+import { trLocale } from '@/lib/i18n/types';
 import type { HubApp } from '@/lib/registry';
 import { AppIcon } from './AppIcon';
+import { useLanguage } from './LanguageProvider';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import { PrivacyToggle } from './PrivacyToggle';
 import { usePwa } from './PwaProvider';
 import { ThemeToggle } from './ThemeToggle';
@@ -27,11 +35,14 @@ interface AppShellProps {
   children: React.ReactNode;
 }
 
-function getSwitcherSubtitle(app: HubApp): string {
+function getSwitcherSubtitle(app: HubApp, locale: Locale): string {
   if (app.kind === 'internal') {
-    return app.description.trim() || 'แอปใน MyHub';
+    const desc = getLocalizedAppDescription(app, locale).trim();
+    return desc || trLocale(locale, 'แอปใน MyHub', 'Built-in MyHub app', 'MyHub 内置应用');
   }
-  if (!app.url) return 'ยังไม่ตั้งค่าลิงก์';
+  if (!app.url) {
+    return trLocale(locale, 'ยังไม่ตั้งค่าลิงก์', 'URL not configured', '尚未配置链接');
+  }
   try {
     return new URL(app.url).hostname.replace(/^www\./, '');
   } catch {
@@ -42,11 +53,16 @@ function getSwitcherSubtitle(app: HubApp): string {
 export function AppShell({ mode, userEmail, switcherApps, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const { locale, tr } = useLanguage();
   const { canInstall, promptInstall } = usePwa();
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const switcherRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    document.title = getPageTitle(pathname, locale);
+  }, [pathname, locale]);
 
   useEffect(() => {
     const onDocClick = (event: MouseEvent) => {
@@ -86,10 +102,10 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
   };
 
   const navItems = [
-    { href: '/', label: 'หน้าหลัก', icon: Home },
-    { href: '/apps/condo-loan', label: 'ผ่อนคอนโด', icon: Landmark },
-    { href: '/apps/notes', label: 'โน้ตด่วน', icon: StickyNote },
-    { href: '/settings', label: 'ตั้งค่า', icon: Settings },
+    { href: '/', label: tr('หน้าหลัก', 'Home', '首页'), icon: Home },
+    { href: '/apps/condo-loan', label: tr('ผ่อนคอนโด', 'CondoLoan', '房贷追踪'), icon: Landmark },
+    { href: '/apps/notes', label: tr('โน้ตด่วน', 'Notes', '快捷笔记'), icon: StickyNote },
+    { href: '/settings', label: tr('ตั้งค่า', 'Settings', '设置'), icon: Settings },
   ];
 
   const activeSwitcherApps = switcherApps.filter((a) => !a.isArchived);
@@ -151,11 +167,11 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
               <button
                 type="button"
                 onClick={() => void promptInstall()}
-                title="ติดตั้งแอป MyHub"
+                title={tr('ติดตั้งแอป MyHub', 'Install MyHub app', '安装 MyHub 应用')}
                 className="btn-interactive inline-flex h-9 items-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">ติดตั้งแอป</span>
+                <span className="hidden sm:inline">{tr('ติดตั้งแอป', 'Install', '安装应用')}</span>
               </button>
             )}
 
@@ -165,7 +181,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                 type="button"
                 onClick={() => setSwitcherOpen((prev) => !prev)}
                 aria-expanded={switcherOpen}
-                aria-label="สลับเว็บแอป"
+                aria-label={tr('สลับเว็บแอป', 'Switch web app', '切换应用')}
                 className={`btn-interactive inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold shadow-2xs ${
                   switcherOpen
                     ? 'border-slate-300 bg-slate-100 text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100'
@@ -173,7 +189,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                 }`}
               >
                 <Grid2x2 className="h-4 w-4" />
-                <span className="hidden sm:inline">สลับแอป</span>
+                <span className="hidden sm:inline">{tr('สลับแอป', 'Apps', '应用')}</span>
                 <ChevronDown
                   className={`hidden h-3.5 w-3.5 opacity-60 transition-transform duration-200 sm:inline ${
                     switcherOpen ? 'rotate-180' : ''
@@ -184,7 +200,11 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
               {switcherOpen && (
                 <div className="animate-popover-enter surface-glass absolute right-0 mt-2 w-72 rounded-2xl border border-slate-200/90 p-2 shadow-2xl shadow-slate-900/15 dark:border-slate-800 dark:shadow-black/50">
                   <div className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-400">
-                    แอปของคุณ ({activeSwitcherApps.length})
+                    {tr(
+                      `แอปของคุณ (${activeSwitcherApps.length})`,
+                      `Your Apps (${activeSwitcherApps.length})`,
+                      `我的应用 (${activeSwitcherApps.length})`
+                    )}
                   </div>
                   <div className="space-y-1">
                     {activeSwitcherApps.map((app, idx) => {
@@ -207,7 +227,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                               )}
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              {getSwitcherSubtitle(app)}
+                              {getSwitcherSubtitle(app, locale)}
                             </div>
                           </div>
                         </div>
@@ -255,6 +275,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
               )}
             </div>
 
+            <LanguageSwitcher variant="compact" />
             <PrivacyToggle />
             <ThemeToggle />
 
@@ -264,7 +285,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                 className="btn-interactive inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/90 px-2.5 text-xs font-semibold text-amber-800 hover:bg-amber-100/80 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300"
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                ทดลองใช้
+                {tr('ทดลองใช้', 'Preview', '预览')}
               </Link>
             ) : (
               <div className="flex items-center gap-2">
@@ -277,11 +298,11 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
                   type="button"
                   onClick={handleSignOut}
                   disabled={signingOut}
-                  title="ออกจากระบบ"
+                  title={tr('ออกจากระบบ', 'Sign out', '退出登录')}
                   className="btn-interactive inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/85 px-2.5 text-xs font-semibold text-slate-600 shadow-2xs hover:border-rose-300 hover:bg-rose-50/70 hover:text-rose-600 disabled:opacity-50 dark:border-slate-700/90 dark:bg-slate-900/85 dark:text-slate-300 dark:hover:border-rose-500/50 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
                 >
                   <LogOut className="h-4 w-4" />
-                  <span className="hidden sm:inline">ออก</span>
+                  <span className="hidden sm:inline">{tr('ออก', 'Sign out', '退出')}</span>
                 </button>
               </div>
             )}
@@ -297,12 +318,12 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
 
       <footer className="print:hidden border-t border-slate-200/60 pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-[calc(1rem+env(safe-area-inset-bottom))] dark:border-slate-800/60">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 text-xs text-slate-400 sm:px-6 dark:text-slate-500">
-          <span>MyHub · พื้นที่จัดการส่วนตัว</span>
+          <span>{tr('MyHub · พื้นที่จัดการส่วนตัว', 'MyHub · Personal Workspace', 'MyHub · 个人工作空间')}</span>
           <Link
             href="/settings"
             className="transition-colors hover:text-slate-700 dark:hover:text-slate-300"
           >
-            ตั้งค่า &amp; สถานะระบบ
+            {tr('ตั้งค่า & สถานะระบบ', 'Settings & System Status', '设置与系统状态')}
           </Link>
         </div>
       </footer>
@@ -310,7 +331,7 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
       {/* Mobile PWA Bottom Navigation Bar */}
       <nav
         id="myhub-mobile-bottom-nav"
-        aria-label="เมนูหลักบนมือถือ"
+        aria-label={tr('เมนูหลักบนมือถือ', 'Mobile primary navigation', '移动端主导航')}
         className="surface-glass print:hidden fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/85 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.12)] md:hidden dark:border-slate-800/90 dark:shadow-[0_-10px_28px_-12px_rgba(0,0,0,0.65)]"
       >
         <div className="mx-auto grid max-w-md grid-cols-4 px-2 py-1.5">

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
+import { useLanguage } from '@/components/LanguageProvider';
 
 /**
  * Tracks user's `prefers-reduced-motion: reduce` preference safely without SSR mismatch.
@@ -49,12 +50,17 @@ export function AnimatedNumber({
   sensitive,
   format,
 }: AnimatedNumberProps) {
+  const { intlLocale } = useLanguage();
   const safeTarget = Number.isFinite(value) ? value : 0;
   const reducedMotion = usePrefersReducedMotion();
   const [displayValue, setDisplayValue] = useState(safeTarget);
   const prevTargetRef = useRef<number | null>(null);
   const isSensitive =
-    sensitive ?? (prefix.includes('฿') || suffix.includes('บาท'));
+    sensitive ??
+    (prefix.includes('฿') ||
+      suffix.includes('บาท') ||
+      suffix.includes('THB') ||
+      suffix.includes('泰铢'));
 
   useEffect(() => {
     if (reducedMotion || typeof window === 'undefined') {
@@ -94,7 +100,7 @@ export function AnimatedNumber({
 
   const formatted = format
     ? format(displayValue)
-    : new Intl.NumberFormat('th-TH', {
+    : new Intl.NumberFormat(intlLocale, {
         minimumFractionDigits: decimals,
         maximumFractionDigits: decimals,
       }).format(displayValue);
@@ -198,6 +204,7 @@ export function FloatingToast({
   tone = 'ok',
   onClose,
 }: FloatingToastProps) {
+  const { tr } = useLanguage();
   if (!message) return null;
 
   const toneStyle =
@@ -231,7 +238,7 @@ export function FloatingToast({
           <button
             type="button"
             onClick={onClose}
-            aria-label="ปิดการแจ้งเตือน"
+            aria-label={tr('ปิดการแจ้งเตือน', 'Dismiss notification', '关闭通知')}
             className="btn-interactive ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-current/60 hover:bg-black/5 hover:text-current dark:hover:bg-white/10"
           >
             <X className="h-3.5 w-3.5" />

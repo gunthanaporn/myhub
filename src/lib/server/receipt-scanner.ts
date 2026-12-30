@@ -1,3 +1,4 @@
+import { trLocale, type Locale } from '../i18n/types.ts';
 import { isValidIsoDate } from '../condoloan/dates.ts';
 import {
   extractDateFromSnippet,
@@ -202,7 +203,10 @@ export function isPdfParseSufficient(parsed: ParsedBankReceipt): boolean {
 /**
  * Validates, coerces, and mathematically cross-checks structured JSON returned by Gemini Vision.
  */
-export function normalizeGeminiReceiptJson(raw: unknown): ParsedBankReceipt {
+export function normalizeGeminiReceiptJson(
+  raw: unknown,
+  locale: Locale = 'th'
+): ParsedBankReceipt {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const warnings: string[] = [];
 
@@ -235,7 +239,12 @@ export function normalizeGeminiReceiptJson(raw: unknown): ParsedBankReceipt {
         mathVerified = true;
       } else {
         warnings.push(
-          `ยอดตัดเงินต้น (${principalPaid.toLocaleString('en-US', { minimumFractionDigits: 2 })}) + ดอกเบี้ย (${interestPaid.toLocaleString('en-US', { minimumFractionDigits: 2 })}) ไม่ตรงกับยอดรวมที่ชำระ (${totalPaid.toLocaleString('en-US', { minimumFractionDigits: 2 })}) กรุณาตรวจสอบตัวเลขก่อนบันทึก`
+          trLocale(
+            locale,
+            `ยอดตัดเงินต้น (${principalPaid.toLocaleString('en-US', { minimumFractionDigits: 2 })}) + ดอกเบี้ย (${interestPaid.toLocaleString('en-US', { minimumFractionDigits: 2 })}) ไม่ตรงกับยอดรวมที่ชำระ (${totalPaid.toLocaleString('en-US', { minimumFractionDigits: 2 })}) กรุณาตรวจสอบตัวเลขก่อนบันทึก`,
+            `Principal (${principalPaid.toLocaleString('en-US', { minimumFractionDigits: 2 })}) + Interest (${interestPaid.toLocaleString('en-US', { minimumFractionDigits: 2 })}) does not equal Total Paid (${totalPaid.toLocaleString('en-US', { minimumFractionDigits: 2 })}). Please verify before saving.`,
+            `本金 (${principalPaid.toLocaleString('en-US', { minimumFractionDigits: 2 })}) + 利息 (${interestPaid.toLocaleString('en-US', { minimumFractionDigits: 2 })}) 与实付总额 (${totalPaid.toLocaleString('en-US', { minimumFractionDigits: 2 })}) 不一致，请在保存前核对。`
+          )
         );
       }
     } else if (interestPaid !== undefined && principalPaid === undefined) {
@@ -337,7 +346,8 @@ export function isEncryptedPdfBuffer(buffer: Uint8Array): boolean {
 
 export async function extractTextFromPdfBuffer(
   buffer: Uint8Array,
-  password?: string
+  password?: string,
+  locale: Locale = 'th'
 ): Promise<PdfTextExtractionResult> {
   const looksEncrypted = isEncryptedPdfBuffer(buffer);
   try {
@@ -386,15 +396,33 @@ export async function extractTextFromPdfBuffer(
         passwordIncorrect: pw.incorrect,
         wasEncrypted: true,
         error: pw.incorrect
-          ? 'รหัสผ่าน PDF ไม่ถูกต้อง กรุณาลองกรอกใหม่อีกครั้ง'
-          : 'ไฟล์ PDF นี้มีการใส่รหัสผ่าน กรุณากรอกรหัสผ่านเพื่อปลดล็อก',
+          ? trLocale(
+              locale,
+              'รหัสผ่าน PDF ไม่ถูกต้อง กรุณาลองกรอกใหม่อีกครั้ง',
+              'Incorrect PDF password. Please try again.',
+              'PDF 密码错误，请重新输入。'
+            )
+          : trLocale(
+              locale,
+              'ไฟล์ PDF นี้มีการใส่รหัสผ่าน กรุณากรอกรหัสผ่านเพื่อปลดล็อก',
+              'This PDF is password-protected. Enter the password to unlock it.',
+              '该 PDF 文件已加密，请输入密码以解锁读取。'
+            ),
       };
     }
     return {
       text: '',
       totalPages: 0,
       wasEncrypted: looksEncrypted,
-      error: err instanceof Error ? err.message : 'ไม่สามารถอ่านชั้นข้อความจากไฟล์ PDF ได้',
+      error:
+        err instanceof Error
+          ? err.message
+          : trLocale(
+              locale,
+              'ไม่สามารถอ่านชั้นข้อความจากไฟล์ PDF ได้',
+              'Unable to extract text from the PDF file.',
+              '无法从该 PDF 文件中提取文本。'
+            ),
     };
   }
 }
@@ -442,6 +470,7 @@ export async function scanReceiptWithGeminiVision(
     apiKey?: string;
     model?: string;
     fetchImpl?: typeof fetch;
+    locale?: Locale;
   }
 ): Promise<{
   ok: boolean;
@@ -449,6 +478,7 @@ export async function scanReceiptWithGeminiVision(
   parsed?: ParsedBankReceipt;
   error?: string;
 }> {
+  const locale: Locale = options?.locale ?? 'th';
   const apiKey = (options?.apiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
   const primaryModel = (
     options?.model ??
@@ -468,8 +498,12 @@ export async function scanReceiptWithGeminiVision(
     return {
       ok: false,
       model: primaryModel,
-      error:
+      error: trLocale(
+        locale,
         'ยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์ (เพิ่มคีย์ฟรีจาก Google AI Studio ใน Vercel Environment Variables)',
+        'GEMINI_API_KEY is not configured on the server (add a free key from Google AI Studio in Vercel Environment Variables).',
+        '服务端尚未配置 GEMINI_API_KEY（请在 Vercel 环境变量中添加 Google AI Studio 免费密钥）。'
+      ),
     };
   }
 
@@ -496,7 +530,12 @@ export async function scanReceiptWithGeminiVision(
     },
   });
 
-  let lastError = 'ไม่สามารถอ่านใบเสร็จด้วย Gemini Vision ได้';
+  let lastError = trLocale(
+    locale,
+    'ไม่สามารถอ่านใบเสร็จด้วย Gemini Vision ได้',
+    'Unable to read receipt with Gemini Vision.',
+    '无法使用 Gemini Vision 读取该收据。'
+  );
   let lastModel = primaryModel;
 
   for (let idx = 0; idx < candidateModels.length; idx += 1) {
@@ -522,8 +561,18 @@ export async function scanReceiptWithGeminiVision(
         ok: false,
         model,
         error: isTimeout
-          ? 'การอ่านใบเสร็จด้วย Gemini AI ใช้เวลานานเกินกำหนด กรุณาลองใหม่อีกครั้ง'
-          : 'ไม่สามารถเชื่อมต่อ Gemini Vision API ได้ในขณะนี้',
+          ? trLocale(
+              locale,
+              'การอ่านใบเสร็จด้วย Gemini AI ใช้เวลานานเกินกำหนด กรุณาลองใหม่อีกครั้ง',
+              'Gemini AI receipt scanning timed out. Please try again.',
+              'Gemini AI 识别收据超时，请重试。'
+            )
+          : trLocale(
+              locale,
+              'ไม่สามารถเชื่อมต่อ Gemini Vision API ได้ในขณะนี้',
+              'Unable to connect to the Gemini Vision API right now.',
+              '当前无法连接 Gemini Vision API。'
+            ),
       };
     }
 
@@ -540,7 +589,12 @@ export async function scanReceiptWithGeminiVision(
         return {
           ok: false,
           model,
-          error: 'GEMINI_API_KEY ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึงโมเดล กรุณาตรวจสอบคีย์ใน Vercel',
+          error: trLocale(
+            locale,
+            'GEMINI_API_KEY ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึงโมเดล กรุณาตรวจสอบคีย์ใน Vercel',
+            'GEMINI_API_KEY is invalid or lacks model access. Please check your Vercel key.',
+            'GEMINI_API_KEY 无效或无权访问该模型，请检查 Vercel 环境变量。'
+          ),
         };
       }
       if (
@@ -550,15 +604,24 @@ export async function scanReceiptWithGeminiVision(
         const detail = payload?.error?.message
           ? ` (${payload.error.message.slice(0, 140)})`
           : '';
-        lastError = `Gemini Vision ไม่สามารถอ่านไฟล์นี้ได้ [HTTP ${response.status}]${detail}`;
+        lastError = trLocale(
+          locale,
+          `Gemini Vision ไม่สามารถอ่านไฟล์นี้ได้ [HTTP ${response.status}]${detail}`,
+          `Gemini Vision could not read this file [HTTP ${response.status}]${detail}`,
+          `Gemini Vision 无法读取该文件 [HTTP ${response.status}]${detail}`
+        );
         continue;
       }
       if (response.status === 429) {
         return {
           ok: false,
           model,
-          error:
+          error: trLocale(
+            locale,
             'โควตาการเรียกใช้ Gemini API เต็มชั่วคราว กรุณารอสักครู่แล้วลองใหม่ หรือใช้โหมดวางข้อความแทน',
+            'Gemini API quota temporarily reached. Please retry shortly or use Paste Text mode.',
+            'Gemini API 配额暂时耗尽，请稍后重试或改用粘贴文本模式。'
+          ),
         };
       }
       const detail = payload?.error?.message
@@ -567,7 +630,12 @@ export async function scanReceiptWithGeminiVision(
       return {
         ok: false,
         model,
-        error: `Gemini Vision ไม่สามารถอ่านไฟล์นี้ได้ [HTTP ${response.status}]${detail}`,
+        error: trLocale(
+          locale,
+          `Gemini Vision ไม่สามารถอ่านไฟล์นี้ได้ [HTTP ${response.status}]${detail}`,
+          `Gemini Vision could not read this file [HTTP ${response.status}]${detail}`,
+          `Gemini Vision 无法读取该文件 [HTTP ${response.status}]${detail}`
+        ),
       };
     }
 
@@ -580,7 +648,12 @@ export async function scanReceiptWithGeminiVision(
       return {
         ok: false,
         model,
-        error: 'Gemini Vision ไม่พบข้อมูลใบเสร็จในไฟล์นี้ กรุณาตรวจสอบความคมชัดของรูปภาพ',
+        error: trLocale(
+          locale,
+          'Gemini Vision ไม่พบข้อมูลใบเสร็จในไฟล์นี้ กรุณาตรวจสอบความคมชัดของรูปภาพ',
+          'Gemini Vision found no receipt data in this file. Please ensure the image is clear.',
+          'Gemini Vision 未在该文件中检测到收据数据，请检查图片清晰度。'
+        ),
       };
     }
 
@@ -596,16 +669,26 @@ export async function scanReceiptWithGeminiVision(
       return {
         ok: false,
         model,
-        error: 'ไม่สามารถแปลงผลลัพธ์ JSON จาก Gemini Vision ได้ กรุณาลองสแกนใหม่อีกครั้ง',
+        error: trLocale(
+          locale,
+          'ไม่สามารถแปลงผลลัพธ์ JSON จาก Gemini Vision ได้ กรุณาลองสแกนใหม่อีกครั้ง',
+          'Unable to parse JSON response from Gemini Vision. Please try scanning again.',
+          '无法解析 Gemini Vision 返回的 JSON 结果，请重试扫描。'
+        ),
       };
     }
 
-    const parsed = normalizeGeminiReceiptJson(parsedJson);
+    const parsed = normalizeGeminiReceiptJson(parsedJson, locale);
     if (parsed.matchedFieldsCount === 0) {
       return {
         ok: false,
         model,
-        error: 'ไม่พบตัวเลขยอดชำระหรือดอกเบี้ยในภาพใบเสร็จนี้ กรุณาอัปโหลดรูปใบเสร็จชำระค่างวดที่ชัดเจน',
+        error: trLocale(
+          locale,
+          'ไม่พบตัวเลขยอดชำระหรือดอกเบี้ยในภาพใบเสร็จนี้ กรุณาอัปโหลดรูปใบเสร็จชำระค่างวดที่ชัดเจน',
+          'No payment or interest figures were found in this receipt. Please upload a clearer installment receipt image.',
+          '未在该收据中识别到还款或利息金额，请上传清晰的还款收据图片。'
+        ),
       };
     }
 
@@ -637,7 +720,9 @@ export async function scanReceiptFile(input: {
   apiKey?: string;
   model?: string;
   fetchImpl?: typeof fetch;
+  locale?: Locale;
 }): Promise<ReceiptScanResult> {
+  const locale: Locale = input.locale ?? 'th';
   const effectiveApiKey = (input.apiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
   const aiVisionConfigured = Boolean(effectiveApiKey);
   const mimeType = inferReceiptMimeType(input.mimeType, input.fileName);
@@ -646,7 +731,12 @@ export async function scanReceiptFile(input: {
     return {
       ok: false,
       aiVisionConfigured,
-      error: 'รองรับเฉพาะไฟล์รูปภาพ (JPG, PNG, WebP, HEIC) และไฟล์ PDF เท่านั้น',
+      error: trLocale(
+        locale,
+        'รองรับเฉพาะไฟล์รูปภาพ (JPG, PNG, WebP, HEIC) และไฟล์ PDF เท่านั้น',
+        'Only image files (JPG, PNG, WebP, HEIC) and PDF files are supported.',
+        '仅支持图片文件（JPG、PNG、WebP、HEIC）和 PDF 文件。'
+      ),
     };
   }
 
@@ -654,7 +744,12 @@ export async function scanReceiptFile(input: {
     return {
       ok: false,
       aiVisionConfigured,
-      error: 'ขนาดไฟล์สำหรับสแกนต้องไม่เกิน 4.2 MB (แนะนำครอปเฉพาะใบเสร็จหรือลดความละเอียดภาพ)',
+      error: trLocale(
+        locale,
+        'ขนาดไฟล์สำหรับสแกนต้องไม่เกิน 4.2 MB (แนะนำครอปเฉพาะใบเสร็จหรือลดความละเอียดภาพ)',
+        'File size for scanning must not exceed 4.2 MB (try cropping to the receipt or lowering resolution).',
+        '扫描文件大小不得超过 4.2 MB（建议仅裁剪收据区域或降低分辨率）。'
+      ),
     };
   }
 
@@ -665,7 +760,7 @@ export async function scanReceiptFile(input: {
 
   // Step 1 (Method 2 — Free PDF text extraction, including password-protected bank e-Receipts)
   if (mimeType === 'application/pdf' && (!input.preferAi || isEncryptedPdfBuffer(input.buffer))) {
-    const pdfResult = await extractTextFromPdfBuffer(input.buffer, input.pdfPassword);
+    const pdfResult = await extractTextFromPdfBuffer(input.buffer, input.pdfPassword, locale);
     pdfWasEncrypted = Boolean(pdfResult.wasEncrypted);
 
     if (pdfResult.needsPassword) {
@@ -676,14 +771,24 @@ export async function scanReceiptFile(input: {
         passwordIncorrect: Boolean(pdfResult.passwordIncorrect),
         wasEncryptedPdf: true,
         error: pdfResult.passwordIncorrect
-          ? 'รหัสผ่าน PDF ไม่ถูกต้อง กรุณาลองกรอกใหม่อีกครั้ง'
-          : 'ไฟล์ PDF นี้มีการใส่รหัสผ่าน กรุณากรอกรหัสผ่านเปิดไฟล์เพื่อปลดล็อกและอ่านข้อมูล',
+          ? trLocale(
+              locale,
+              'รหัสผ่าน PDF ไม่ถูกต้อง กรุณาลองกรอกใหม่อีกครั้ง',
+              'Incorrect PDF password. Please try again.',
+              'PDF 密码错误，请重新输入。'
+            )
+          : trLocale(
+              locale,
+              'ไฟล์ PDF นี้มีการใส่รหัสผ่าน กรุณากรอกรหัสผ่านเปิดไฟล์เพื่อปลดล็อกและอ่านข้อมูล',
+              'This PDF is password-protected. Enter the open password to unlock and read it.',
+              '该 PDF 文件已加密，请输入打开密码以解锁并读取内容。'
+            ),
       };
     }
 
     if (pdfResult.text.length > 0) {
       extractedTextPreview = pdfResult.text.slice(0, 600);
-      const parsedPdf = parseBankReceiptText(pdfResult.text);
+      const parsedPdf = parseBankReceiptText(pdfResult.text, locale);
       if (isPdfParseSufficient(parsedPdf)) {
         return {
           ok: true,
@@ -695,11 +800,19 @@ export async function scanReceiptFile(input: {
         };
       }
       pdfFallbackParsed = parsedPdf;
-      fallbackReason =
-        'ข้อความใน PDF อ่านได้ไม่ครบหรือฟอนต์ไทยเข้ารหัสพิเศษ จึงส่งต่อให้ Gemini AI Vision อ่านจากหน้าเอกสารแทน';
+      fallbackReason = trLocale(
+        locale,
+        'ข้อความใน PDF อ่านได้ไม่ครบหรือฟอนต์ไทยเข้ารหัสพิเศษ จึงส่งต่อให้ Gemini AI Vision อ่านจากหน้าเอกสารแทน',
+        'PDF text was incomplete or used custom font encoding; escalating to Gemini AI Vision.',
+        'PDF 文本提取不完整或使用特殊字体编码，已转交 Gemini AI Vision 识别。'
+      );
     } else {
-      fallbackReason =
-        'ไฟล์ PDF นี้เป็นภาพสแกน (ไม่มีชั้นข้อความ) จึงส่งต่อให้ Gemini AI Vision อ่านจากภาพแทน';
+      fallbackReason = trLocale(
+        locale,
+        'ไฟล์ PDF นี้เป็นภาพสแกน (ไม่มีชั้นข้อความ) จึงส่งต่อให้ Gemini AI Vision อ่านจากภาพแทน',
+        'This PDF appears to be a scanned image (no text layer); escalating to Gemini AI Vision.',
+        '该 PDF 为扫描图片（无文本层），已转交 Gemini AI Vision 识别。'
+      );
     }
   }
 
@@ -713,7 +826,12 @@ export async function scanReceiptFile(input: {
           ...pdfFallbackParsed,
           warnings: [
             ...pdfFallbackParsed.warnings,
-            'ปลดล็อก PDF เข้ารหัสแล้วแต่อ่านได้บางส่วน กรุณาตรวจสอบตัวเลข หรือแคปหน้าจอใบเสร็จมาอัปโหลดเป็นรูปภาพให้ AI อ่านแทน',
+            trLocale(
+              locale,
+              'ปลดล็อก PDF เข้ารหัสแล้วแต่อ่านได้บางส่วน กรุณาตรวจสอบตัวเลข หรือแคปหน้าจอใบเสร็จมาอัปโหลดเป็นรูปภาพให้ AI อ่านแทน',
+              'Encrypted PDF unlocked, but only partial text could be read. Please verify the figures or upload a screenshot for AI reading.',
+              '加密 PDF 已解锁，但仅提取到部分数据，请核对数字或上传收据截图交由 AI 识别。'
+            ),
           ],
         },
         extractedTextPreview,
@@ -725,8 +843,12 @@ export async function scanReceiptFile(input: {
       ok: false,
       aiVisionConfigured,
       wasEncryptedPdf: true,
-      error:
+      error: trLocale(
+        locale,
         'ปลดล็อกไฟล์ PDF สำเร็จแล้ว แต่ไม่พบข้อความตัวเลขที่อ่านได้โดยตรง (อาจเป็นภาพสแกนหรือฟอนต์ไทยเข้ารหัสพิเศษ) แนะนำให้แคปหน้าจอใบเสร็จแล้วอัปโหลดเป็นรูปภาพให้ Gemini AI อ่านครับ',
+        'PDF unlocked successfully, but no readable figures were found (it may be scanned or use custom font encoding). Try taking a screenshot and uploading it as an image for Gemini AI.',
+        'PDF 解锁成功，但未检测到可直接读取的数字（可能是扫描件或特殊编码字体），建议截取收据画面并作为图片上传给 Gemini AI 识别。'
+      ),
     };
   }
 
@@ -740,7 +862,12 @@ export async function scanReceiptFile(input: {
           ...pdfFallbackParsed,
           warnings: [
             ...pdfFallbackParsed.warnings,
-            'อ่านข้อมูลจาก PDF ได้บางส่วน — ตั้งค่า GEMINI_API_KEY เพื่อเปิด AI Vision ช่วยอ่านใบเสร็จที่ซับซ้อน',
+            trLocale(
+              locale,
+              'อ่านข้อมูลจาก PDF ได้บางส่วน — ตั้งค่า GEMINI_API_KEY เพื่อเปิด AI Vision ช่วยอ่านใบเสร็จที่ซับซ้อน',
+              'Only partial data was read from the PDF — configure GEMINI_API_KEY to enable AI Vision for complex receipts.',
+              '仅从 PDF 读取到部分信息 — 配置 GEMINI_API_KEY 可启用 AI Vision 处理复杂收据。'
+            ),
           ],
         },
         extractedTextPreview,
@@ -755,8 +882,18 @@ export async function scanReceiptFile(input: {
       fallbackReason,
       error:
         mimeType === 'application/pdf'
-          ? 'ไฟล์ PDF นี้เป็นภาพสแกนหรือเข้ารหัสฟอนต์พิเศษ และยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์ (เพิ่มคีย์ฟรีจาก Google AI Studio ใน Vercel เพื่อเปิด AI Vision)'
-          : 'การอ่านจากรูปภาพใบเสร็จต้องตั้งค่า GEMINI_API_KEY ใน Vercel Environment Variables ก่อน (ฟรีจาก Google AI Studio · ระหว่างนี้สามารถอัปโหลดไฟล์ PDF ของธนาคาร หรือวางข้อความสลิปได้ทันที)',
+          ? trLocale(
+              locale,
+              'ไฟล์ PDF นี้เป็นภาพสแกนหรือเข้ารหัสฟอนต์พิเศษ และยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์ (เพิ่มคีย์ฟรีจาก Google AI Studio ใน Vercel เพื่อเปิด AI Vision)',
+              'This PDF is scanned or uses custom font encoding, and GEMINI_API_KEY is not configured on the server (add a free Google AI Studio key in Vercel to enable AI Vision).',
+              '该 PDF 为扫描件或使用特殊字体编码，且服务端尚未配置 GEMINI_API_KEY（请在 Vercel 添加 Google AI Studio 免费密钥以启用 AI Vision）。'
+            )
+          : trLocale(
+              locale,
+              'การอ่านจากรูปภาพใบเสร็จต้องตั้งค่า GEMINI_API_KEY ใน Vercel Environment Variables ก่อน (ฟรีจาก Google AI Studio · ระหว่างนี้สามารถอัปโหลดไฟล์ PDF ของธนาคาร หรือวางข้อความสลิปได้ทันที)',
+              'Scanning receipt images requires GEMINI_API_KEY in Vercel Environment Variables (free from Google AI Studio). Meanwhile, you can upload bank e-Receipt PDFs or paste receipt text.',
+              '识别收据图片需先在 Vercel 环境变量中配置 GEMINI_API_KEY（可免费从 Google AI Studio 获取）。在此期间您可直接上传银行 PDF 电子收据或粘贴文本。'
+            ),
     };
   }
 
@@ -764,6 +901,7 @@ export async function scanReceiptFile(input: {
     apiKey: effectiveApiKey,
     model: input.model,
     fetchImpl: input.fetchImpl,
+    locale,
   });
 
   if (aiResult.ok && aiResult.parsed) {
@@ -786,7 +924,13 @@ export async function scanReceiptFile(input: {
         ...pdfFallbackParsed,
         warnings: [
           ...pdfFallbackParsed.warnings,
-          aiResult.error ?? 'Gemini AI Vision ไม่พร้อมใช้งานชั่วคราว จึงแสดงข้อมูลบางส่วนจาก PDF แทน',
+          aiResult.error ??
+            trLocale(
+              locale,
+              'Gemini AI Vision ไม่พร้อมใช้งานชั่วคราว จึงแสดงข้อมูลบางส่วนจาก PDF แทน',
+              'Gemini AI Vision is temporarily unavailable; showing partial PDF data instead.',
+              'Gemini AI Vision 暂时不可用，已改用 PDF 提取的部分数据。'
+            ),
         ],
       },
       extractedTextPreview,
@@ -800,6 +944,13 @@ export async function scanReceiptFile(input: {
     aiVisionConfigured: true,
     model: aiResult.model,
     fallbackReason,
-    error: aiResult.error ?? 'ไม่สามารถอ่านข้อมูลจากใบเสร็จนี้ได้',
+    error:
+      aiResult.error ??
+      trLocale(
+        locale,
+        'ไม่สามารถอ่านข้อมูลจากใบเสร็จนี้ได้',
+        'Unable to read data from this receipt.',
+        '无法从该收据中读取数据。'
+      ),
   };
 }

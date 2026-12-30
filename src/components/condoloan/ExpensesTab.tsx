@@ -12,15 +12,17 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useLanguage } from '@/components/LanguageProvider';
 import {
   addMonthsToIso,
   daysBetween,
+  formatDisplayYearLabel,
   formatThaiDate,
   isValidIsoDate,
 } from '@/lib/condoloan/dates';
 import type { CondoDocument, CondoExpense, ExpenseCategory } from '@/lib/condoloan/types';
 import { AnimatedNumber, Reveal } from '@/components/ui/MotionPrimitives';
-import { EXPENSE_CATEGORY_META, formatThb } from './formatters';
+import { formatThb, getExpenseCategoryMeta } from './formatters';
 
 interface ExpensesTabProps {
   expenses: CondoExpense[];
@@ -43,12 +45,7 @@ const CATEGORIES: ExpenseCategory[] = [
   'other',
 ];
 
-const RECURRENCE_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: '', label: 'จ่ายครั้งเดียว (ไม่แจ้งเตือนซ้ำ)' },
-  { value: '6', label: 'ทุก 6 เดือน' },
-  { value: '12', label: 'รายปี (ทุก 12 เดือน)' },
-  { value: '36', label: 'ทุก 3 ปี (เช่น ประกันอัคคีภัย)' },
-];
+
 
 export function ExpensesTab({
   expenses,
@@ -63,6 +60,14 @@ export function ExpensesTab({
   onAttachExpenseDocument,
   onPreviewDocument,
 }: ExpensesTabProps) {
+  const { locale, tr } = useLanguage();
+  const expenseMetaMap = getExpenseCategoryMeta(locale);
+  const recurrenceOptions: Array<{ value: string; label: string }> = [
+    { value: '', label: tr('จ่ายครั้งเดียว (ไม่แจ้งเตือนซ้ำ)', 'One-time (no repeat reminder)', '单次支出（不重复提醒）') },
+    { value: '6', label: tr('ทุก 6 เดือน', 'Every 6 months', '每 6 个月') },
+    { value: '12', label: tr('รายปี (ทุก 12 เดือน)', 'Annual (every 12 months)', '每年（每 12 个月）') },
+    { value: '36', label: tr('ทุก 3 ปี (เช่น ประกันอัคคีภัย)', 'Every 3 years (e.g. fire insurance)', '每 3 年（如火灾保险）') },
+  ];
   const [filterCategory, setFilterCategory] = useState<'all' | ExpenseCategory>('all');
   const [selectedYear, setSelectedYear] = useState<string>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -183,20 +188,20 @@ export function ExpensesTab({
 
     const parsedAmount = Number(amountInput);
     if (!isValidIsoDate(date)) {
-      setFormError('กรุณาเลือกวันที่ให้ถูกต้อง');
+      setFormError(tr('กรุณาเลือกวันที่ให้ถูกต้อง', 'Please choose a valid date.', '请选择有效日期。'));
       return;
     }
     if (!title.trim()) {
-      setFormError('กรุณากรอกชื่อรายการค่าใช้จ่าย');
+      setFormError(tr('กรุณากรอกชื่อรายการค่าใช้จ่าย', 'Please enter an expense title.', '请输入支出名称。'));
       return;
     }
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setFormError('กรุณาระบุจำนวนเงินที่มากกว่า 0 บาท');
+      setFormError(tr('กรุณาระบุจำนวนเงินที่มากกว่า 0 บาท', 'Please enter an amount greater than 0 THB.', '请输入大于 0 的金额。'));
       return;
     }
     const trimmedNextDue = nextDueDate.trim();
     if (trimmedNextDue && !isValidIsoDate(trimmedNextDue)) {
-      setFormError('รูปแบบวันครบกำหนดรอบถัดไปไม่ถูกต้อง');
+      setFormError(tr('รูปแบบวันครบกำหนดรอบถัดไปไม่ถูกต้อง', 'Invalid next renewal date.', '下次到期日格式无效。'));
       return;
     }
 
@@ -224,7 +229,7 @@ export function ExpensesTab({
         <section className="animate-fade-in rounded-2xl border border-amber-200/90 bg-amber-50/75 p-4 shadow-xs dark:border-amber-800/60 dark:bg-amber-950/30">
           <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
             <BellRing className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-            รายการค่าใช้จ่ายคอนโดที่ใกล้ครบกำหนดต่ออายุ (ใน 60 วัน)
+            {tr('รายการค่าใช้จ่ายคอนโดที่ใกล้ครบกำหนดต่ออายุ (ใน 60 วัน)', 'Upcoming Condo Expense Renewals (within 60 days)', '即将到期的公寓支出（60 天内）')}
           </div>
           <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
             {upcomingRenewals.map(({ exp, daysUntil }) => (
@@ -237,7 +242,7 @@ export function ExpensesTab({
                     {exp.title}
                   </div>
                   <div className="text-[11px] text-stone-500 dark:text-slate-400">
-                    กำหนด {formatThaiDate(exp.nextDueDate ?? null)} · รอบก่อน ฿{formatThb(exp.amount)}
+                    {tr('กำหนด', 'Due', '到期')} {formatThaiDate(exp.nextDueDate ?? null, locale)} · {tr('รอบก่อน', 'Last', '上次')} ฿{formatThb(exp.amount, 0, locale)}
                   </div>
                 </div>
                 <span
@@ -248,10 +253,10 @@ export function ExpensesTab({
                   }`}
                 >
                   {daysUntil < 0
-                    ? `เลยมา ${Math.abs(daysUntil)} วัน`
+                    ? tr(`เลยมา ${Math.abs(daysUntil)} วัน`, `${Math.abs(daysUntil)}d overdue`, `已逾期 ${Math.abs(daysUntil)} 天`)
                     : daysUntil === 0
-                      ? 'ครบกำหนดวันนี้'
-                      : `อีก ${daysUntil} วัน`}
+                      ? tr('ครบกำหนดวันนี้', 'Due today', '今日到期')
+                      : tr(`อีก ${daysUntil} วัน`, `In ${daysUntil}d`, `${daysUntil} 天后`)}
                 </span>
               </div>
             ))}
@@ -266,7 +271,7 @@ export function ExpensesTab({
           className="surface-card-warm hover-lift stagger-item rounded-2xl p-5"
         >
           <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
-            ค่าใช้จ่ายคอนโดอื่นๆ {selectedYear === 'all' ? 'รวม' : `ปี พ.ศ. ${Number(selectedYear) + 543}`}
+            {selectedYear === 'all' ? tr('ค่าใช้จ่ายคอนโดอื่นๆ รวม', 'Total Other Condo Expenses', '其他公寓支出合计') : tr(`ค่าใช้จ่ายคอนโดอื่นๆ ปี ${formatDisplayYearLabel(Number(selectedYear), 'th')}`, `Other Expenses (${formatDisplayYearLabel(Number(selectedYear), locale)})`, `${formatDisplayYearLabel(Number(selectedYear), locale)} 其他支出`)}
           </span>
           <div className="mt-2.5 text-xl font-bold tabular-nums text-stone-900 dark:text-slate-100">
             <AnimatedNumber
@@ -276,7 +281,7 @@ export function ExpensesTab({
             />
           </div>
           <p className="mt-1 text-[11px] text-stone-500 dark:text-slate-400">
-            ทั้งหมด {yearScopedExpenses.length} รายการ
+            {tr(`ทั้งหมด ${yearScopedExpenses.length} รายการ`, `${yearScopedExpenses.length} total items`, `共 ${yearScopedExpenses.length} 笔`)}
           </p>
         </article>
 
@@ -285,7 +290,7 @@ export function ExpensesTab({
           className="surface-card-warm hover-lift stagger-item rounded-2xl p-5"
         >
           <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
-            ค่าส่วนกลางสะสม
+            {tr('ค่าส่วนกลางสะสม', 'Common Area Fees', '累计物业费')}
           </span>
           <div className="mt-2.5 text-xl font-bold tabular-nums text-[#3f7660] dark:text-emerald-400">
             <AnimatedNumber
@@ -295,7 +300,7 @@ export function ExpensesTab({
             />
           </div>
           <p className="mt-1 text-[11px] text-stone-500 dark:text-slate-400">
-            ประกันอัคคีภัย ฿{formatThb(totals.byCategory.fire_insurance)}
+            {tr('ประกันอัคคีภัย', 'Fire Insurance', '火灾保险')} ฿{formatThb(totals.byCategory.fire_insurance, 0, locale)}
           </p>
         </article>
 
@@ -304,7 +309,7 @@ export function ExpensesTab({
           className="surface-card-warm hover-lift stagger-item rounded-2xl p-5"
         >
           <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
-            ตกแต่ง / ซ่อมแซม
+            {tr('ตกแต่ง / ซ่อมแซม', 'Renovation / Repairs', '装修与维修')}
           </span>
           <div className="mt-2.5 text-xl font-bold tabular-nums text-amber-700 dark:text-amber-400">
             <AnimatedNumber
@@ -314,7 +319,7 @@ export function ExpensesTab({
             />
           </div>
           <p className="mt-1 text-[11px] text-stone-500 dark:text-slate-400">
-            อื่นๆ ฿{formatThb(totals.byCategory.other)}
+            {tr('อื่นๆ', 'Other', '其他')} ฿{formatThb(totals.byCategory.other, 0, locale)}
           </p>
         </article>
 
@@ -323,7 +328,7 @@ export function ExpensesTab({
           className="surface-card-warm hover-lift stagger-item rounded-2xl bg-gradient-to-br from-stone-50/90 via-white to-emerald-50/40 p-5 dark:from-slate-900 dark:via-slate-900 dark:to-emerald-950/20"
         >
           <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
-            ต้นทุนคอนโดรวมที่จ่ายไปแล้ว
+            {tr('ต้นทุนคอนโดรวมที่จ่ายไปแล้ว', 'All-in Condo Spend to Date', '公寓累计总支出')}
           </span>
           <div className="mt-2.5 text-xl font-bold tabular-nums text-stone-900 dark:text-slate-100">
             <AnimatedNumber
@@ -333,18 +338,18 @@ export function ExpensesTab({
             />
           </div>
           <p className="mt-1 text-[11px] text-stone-500 tabular-nums dark:text-slate-400">
-            ค่างวด ฿{formatThb(totalLoanPaid)} + อื่นๆ ฿{formatThb(allTimeExpensesTotal)}
+            {tr('ค่างวด', 'Loan', '房贷')} ฿{formatThb(totalLoanPaid, 0, locale)} + {tr('อื่นๆ', 'Other', '其他')} ฿{formatThb(allTimeExpensesTotal, 0, locale)}
           </p>
           {housingBenefitEnabled && cumulativeBenefit > 0 && (
             <div className="mt-2 rounded-xl border border-teal-200/75 bg-teal-50/65 px-2.5 py-1.5 text-[11px] tabular-nums dark:border-teal-800/60 dark:bg-teal-950/35">
               <div className="flex items-center justify-between gap-2 text-teal-800 dark:text-teal-300">
-                <span>หักสวัสดิการ ธ.ก.ส.</span>
-                <span className="font-semibold">-฿{formatThb(cumulativeBenefit)}</span>
+                <span>{tr('หักสวัสดิการ ธ.ก.ส.', 'Less BAAC Benefit', '扣除 BAAC 补贴')}</span>
+                <span className="font-semibold">-฿{formatThb(cumulativeBenefit, 0, locale)}</span>
               </div>
               <div className="mt-0.5 flex items-center justify-between gap-2 font-bold text-stone-900 dark:text-slate-100">
-                <span>จ่ายเองสุทธิรวม</span>
+                <span>{tr('จ่ายเองสุทธิรวม', 'Net Out-of-Pocket', '实际自付合计')}</span>
                 <span>
-                  ฿{formatThb(Math.max(0, totalLoanPaid - cumulativeBenefit) + allTimeExpensesTotal)}
+                  ฿{formatThb(Math.max(0, totalLoanPaid - cumulativeBenefit) + allTimeExpensesTotal, 0, locale)}
                 </span>
               </div>
             </div>
@@ -356,9 +361,9 @@ export function ExpensesTab({
       {totals.grandTotal > 0 && (
         <section className="surface-card-warm animate-fade-in rounded-2xl p-4 sm:p-5">
           <div className="flex items-center justify-between text-xs font-semibold text-stone-700 dark:text-slate-200">
-            <span>สัดส่วนค่าใช้จ่ายตามหมวดหมู่</span>
+            <span>{tr('สัดส่วนค่าใช้จ่ายตามหมวดหมู่', 'Expense Breakdown by Category', '各类支出占比')}</span>
             <span className="tabular-nums text-stone-500 dark:text-slate-400">
-              รวม ฿{formatThb(totals.grandTotal)}
+              {tr('รวม', 'Total', '合计')} ฿{formatThb(totals.grandTotal, 0, locale)}
             </span>
           </div>
           <div className="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full bg-stone-100 dark:bg-slate-800">
@@ -372,9 +377,9 @@ export function ExpensesTab({
                   className="transition-all duration-500 ease-out"
                   style={{
                     width: `${pct}%`,
-                    backgroundColor: EXPENSE_CATEGORY_META[cat].dotColor,
+                    backgroundColor: expenseMetaMap[cat].dotColor,
                   }}
-                  title={`${EXPENSE_CATEGORY_META[cat].label}: ฿${formatThb(amount)} (${Math.round(pct)}%)`}
+                  title={`${expenseMetaMap[cat].label}: ฿${formatThb(amount, 0, locale)} (${Math.round(pct)}%)`}
                 />
               );
             })}
@@ -387,9 +392,9 @@ export function ExpensesTab({
                 <span key={cat} className="inline-flex items-center gap-1.5">
                   <span
                     className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: EXPENSE_CATEGORY_META[cat].dotColor }}
+                    style={{ backgroundColor: expenseMetaMap[cat].dotColor }}
                   />
-                  <span>{EXPENSE_CATEGORY_META[cat].shortLabel}</span>
+                  <span>{expenseMetaMap[cat].shortLabel}</span>
                   <strong className="text-stone-900 dark:text-slate-100">{pct}%</strong>
                 </span>
               );
@@ -404,7 +409,7 @@ export function ExpensesTab({
           <section className="surface-card-warm rounded-2xl p-5 sm:p-6">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-stone-900 dark:text-slate-100">
-                {editingId ? 'แก้ไขค่าใช้จ่ายคอนโด' : 'เพิ่มรายการค่าใช้จ่ายคอนโด'}
+                {editingId ? tr('แก้ไขค่าใช้จ่ายคอนโด', 'Edit Condo Expense', '编辑公寓支出') : tr('เพิ่มรายการค่าใช้จ่ายคอนโด', 'Add Condo Expense', '添加公寓支出')}
               </h2>
               {editingId && (
                 <button
@@ -413,7 +418,7 @@ export function ExpensesTab({
                   className="btn-interactive inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-stone-500 hover:bg-stone-100 hover:text-stone-800 dark:text-slate-400 dark:hover:bg-slate-800"
                 >
                   <X className="h-3.5 w-3.5" />
-                  ยกเลิก
+                  {tr('ยกเลิก', 'Cancel', '取消')}
                 </button>
               )}
             </div>
@@ -424,7 +429,7 @@ export function ExpensesTab({
                   htmlFor="exp-date"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  วันที่ชำระ
+                  {tr('วันที่ชำระ', 'Payment Date', '支出日期')}
                 </label>
                 <input
                   id="exp-date"
@@ -441,7 +446,7 @@ export function ExpensesTab({
                   htmlFor="exp-category"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  หมวดหมู่
+                  {tr('หมวดหมู่', 'Category', '类别')}
                 </label>
                 <select
                   id="exp-category"
@@ -451,7 +456,7 @@ export function ExpensesTab({
                 >
                   {CATEGORIES.map((cat) => (
                     <option key={cat} value={cat}>
-                      {EXPENSE_CATEGORY_META[cat].label}
+                      {expenseMetaMap[cat].label}
                     </option>
                   ))}
                 </select>
@@ -462,14 +467,14 @@ export function ExpensesTab({
                   htmlFor="exp-title"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  ชื่อรายการ
+                  {tr('ชื่อรายการ', 'Title', '项目名称')}
                 </label>
                 <input
                   id="exp-title"
                   type="text"
                   required
                   maxLength={150}
-                  placeholder="เช่น ค่าส่วนกลางปี 2570, ล้างแอร์, ประกันอัคคีภัย"
+                  placeholder={tr('เช่น ค่าส่วนกลางปี 2570, ล้างแอร์, ประกันอัคคีภัย', 'e.g. 2027 Common fee, AC cleaning, fire insurance', '例如：2027年物业费、空调清洗、火灾保险')}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -481,7 +486,7 @@ export function ExpensesTab({
                   htmlFor="exp-amount"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  จำนวนเงิน (บาท)
+                  {tr('จำนวนเงิน (บาท)', 'Amount (THB)', '金额（泰铢）')}
                 </label>
                 <input
                   id="exp-amount"
@@ -504,7 +509,7 @@ export function ExpensesTab({
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700 dark:text-slate-300"
                   >
                     <Repeat className="h-3.5 w-3.5 text-[#3f7660] dark:text-emerald-400" />
-                    รอบการจ่ายซ้ำ / แจ้งเตือนต่ออายุ
+                    {tr('รอบการจ่ายซ้ำ / แจ้งเตือนต่ออายุ', 'Recurrence / Renewal Reminder', '重复周期 / 续费提醒')}
                   </label>
                   <select
                     id="exp-recurrence"
@@ -512,7 +517,7 @@ export function ExpensesTab({
                     onChange={(e) => handleRecurrenceChange(e.target.value)}
                     className="input-smooth mt-1 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                   >
-                    {RECURRENCE_OPTIONS.map((opt) => (
+                    {recurrenceOptions.map((opt) => (
                       <option key={opt.value} value={opt.value}>
                         {opt.label}
                       </option>
@@ -526,7 +531,7 @@ export function ExpensesTab({
                       htmlFor="exp-next-due"
                       className="block text-[11px] font-medium text-stone-500 dark:text-slate-400"
                     >
-                      วันครบกำหนดรอบถัดไป (แจ้งเตือนผ่าน Push ล่วงหน้า 30 / 7 / 0 วัน)
+                      {tr('วันครบกำหนดรอบถัดไป (แจ้งเตือนผ่าน Push ล่วงหน้า 30 / 7 / 0 วัน)', 'Next due date (push alerts at 30 / 7 / 0 days before)', '下次到期日（提前 30 / 7 / 0 天推送提醒）')}
                     </label>
                     <input
                       id="exp-next-due"
@@ -544,13 +549,13 @@ export function ExpensesTab({
                   htmlFor="exp-note"
                   className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
                 >
-                  หมายเหตุ (ไม่บังคับ)
+                  {tr('หมายเหตุ (ไม่บังคับ)', 'Note (Optional)', '备注（选填）')}
                 </label>
                 <input
                   id="exp-note"
                   type="text"
                   maxLength={300}
-                  placeholder="รายละเอียดเพิ่มเติม..."
+                  placeholder={tr('รายละเอียดเพิ่มเติม...', 'Additional details...', '更多备注详情...')}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   className="input-smooth mt-1 w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-[#3f7660] focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -569,7 +574,7 @@ export function ExpensesTab({
                 className="btn-interactive inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#3f7660] to-[#2e624d] px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-emerald-900/15 hover:brightness-105 dark:from-emerald-600 dark:to-teal-600"
               >
                 <Plus className="h-4 w-4" />
-                {editingId ? 'บันทึกการแก้ไข' : 'เพิ่มค่าใช้จ่าย'}
+                {editingId ? tr('บันทึกการแก้ไข', 'Save Changes', '保存修改') : tr('เพิ่มค่าใช้จ่าย', 'Add Expense', '添加支出')}
               </button>
             </form>
           </section>
@@ -580,21 +585,21 @@ export function ExpensesTab({
               <div className="flex items-center gap-2">
                 <Receipt className="h-4.5 w-4.5 text-stone-400" />
                 <h2 className="text-sm font-bold text-stone-900 dark:text-slate-100">
-                  ประวัติค่าใช้จ่ายคอนโด ({filteredExpenses.length})
+                  {tr(`ประวัติค่าใช้จ่ายคอนโด (${filteredExpenses.length})`, `Expense History (${filteredExpenses.length})`, `公寓支出记录（${filteredExpenses.length}）`)}
                 </h2>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <select
-                  aria-label="กรองตามปี พ.ศ."
+                  aria-label={tr('กรองตามปี พ.ศ.', 'Filter by year', '按年份筛选')}
                   value={selectedYear}
                   onChange={(e) => setSelectedYear(e.target.value)}
                   className="input-smooth rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 outline-none focus:border-[#3f7660] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
                 >
-                  <option value="all">ทุกปี</option>
+                  <option value="all">{tr('ทุกปี', 'All Years', '全部年份')}</option>
                   {availableYears.map((y) => (
                     <option key={y} value={y}>
-                      พ.ศ. {Number(y) + 543} ({y})
+                      {locale === 'th' ? `${formatDisplayYearLabel(Number(y), 'th')} (${y})` : formatDisplayYearLabel(Number(y), locale)}
                     </option>
                   ))}
                 </select>
@@ -605,7 +610,7 @@ export function ExpensesTab({
                   className="btn-interactive inline-flex items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  ส่งออก CSV
+                  {tr('ส่งออก CSV', 'Export CSV', '导出 CSV')}
                 </button>
               </div>
             </div>
@@ -620,7 +625,7 @@ export function ExpensesTab({
                     : 'bg-stone-100 text-stone-600 hover:bg-stone-200/70 dark:bg-slate-800 dark:text-slate-300'
                 }`}
               >
-                ทั้งหมด
+                {tr('ทั้งหมด', 'All', '全部')}
               </button>
               {CATEGORIES.map((cat) => (
                 <button
@@ -633,7 +638,7 @@ export function ExpensesTab({
                       : 'bg-stone-100 text-stone-600 hover:bg-stone-200/70 dark:bg-slate-800 dark:text-slate-300'
                   }`}
                 >
-                  {EXPENSE_CATEGORY_META[cat].shortLabel}
+                  {expenseMetaMap[cat].shortLabel}
                 </button>
               ))}
             </div>
@@ -644,11 +649,11 @@ export function ExpensesTab({
             >
               {filteredExpenses.length === 0 ? (
                 <div className="py-12 text-center text-sm text-stone-400 dark:text-slate-500">
-                  ยังไม่มีรายการค่าใช้จ่ายตามตัวกรองที่เลือก
+                  {tr('ยังไม่มีรายการค่าใช้จ่ายตามตัวกรองที่เลือก', 'No expenses match your filter.', '暂无符合筛选条件的支出记录。')}
                 </div>
               ) : (
                 filteredExpenses.map((exp) => {
-                  const meta = EXPENSE_CATEGORY_META[exp.category];
+                  const meta = expenseMetaMap[exp.category];
                   const isConfirming = confirmDeleteId === exp.id;
                   const attachedDocs = documents.filter((d) => d.linkedExpenseId === exp.id);
                   const isUploading = uploadingExpId === exp.id;
@@ -665,12 +670,12 @@ export function ExpensesTab({
                             {meta.shortLabel}
                           </span>
                           <span className="text-xs tabular-nums text-stone-500 dark:text-slate-400">
-                            {formatThaiDate(exp.date)}
+                            {formatThaiDate(exp.date, locale)}
                           </span>
                           {exp.nextDueDate && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
                               <Repeat className="h-2.5 w-2.5" />
-                              รอบถัดไป {formatThaiDate(exp.nextDueDate)}
+                              {tr('รอบถัดไป', 'Next', '下次')} {formatThaiDate(exp.nextDueDate, locale)}
                             </span>
                           )}
                           {attachedDocs.map((doc) => (
@@ -681,7 +686,7 @@ export function ExpensesTab({
                               className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-800 transition hover:bg-sky-100 dark:bg-sky-950/50 dark:text-sky-300"
                             >
                               <Paperclip className="h-2.5 w-2.5" />
-                              ใบเสร็จแนบ
+                              {tr('ใบเสร็จแนบ', 'Receipt', '附件收据')}
                             </button>
                           ))}
                         </div>
@@ -697,7 +702,7 @@ export function ExpensesTab({
 
                       <div className="flex items-center justify-between gap-3 sm:justify-end">
                         <span className="text-sm font-bold tabular-nums text-stone-900 dark:text-slate-100">
-                          ฿{formatThb(exp.amount, 2)}
+                          ฿{formatThb(exp.amount, 2, locale)}
                         </span>
                         {isConfirming ? (
                           <div className="animate-fade-in flex items-center gap-1.5">
@@ -710,21 +715,21 @@ export function ExpensesTab({
                               }}
                               className="btn-interactive rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700"
                             >
-                              ยืนยันลบ
+                              {tr('ยืนยันลบ', 'Confirm', '确认删除')}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(null)}
                               className="btn-interactive rounded-lg border border-stone-200 px-2 py-1 text-[11px] text-stone-600 hover:bg-stone-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                             >
-                              ยกเลิก
+                              {tr('ยกเลิก', 'Cancel', '取消')}
                             </button>
                           </div>
                         ) : (
                           <div className="flex items-center gap-1">
                             {onAttachExpenseDocument && (
                               <label
-                                title="แนบใบเสร็จ / กรมธรรม์"
+                                title={tr('แนบใบเสร็จ / กรมธรรม์', 'Attach receipt / policy', '附加收据 / 保单')}
                                 className={`btn-interactive inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-stone-400 hover:bg-sky-50 hover:text-sky-700 dark:hover:bg-sky-950/50 dark:hover:text-sky-300 ${
                                   isUploading ? 'animate-pulse opacity-60 pointer-events-none' : ''
                                 }`}
@@ -754,7 +759,7 @@ export function ExpensesTab({
                                 setConfirmDeleteId(null);
                                 startEdit(exp);
                               }}
-                              aria-label={`แก้ไข ${exp.title}`}
+                              aria-label={tr(`แก้ไข ${exp.title}`, `Edit ${exp.title}`, `编辑 ${exp.title}`)}
                               className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                             >
                               <Pencil className="h-3.5 w-3.5" />
@@ -762,7 +767,7 @@ export function ExpensesTab({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(exp.id)}
-                              aria-label={`ลบ ${exp.title}`}
+                              aria-label={tr(`ลบ ${exp.title}`, `Delete ${exp.title}`, `删除 ${exp.title}`)}
                               className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
                             >
                               <Trash2 className="h-3.5 w-3.5" />

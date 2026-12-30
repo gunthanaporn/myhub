@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readLocaleFromRequest } from '@/lib/i18n/server';
+import { trLocale, type Locale } from '@/lib/i18n/types';
 import {
   clampDueDaysBefore,
   DEFAULT_PUSH_PREFERENCES,
@@ -13,11 +15,11 @@ import { getSupabaseServerClient, requireOwnerSession } from '@/lib/supabase/ser
 
 const NO_STORE = { 'Cache-Control': 'no-store, max-age=0' };
 
-function mapSubscriptionRow(row: Record<string, unknown>): StoredPushSubscription {
+function mapSubscriptionRow(row: Record<string, unknown>, locale: Locale = 'th'): StoredPushSubscription {
   return {
     id: String(row.id),
     endpoint: String(row.endpoint ?? ''),
-    deviceLabel: String(row.device_label ?? 'อุปกรณ์เว็บ'),
+    deviceLabel: String(row.device_label ?? trLocale(locale, 'อุปกรณ์เว็บ', 'Web device', '网页设备')),
     enabled: Boolean(row.enabled),
     notifyCondoLoanDue: Boolean(row.notify_condoloan_due ?? true),
     notifyCondoLoanDueDaysBefore: clampDueDaysBefore(
@@ -29,7 +31,8 @@ function mapSubscriptionRow(row: Record<string, unknown>): StoredPushSubscriptio
   };
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const locale = readLocaleFromRequest(request);
   const session = await requireOwnerSession();
   if (session.mode === 'unauthenticated') {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE });
@@ -95,7 +98,7 @@ export async function GET() {
   }
 
   const subscriptions = (data ?? []).map((row) =>
-    mapSubscriptionRow(row as Record<string, unknown>)
+    mapSubscriptionRow(row as Record<string, unknown>, locale)
   );
   const first = subscriptions[0];
   const preferences: PushNotificationPreferences = first
@@ -120,6 +123,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const locale = readLocaleFromRequest(request);
   const session = await requireOwnerSession();
   if (session.mode === 'unauthenticated') {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE });
@@ -129,7 +133,7 @@ export async function POST(request: NextRequest) {
   }
   if (session.mode === 'preview') {
     return NextResponse.json(
-      { error: 'ต้องเชื่อมต่อ Supabase กลางก่อนจึงจะบันทึกการรับแจ้งเตือนได้' },
+      { error: trLocale(locale, 'ต้องเชื่อมต่อ Supabase กลางก่อนจึงจะบันทึกการรับแจ้งเตือนได้', 'Connect the central Supabase project before saving push subscriptions.', '请先连接中心 Supabase 项目后再保存通知订阅。') },
       { status: 400, headers: NO_STORE }
     );
   }
@@ -156,7 +160,7 @@ export async function POST(request: NextRequest) {
 
   if (!isValidPushEndpoint(endpoint) || !p256dh || !auth) {
     return NextResponse.json(
-      { error: 'ข้อมูล Push Subscription ไม่ถูกต้องหรือไม่ครบถ้วน' },
+      { error: trLocale(locale, 'ข้อมูล Push Subscription ไม่ถูกต้องหรือไม่ครบถ้วน', 'Invalid or incomplete Push Subscription payload.', '推送订阅信息无效或不完整。') },
       { status: 400, headers: NO_STORE }
     );
   }
@@ -165,7 +169,7 @@ export async function POST(request: NextRequest) {
   const deviceLabel =
     typeof body.deviceLabel === 'string' && body.deviceLabel.trim()
       ? body.deviceLabel.trim().slice(0, 60)
-      : detectDeviceLabel(userAgent);
+      : detectDeviceLabel(userAgent, locale);
 
   const notifyDue =
     typeof body.notifyCondoLoanDue === 'boolean'
@@ -181,7 +185,7 @@ export async function POST(request: NextRequest) {
   const client = await getSupabaseServerClient(hubSchema);
   if (!client) {
     return NextResponse.json(
-      { error: 'ไม่สามารถเชื่อมต่อ Supabase ได้' },
+      { error: trLocale(locale, 'ไม่สามารถเชื่อมต่อ Supabase ได้', 'Unable to connect to Supabase.', '无法连接 Supabase。') },
       { status: 500, headers: NO_STORE }
     );
   }
@@ -211,7 +215,12 @@ export async function POST(request: NextRequest) {
   if (error) {
     return NextResponse.json(
       {
-        error: `บันทึก Push Subscription ไม่สำเร็จ (${error.message}) — ตรวจสอบว่ารันไฟล์ 05_push_notifications_schema.sql แล้ว`,
+        error: trLocale(
+          locale,
+          `บันทึก Push Subscription ไม่สำเร็จ (${error.message}) — ตรวจสอบว่ารันไฟล์ 05_push_notifications_schema.sql แล้ว`,
+          `Failed to save Push Subscription (${error.message}) — verify 05_push_notifications_schema.sql has been executed.`,
+          `保存推送订阅失败（${error.message}）— 请确认已执行 05_push_notifications_schema.sql。`
+        ),
       },
       { status: 500, headers: NO_STORE }
     );
@@ -220,13 +229,14 @@ export async function POST(request: NextRequest) {
   return NextResponse.json(
     {
       ok: true,
-      subscription: mapSubscriptionRow(data as Record<string, unknown>),
+      subscription: mapSubscriptionRow(data as Record<string, unknown>, locale),
     },
     { headers: NO_STORE }
   );
 }
 
 export async function PATCH(request: NextRequest) {
+  const locale = readLocaleFromRequest(request);
   const session = await requireOwnerSession();
   if (session.mode === 'unauthenticated') {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE });
@@ -236,7 +246,7 @@ export async function PATCH(request: NextRequest) {
   }
   if (session.mode === 'preview') {
     return NextResponse.json(
-      { error: 'ต้องเชื่อมต่อ Supabase กลางก่อนจึงจะบันทึกการตั้งค่าแจ้งเตือนได้' },
+      { error: trLocale(locale, 'ต้องเชื่อมต่อ Supabase กลางก่อนจึงจะบันทึกการตั้งค่าแจ้งเตือนได้', 'Connect the central Supabase project before saving notification preferences.', '请先连接中心 Supabase 项目后再保存通知设置。') },
       { status: 400, headers: NO_STORE }
     );
   }
@@ -263,7 +273,7 @@ export async function PATCH(request: NextRequest) {
 
   if (Object.keys(updatePayload).length === 0) {
     return NextResponse.json(
-      { error: 'ไม่มีข้อมูลการตั้งค่าที่จะอัปเดต' },
+      { error: trLocale(locale, 'ไม่มีข้อมูลการตั้งค่าที่จะอัปเดต', 'No notification settings to update.', '没有需要更新的通知设置。') },
       { status: 400, headers: NO_STORE }
     );
   }
@@ -272,7 +282,7 @@ export async function PATCH(request: NextRequest) {
   const client = await getSupabaseServerClient(hubSchema);
   if (!client) {
     return NextResponse.json(
-      { error: 'ไม่สามารถเชื่อมต่อ Supabase ได้' },
+      { error: trLocale(locale, 'ไม่สามารถเชื่อมต่อ Supabase ได้', 'Unable to connect to Supabase.', '无法连接 Supabase。') },
       { status: 500, headers: NO_STORE }
     );
   }
@@ -290,6 +300,7 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const locale = readLocaleFromRequest(request);
   const session = await requireOwnerSession();
   if (session.mode === 'unauthenticated') {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE });
@@ -319,7 +330,7 @@ export async function DELETE(request: NextRequest) {
   const client = await getSupabaseServerClient(hubSchema);
   if (!client) {
     return NextResponse.json(
-      { error: 'ไม่สามารถเชื่อมต่อ Supabase ได้' },
+      { error: trLocale(locale, 'ไม่สามารถเชื่อมต่อ Supabase ได้', 'Unable to connect to Supabase.', '无法连接 Supabase。') },
       { status: 500, headers: NO_STORE }
     );
   }

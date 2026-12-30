@@ -1,3 +1,4 @@
+import { getIntlLocale, trLocale, type Locale } from '../i18n/types.ts';
 import { normalizeFinancialProfile } from './advisor.ts';
 import { normalizeHousingBenefitConfig } from './benefit.ts';
 import { formatThaiDate, isValidIsoDate } from './dates.ts';
@@ -72,12 +73,14 @@ export const ALLOWED_DOCUMENT_MIME_TYPES = new Set<string>([
   'application/pdf',
 ]);
 
-const EXPENSE_CATEGORY_LABEL: Record<ExpenseCategory, string> = {
-  common_fee: 'ค่าส่วนกลาง',
-  fire_insurance: 'ประกันอัคคีภัย',
-  renovation: 'ค่าตกแต่ง / ซ่อมแซม',
-  other: 'อื่นๆ',
-};
+function getExpenseCategoryLabelMap(locale: Locale = 'th'): Record<ExpenseCategory, string> {
+  return {
+    common_fee: trLocale(locale, 'ค่าส่วนกลาง', 'Common Area Fee', '物业费'),
+    fire_insurance: trLocale(locale, 'ประกันอัคคีภัย', 'Fire Insurance', '火灾保险'),
+    renovation: trLocale(locale, 'ค่าตกแต่ง / ซ่อมแซม', 'Renovation / Repairs', '装修与维修'),
+    other: trLocale(locale, 'อื่นๆ', 'Other', '其他'),
+  };
+}
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
@@ -91,13 +94,19 @@ export interface RateScheduleValidationResult {
 
 export function validateRateSchedule(
   tiers: InterestRateTier[],
-  options?: { minScheduledPayment?: number }
+  options?: { minScheduledPayment?: number; locale?: Locale }
 ): RateScheduleValidationResult {
+  const locale = options?.locale ?? 'th';
   const minPayment = options?.minScheduledPayment ?? MIN_SCHEDULED_PAYMENT;
   if (!Array.isArray(tiers) || tiers.length === 0) {
     return {
       ok: false,
-      error: 'กรุณาระบุช่วงอัตราดอกเบี้ยอย่างน้อย 1 ช่วง',
+      error: trLocale(
+        locale,
+        'กรุณาระบุช่วงอัตราดอกเบี้ยอย่างน้อย 1 ช่วง',
+        'Please specify at least 1 interest rate tier.',
+        '请至少配置 1 个利率阶段。'
+      ),
       sortedTiers: [],
     };
   }
@@ -112,7 +121,9 @@ export function validateRateSchedule(
           : Number(t.scheduledPayment);
       return {
         id: typeof t.id === 'string' && t.id.trim() ? t.id.trim() : `tier-${i + 1}`,
-        label: t.label.trim().slice(0, 80) || `ช่วงที่ ${i + 1}`,
+        label:
+          t.label.trim().slice(0, 80) ||
+          trLocale(locale, `ช่วงที่ ${i + 1}`, `Tier ${i + 1}`, `第${i + 1}阶段`),
         fromMonth: Math.round(Number(t.fromMonth)),
         toMonth:
           t.toMonth === null || t.toMonth === undefined || (t.toMonth as unknown) === ''
@@ -130,7 +141,12 @@ export function validateRateSchedule(
   if (!isFiniteNumber(sortedTiers[0].fromMonth) || sortedTiers[0].fromMonth !== 1) {
     return {
       ok: false,
-      error: 'ช่วงอัตราดอกเบี้ยแรกต้องเริ่มต้นที่งวดที่ 1',
+      error: trLocale(
+        locale,
+        'ช่วงอัตราดอกเบี้ยแรกต้องเริ่มต้นที่งวดที่ 1',
+        'The first interest rate tier must start at installment #1.',
+        '第一个利率阶段必须从第 1 期开始。'
+      ),
       sortedTiers,
     };
   }
@@ -140,21 +156,36 @@ export function validateRateSchedule(
     if (!isFiniteNumber(tier.fromMonth) || tier.fromMonth < 1) {
       return {
         ok: false,
-        error: `งวดเริ่มต้นของ "${tier.label}" ต้องเป็นตัวเลขตั้งแต่ 1 ขึ้นไป`,
+        error: trLocale(
+          locale,
+          `งวดเริ่มต้นของ "${tier.label}" ต้องเป็นตัวเลขตั้งแต่ 1 ขึ้นไป`,
+          `Start month for "${tier.label}" must be 1 or greater.`,
+          `“${tier.label}”的起始期数必须大于或等于 1。`
+        ),
         sortedTiers,
       };
     }
     if (!isFiniteNumber(tier.annualRate) || tier.annualRate < 0 || tier.annualRate > 30) {
       return {
         ok: false,
-        error: `อัตราดอกเบี้ยของ "${tier.label}" ต้องอยู่ระหว่าง 0% – 30%`,
+        error: trLocale(
+          locale,
+          `อัตราดอกเบี้ยของ "${tier.label}" ต้องอยู่ระหว่าง 0% – 30%`,
+          `Interest rate for "${tier.label}" must be between 0% and 30%.`,
+          `“${tier.label}”的年利率必须在 0% – 30% 之间。`
+        ),
         sortedTiers,
       };
     }
     if (tier.toMonth !== null && (!isFiniteNumber(tier.toMonth) || tier.toMonth < tier.fromMonth)) {
       return {
         ok: false,
-        error: `ช่วงงวดของ "${tier.label}" ไม่ถูกต้อง (งวดสิ้นสุดน้อยกว่างวดเริ่มต้น)`,
+        error: trLocale(
+          locale,
+          `ช่วงงวดของ "${tier.label}" ไม่ถูกต้อง (งวดสิ้นสุดน้อยกว่างวดเริ่มต้น)`,
+          `Invalid month range for "${tier.label}" (end month is before start month).`,
+          `“${tier.label}”的期数范围无效（结束期数早于起始期数）。`
+        ),
         sortedTiers,
       };
     }
@@ -166,7 +197,12 @@ export function validateRateSchedule(
     ) {
       return {
         ok: false,
-        error: `ค่างวดเฉพาะช่วงของ "${tier.label}" ต้องอยู่ระหว่าง ฿${minPayment.toLocaleString('th-TH')} – ฿50,000,000`,
+        error: trLocale(
+          locale,
+          `ค่างวดเฉพาะช่วงของ "${tier.label}" ต้องอยู่ระหว่าง ฿${minPayment.toLocaleString('th-TH')} – ฿50,000,000`,
+          `Scheduled payment for "${tier.label}" must be between ฿${minPayment.toLocaleString(getIntlLocale(locale))} and ฿50,000,000.`,
+          `“${tier.label}”的专属月供必须在 ฿${minPayment.toLocaleString(getIntlLocale(locale))} – ฿50,000,000 之间。`
+        ),
         sortedTiers,
       };
     }
@@ -175,14 +211,24 @@ export function validateRateSchedule(
       if (prev.toMonth === null || tier.fromMonth <= prev.toMonth) {
         return {
           ok: false,
-          error: `ช่วงงวดของ "${tier.label}" ทับซ้อนกับ "${prev.label}" กรุณาตรวจสอบลำดับงวด`,
+          error: trLocale(
+            locale,
+            `ช่วงงวดของ "${tier.label}" ทับซ้อนกับ "${prev.label}" กรุณาตรวจสอบลำดับงวด`,
+            `Month range for "${tier.label}" overlaps with "${prev.label}". Please check tier order.`,
+            `“${tier.label}”的期数与“${prev.label}”重叠，请检查顺序。`
+          ),
           sortedTiers,
         };
       }
       if (tier.fromMonth > prev.toMonth + 1) {
         return {
           ok: false,
-          error: `พบช่วงงวดที่ขาดหายระหว่าง "${prev.label}" (ถึงงวด ${prev.toMonth}) และ "${tier.label}" (เริ่มงวด ${tier.fromMonth}) ควรเริ่มต่อเนื่องที่งวด ${prev.toMonth + 1}`,
+          error: trLocale(
+            locale,
+            `พบช่วงงวดที่ขาดหายระหว่าง "${prev.label}" (ถึงงวด ${prev.toMonth}) และ "${tier.label}" (เริ่มงวด ${tier.fromMonth}) ควรเริ่มต่อเนื่องที่งวด ${prev.toMonth + 1}`,
+            `Gap detected between "${prev.label}" (ends #${prev.toMonth}) and "${tier.label}" (starts #${tier.fromMonth}). It should start at #${prev.toMonth + 1}.`,
+            `“${prev.label}”（截至第${prev.toMonth}期）与“${tier.label}”（自第${tier.fromMonth}期起）之间存在断层，应从第${prev.toMonth + 1}期开始。`
+          ),
           sortedTiers,
         };
       }
@@ -917,11 +963,13 @@ export function escapeCsvCell(value: string | number | null | undefined): string
   return neutralized;
 }
 
-const STATUS_LABEL_TH: Record<ScheduleRow['status'], string> = {
-  paid: 'ชำระแล้ว',
-  upcoming: 'รอชำระ',
-  overdue: 'เลยกำหนด',
-};
+function getPaymentStatusLabelMap(locale: Locale = 'th'): Record<ScheduleRow['status'], string> {
+  return {
+    paid: trLocale(locale, 'ชำระแล้ว', 'Paid', '已支付'),
+    upcoming: trLocale(locale, 'รอชำระ', 'Upcoming', '待支付'),
+    overdue: trLocale(locale, 'เลยกำหนด', 'Overdue', '已逾期'),
+  };
+}
 
 function isPortfolioRow(row: ScheduleRow | PortfolioScheduleRow): row is PortfolioScheduleRow {
   return 'accountName' in row && typeof row.accountName === 'string';
@@ -929,49 +977,59 @@ function isPortfolioRow(row: ScheduleRow | PortfolioScheduleRow): row is Portfol
 
 export function exportScheduleToCsv(
   rows: Array<ScheduleRow | PortfolioScheduleRow>,
-  rowBenefitMap?: Record<string, RowBenefitInfo>
+  rowBenefitMap?: Record<string, RowBenefitInfo>,
+  locale: Locale = 'th'
 ): string {
   const includeAccountCol = rows.some((r) => isPortfolioRow(r));
   const includeBenefitCols = Boolean(rowBenefitMap);
+  const statusLabels = getPaymentStatusLabelMap(locale);
   const headers = [
-    ...(includeAccountCol ? ['บัญชีสินเชื่อ'] : []),
-    'งวดที่ / ประเภท',
-    'วันครบกำหนด',
-    'วันที่จ่ายจริง',
-    'สถานะ',
-    'จำนวนวันคิดดอกเบี้ย',
-    'อัตราดอกเบี้ย (%)',
-    'ค่างวดปกติ (บาท)',
-    'ยอดโปะเพิ่ม (บาท)',
-    'รวมจ่ายจริง (บาท)',
+    ...(includeAccountCol ? [trLocale(locale, 'บัญชีสินเชื่อ', 'Loan Account', '贷款账户')] : []),
+    trLocale(locale, 'งวดที่ / ประเภท', 'Installment / Type', '期次 / 类型'),
+    trLocale(locale, 'วันครบกำหนด', 'Due Date', '到期日'),
+    trLocale(locale, 'วันที่จ่ายจริง', 'Paid Date', '实付日期'),
+    trLocale(locale, 'สถานะ', 'Status', '状态'),
+    trLocale(locale, 'จำนวนวันคิดดอกเบี้ย', 'Interest Days', '计息天数'),
+    trLocale(locale, 'อัตราดอกเบี้ย (%)', 'Interest Rate (%)', '年利率 (%)'),
+    trLocale(locale, 'ค่างวดปกติ (บาท)', 'Regular Payment (THB)', '常规月供（泰铢）'),
+    trLocale(locale, 'ยอดโปะเพิ่ม (บาท)', 'Extra Payment (THB)', '提前还款（泰铢）'),
+    trLocale(locale, 'รวมจ่ายจริง (บาท)', 'Total Paid (THB)', '实付总额（泰铢）'),
     ...(includeBenefitCols
       ? [
-          'อัตราสิทธิ์ ธ.ก.ส. (บาท/เดือน)',
-          'สวัสดิการ ธ.ก.ส. (บาท)',
-          'จ่ายเองสุทธิ (บาท)',
+          trLocale(locale, 'อัตราสิทธิ์ ธ.ก.ส. (บาท/เดือน)', 'BAAC Rate (THB/mo)', 'BAAC 补贴标准（泰铢/月）'),
+          trLocale(locale, 'สวัสดิการ ธ.ก.ส. (บาท)', 'BAAC Benefit (THB)', 'BAAC 补贴（泰铢）'),
+          trLocale(locale, 'จ่ายเองสุทธิ (บาท)', 'Net Out-of-Pocket (THB)', '实际自付（泰铢）'),
         ]
       : []),
-    'ตัดดอกเบี้ย (บาท)',
-    'ตัดเงินต้น (บาท)',
-    'เงินต้นคงเหลือ (บาท)',
-    'ที่มาดอกเบี้ย',
-    'หมายเหตุ',
+    trLocale(locale, 'ตัดดอกเบี้ย (บาท)', 'Interest Paid (THB)', '利息支出（泰铢）'),
+    trLocale(locale, 'ตัดเงินต้น (บาท)', 'Principal Paid (THB)', '本金偿还（泰铢）'),
+    trLocale(locale, 'เงินต้นคงเหลือ (บาท)', 'Remaining Principal (THB)', '剩余本金（泰铢）'),
+    trLocale(locale, 'ที่มาดอกเบี้ย', 'Interest Source', '利息来源'),
+    trLocale(locale, 'หมายเหตุ', 'Note', '备注'),
   ];
 
   const lines = [headers.map(escapeCsvCell).join(',')];
   for (const row of rows) {
     const label =
-      row.kind === 'adhoc' ? 'โปะกลางเดือน' : `งวดที่ ${row.installmentNumber}`;
+      row.kind === 'adhoc'
+        ? trLocale(locale, 'โปะกลางเดือน', 'Mid-month Prepayment', '月中提前还款')
+        : trLocale(locale, `งวดที่ ${row.installmentNumber}`, `Installment #${row.installmentNumber}`, `第${row.installmentNumber}期`);
     const benefit = rowBenefitMap
       ? rowBenefitMap[row.id] ?? rowBenefitMap[`main:${row.id}`]
       : undefined;
     lines.push(
       [
-        ...(includeAccountCol ? [isPortfolioRow(row) ? row.accountName : 'สินเชื่อคอนโดหลัก'] : []),
+        ...(includeAccountCol
+          ? [
+              isPortfolioRow(row)
+                ? row.accountName
+                : trLocale(locale, 'สินเชื่อคอนโดหลัก', 'Main Condo Loan', '主房贷账户'),
+            ]
+          : []),
         label,
-        row.dueDate ? formatThaiDate(row.dueDate) : '-',
-        row.paidDate ? formatThaiDate(row.paidDate) : '-',
-        STATUS_LABEL_TH[row.status],
+        row.dueDate ? formatThaiDate(row.dueDate, locale) : '-',
+        row.paidDate ? formatThaiDate(row.paidDate, locale) : '-',
+        statusLabels[row.status],
         row.daysElapsed,
         row.annualRate.toFixed(2),
         row.scheduledPayment.toFixed(2),
@@ -987,7 +1045,9 @@ export function exportScheduleToCsv(
         row.interestPaid.toFixed(2),
         row.principalPaid.toFixed(2),
         row.remainingPrincipal.toFixed(2),
-        row.isInterestOverridden ? 'ตามใบเสร็จธนาคาร' : 'คำนวณอัตโนมัติ',
+        row.isInterestOverridden
+          ? trLocale(locale, 'ตามใบเสร็จธนาคาร', 'Bank Receipt', '银行收据')
+          : trLocale(locale, 'คำนวณอัตโนมัติ', 'Auto-calculated', '自动计算'),
         row.note,
       ]
         .map(escapeCsvCell)
@@ -998,14 +1058,18 @@ export function exportScheduleToCsv(
   return `\uFEFF${lines.join('\r\n')}`;
 }
 
-export function exportExpensesToCsv(expenses: CondoExpense[]): string {
+export function exportExpensesToCsv(
+  expenses: CondoExpense[],
+  locale: Locale = 'th'
+): string {
+  const categoryLabels = getExpenseCategoryLabelMap(locale);
   const headers = [
-    'วันที่',
-    'หมวดหมู่',
-    'รายการ',
-    'จำนวนเงิน (บาท)',
-    'ครบกำหนดรอบถัดไป',
-    'หมายเหตุ',
+    trLocale(locale, 'วันที่', 'Date', '日期'),
+    trLocale(locale, 'หมวดหมู่', 'Category', '类别'),
+    trLocale(locale, 'รายการ', 'Item', '项目'),
+    trLocale(locale, 'จำนวนเงิน (บาท)', 'Amount (THB)', '金额（泰铢）'),
+    trLocale(locale, 'ครบกำหนดรอบถัดไป', 'Next Due Date', '下次到期日'),
+    trLocale(locale, 'หมายเหตุ', 'Note', '备注'),
   ];
   const lines = [headers.map(escapeCsvCell).join(',')];
   const sorted = [...expenses].sort((a, b) => b.date.localeCompare(a.date));
@@ -1013,11 +1077,11 @@ export function exportExpensesToCsv(expenses: CondoExpense[]): string {
   for (const exp of sorted) {
     lines.push(
       [
-        formatThaiDate(exp.date),
-        EXPENSE_CATEGORY_LABEL[exp.category],
+        formatThaiDate(exp.date, locale),
+        categoryLabels[exp.category],
         exp.title,
         exp.amount.toFixed(2),
-        exp.nextDueDate ? formatThaiDate(exp.nextDueDate) : '-',
+        exp.nextDueDate ? formatThaiDate(exp.nextDueDate, locale) : '-',
         exp.note,
       ]
         .map(escapeCsvCell)

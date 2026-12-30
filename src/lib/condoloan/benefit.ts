@@ -1,4 +1,6 @@
+import { getIntlLocale, trLocale, type Locale } from '../i18n/types.ts';
 import {
+  formatDisplayShortYearLabel,
   formatThaiFullMonthYearFromYm,
   formatThaiMonthYearFromYm,
   getBangkokTodayIso,
@@ -36,7 +38,8 @@ export function sortHousingBenefitRates(
 }
 
 export function createDefaultHousingBenefitConfig(
-  config: Pick<LoanConfig, 'startDate'>
+  config: Pick<LoanConfig, 'startDate'>,
+  locale: Locale = 'th'
 ): HousingBenefitConfig {
   const startMonth =
     typeof config.startDate === 'string' && isValidYearMonth(config.startDate.slice(0, 7))
@@ -50,7 +53,7 @@ export function createDefaultHousingBenefitConfig(
         id: 'baac-rate-initial',
         effectiveMonth: startMonth,
         monthlyAmount: DEFAULT_HOUSING_BENEFIT_RATE,
-        note: 'อัตราเริ่มต้น',
+        note: trLocale(locale, 'อัตราเริ่มต้น', 'Initial Rate', '初始额度'),
       },
     ],
     monthlyClaimOverrides: {},
@@ -58,7 +61,8 @@ export function createDefaultHousingBenefitConfig(
 }
 
 export function getEffectiveHousingBenefitConfig(
-  state: Pick<CondoLoanState, 'config' | 'housingBenefit'>
+  state: Pick<CondoLoanState, 'config' | 'housingBenefit'>,
+  locale: Locale = 'th'
 ): HousingBenefitConfig {
   if (state.housingBenefit) {
     return {
@@ -67,7 +71,7 @@ export function getEffectiveHousingBenefitConfig(
       monthlyClaimOverrides: { ...state.housingBenefit.monthlyClaimOverrides },
     };
   }
-  return createDefaultHousingBenefitConfig(state.config);
+  return createDefaultHousingBenefitConfig(state.config, locale);
 }
 
 export interface RateEntryValidationResult {
@@ -84,13 +88,19 @@ export function validateHousingBenefitRateInput(
     note?: string;
   },
   existingRates: HousingBenefitRateEntry[],
-  editingId?: string | null
+  editingId?: string | null,
+  locale: Locale = 'th'
 ): RateEntryValidationResult {
   const effectiveMonth = typeof input.effectiveMonth === 'string' ? input.effectiveMonth.trim() : '';
   if (!isValidYearMonth(effectiveMonth)) {
     return {
       ok: false,
-      error: 'กรุณาเลือกเดือนและปีที่มีผลบังคับใช้ให้ถูกต้อง (รูปแบบ YYYY-MM)',
+      error: trLocale(
+        locale,
+        'กรุณาเลือกเดือนและปีที่มีผลบังคับใช้ให้ถูกต้อง (รูปแบบ YYYY-MM)',
+        'Please select a valid effective month and year (YYYY-MM).',
+        '请选择有效的生效月份（YYYY-MM 格式）。'
+      ),
     };
   }
 
@@ -98,13 +108,24 @@ export function validateHousingBenefitRateInput(
   if (!isFiniteNumber(amount) || amount < 0) {
     return {
       ok: false,
-      error: 'จำนวนเงินสวัสดิการต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป (ห้ามติดลบ)',
+      error: trLocale(
+        locale,
+        'จำนวนเงินสวัสดิการต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป (ห้ามติดลบ)',
+        'Benefit amount must be 0 THB or higher (cannot be negative).',
+        '补贴金额必须大于或等于 0 泰铢（不能为负数）。'
+      ),
     };
   }
   if (amount > MAX_HOUSING_BENEFIT_RATE) {
+    const maxStr = MAX_HOUSING_BENEFIT_RATE.toLocaleString(getIntlLocale(locale));
     return {
       ok: false,
-      error: `จำนวนเงินสวัสดิการต่อเดือนต้องไม่เกิน ${MAX_HOUSING_BENEFIT_RATE.toLocaleString('th-TH')} บาท`,
+      error: trLocale(
+        locale,
+        `จำนวนเงินสวัสดิการต่อเดือนต้องไม่เกิน ${maxStr} บาท`,
+        `Monthly benefit amount cannot exceed ${maxStr} THB.`,
+        `每月补贴金额不能超过 ${maxStr} 泰铢。`
+      ),
     };
   }
 
@@ -112,9 +133,16 @@ export function validateHousingBenefitRateInput(
     (item) => item.effectiveMonth === effectiveMonth && item.id !== editingId
   );
   if (duplicate) {
+    const ymLabel = formatThaiMonthYearFromYm(effectiveMonth, locale);
+    const dupStr = duplicate.monthlyAmount.toLocaleString(getIntlLocale(locale));
     return {
       ok: false,
-      error: `เดือน ${formatThaiMonthYearFromYm(effectiveMonth)} มีอัตราเงินสวัสดิการอยู่แล้ว (${duplicate.monthlyAmount.toLocaleString('th-TH')} บาท/เดือน) กรุณาแก้ไขรายการเดิมหรือเลือกเดือนอื่น`,
+      error: trLocale(
+        locale,
+        `เดือน ${ymLabel} มีอัตราเงินสวัสดิการอยู่แล้ว (${dupStr} บาท/เดือน) กรุณาแก้ไขรายการเดิมหรือเลือกเดือนอื่น`,
+        `${ymLabel} already has a benefit rate (${dupStr} THB/mo). Please edit the existing entry or choose another month.`,
+        `${ymLabel} 已存在补贴标准（${dupStr} 泰铢/月），请编辑现有记录或选择其他月份。`
+      ),
     };
   }
 
@@ -122,8 +150,8 @@ export function validateHousingBenefitRateInput(
     typeof input.note === 'string' && input.note.trim().length > 0
       ? input.note.trim().slice(0, 150)
       : existingRates.length === 0
-        ? 'อัตราเริ่มต้น'
-        : 'ปรับอัตราเงินสวัสดิการ';
+        ? trLocale(locale, 'อัตราเริ่มต้น', 'Initial Rate', '初始额度')
+        : trLocale(locale, 'ปรับอัตราเงินสวัสดิการ', 'Benefit Rate Adjustment', '补贴额度调整');
 
   return {
     ok: true,
@@ -146,10 +174,20 @@ export interface RateHistoryValidationResult {
 }
 
 export function validateHousingBenefitRates(
-  rates: HousingBenefitRateEntry[]
+  rates: HousingBenefitRateEntry[],
+  locale: Locale = 'th'
 ): RateHistoryValidationResult {
   if (!Array.isArray(rates)) {
-    return { ok: false, error: 'ข้อมูลประวัติอัตราเงินสวัสดิการไม่ถูกต้อง', sortedRates: [] };
+    return {
+      ok: false,
+      error: trLocale(
+        locale,
+        'ข้อมูลประวัติอัตราเงินสวัสดิการไม่ถูกต้อง',
+        'Invalid housing benefit rate history.',
+        '购房补贴历史记录无效。'
+      ),
+      sortedRates: [],
+    };
   }
 
   const seenMonths = new Set<string>();
@@ -163,21 +201,39 @@ export function validateHousingBenefitRates(
     if (!isValidYearMonth(ym)) {
       return {
         ok: false,
-        error: `รายการที่ ${i + 1} มีเดือน/ปีที่มีผลบังคับใช้ไม่ถูกต้อง`,
+        error: trLocale(
+          locale,
+          `รายการที่ ${i + 1} มีเดือน/ปีที่มีผลบังคับใช้ไม่ถูกต้อง`,
+          `Entry #${i + 1} has an invalid effective month/year.`,
+          `第 ${i + 1} 条记录的生效月份无效。`
+        ),
         sortedRates: [],
       };
     }
     if (!isFiniteNumber(amount) || amount < 0 || amount > MAX_HOUSING_BENEFIT_RATE) {
+      const ymLabel = formatThaiMonthYearFromYm(ym, locale);
+      const maxStr = MAX_HOUSING_BENEFIT_RATE.toLocaleString(getIntlLocale(locale));
       return {
         ok: false,
-        error: `จำนวนเงินสวัสดิการเดือน ${formatThaiMonthYearFromYm(ym)} ต้องอยู่ระหว่าง 0 – ${MAX_HOUSING_BENEFIT_RATE.toLocaleString('th-TH')} บาท`,
+        error: trLocale(
+          locale,
+          `จำนวนเงินสวัสดิการเดือน ${ymLabel} ต้องอยู่ระหว่าง 0 – ${maxStr} บาท`,
+          `Benefit amount for ${ymLabel} must be between 0 and ${maxStr} THB.`,
+          `${ymLabel} 的补贴金额必须在 0 – ${maxStr} 泰铢之间。`
+        ),
         sortedRates: [],
       };
     }
     if (seenMonths.has(ym)) {
+      const ymLabel = formatThaiMonthYearFromYm(ym, locale);
       return {
         ok: false,
-        error: `พบเดือนที่มีผลบังคับใช้ซ้ำกัน (${formatThaiMonthYearFromYm(ym)}) กรุณาตรวจสอบรายการอีกครั้ง`,
+        error: trLocale(
+          locale,
+          `พบเดือนที่มีผลบังคับใช้ซ้ำกัน (${ymLabel}) กรุณาตรวจสอบรายการอีกครั้ง`,
+          `Duplicate effective month found (${ymLabel}). Please check your entries.`,
+          `发现重复的生效月份（${ymLabel}），请检查记录。`
+        ),
         sortedRates: [],
       };
     }
@@ -194,8 +250,8 @@ export function validateHousingBenefitRates(
         typeof item.note === 'string' && item.note.trim().length > 0
           ? item.note.trim().slice(0, 150)
           : i === 0
-            ? 'อัตราเริ่มต้น'
-            : 'ปรับอัตราเงินสวัสดิการ',
+            ? trLocale(locale, 'อัตราเริ่มต้น', 'Initial Rate', '初始额度')
+            : trLocale(locale, 'ปรับอัตราเงินสวัสดิการ', 'Benefit Rate Adjustment', '补贴额度调整'),
     });
   }
 
@@ -303,6 +359,7 @@ export interface EvaluateHousingBenefitParams {
   selectedAccountId: 'all' | string;
   referenceMonthlyInstallment?: number;
   todayIso?: string;
+  locale?: Locale;
 }
 
 /**
@@ -316,12 +373,13 @@ export function evaluateHousingBenefit({
   selectedAccountId,
   referenceMonthlyInstallment,
   todayIso,
+  locale = 'th',
 }: EvaluateHousingBenefitParams): HousingBenefitEvaluationResult {
   const today = todayIso ?? getBangkokTodayIso();
   const currentMonth = today.slice(0, 7);
   const currentYear = Number(today.slice(0, 4)) || new Date().getFullYear();
 
-  const config = getEffectiveHousingBenefitConfig(state);
+  const config = getEffectiveHousingBenefitConfig(state, locale);
   const sortedRates = sortHousingBenefitRates(config.rateHistory);
   const isSubLoanOnlyView =
     selectedAccountId !== 'all' && selectedAccountId !== MAIN_LOAN_ACCOUNT_ID;
@@ -547,8 +605,8 @@ export function evaluateHousingBenefit({
       bucket.totalPaid > 0 ? round2((bucket.benefitAmount / bucket.totalPaid) * 100) : 0;
     return {
       yearMonth: bucket.yearMonth,
-      label: formatThaiMonthYearFromYm(bucket.yearMonth),
-      fullLabel: formatThaiFullMonthYearFromYm(bucket.yearMonth),
+      label: formatThaiMonthYearFromYm(bucket.yearMonth, locale),
+      fullLabel: formatThaiFullMonthYearFromYm(bucket.yearMonth, locale),
       status: bucket.hasPaid ? 'paid' : 'projected',
       totalPaid: bucket.totalPaid,
       benefitAmount: bucket.benefitAmount,
@@ -569,7 +627,7 @@ export function evaluateHousingBenefit({
       return {
         year: bucket.year,
         beYear,
-        label: `พ.ศ. ${String(beYear).slice(-2)}`,
+        label: formatDisplayShortYearLabel(bucket.year, locale),
         totalPaid: bucket.totalPaid,
         benefitAmount: bucket.benefitAmount,
         outOfPocket,
@@ -594,8 +652,8 @@ export function evaluateHousingBenefit({
     cumulativeRaw.push({
       monthIndex: i + 1,
       yearMonth: bucket.yearMonth,
-      label: formatThaiMonthYearFromYm(bucket.yearMonth),
-      fullLabel: formatThaiFullMonthYearFromYm(bucket.yearMonth),
+      label: formatThaiMonthYearFromYm(bucket.yearMonth, locale),
+      fullLabel: formatThaiFullMonthYearFromYm(bucket.yearMonth, locale),
       isActual: bucket.hasPaid,
       cumulativeBenefit: runningBenefit,
       cumulativeOutOfPocket: round2(Math.max(0, runningPaid - runningBenefit)),
