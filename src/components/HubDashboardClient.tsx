@@ -8,6 +8,7 @@ import {
   BellRing,
   Building2,
   CalendarClock,
+  Car,
   Check,
   CheckCircle2,
   ExternalLink,
@@ -80,7 +81,7 @@ interface HubDashboardClientProps {
 }
 
 type FilterMode = 'all' | 'internal' | 'external';
-type LiveWidgetKey = 'condoLoan' | 'subtrack' | 'gunkey' | 'notes';
+type LiveWidgetKey = 'condoLoan' | 'subtrack' | 'gunkey' | 'carfleet' | 'notes';
 
 function getAlertSourceIcon(source: HubAlertSource) {
   if (source === 'condo-loan') {
@@ -88,6 +89,9 @@ function getAlertSourceIcon(source: HubAlertSource) {
   }
   if (source === 'gunkey-condo') {
     return { Icon: Building2, bg: 'bg-emerald-600 text-white' };
+  }
+  if (source === 'carfleet') {
+    return { Icon: Car, bg: 'bg-sky-600 text-white' };
   }
   return { Icon: CalendarClock, bg: 'bg-indigo-600 text-white' };
 }
@@ -154,6 +158,9 @@ function getLiveWidgetKey(app: HubApp): LiveWidgetKey | null {
   if (slug === 'gunkey-condo' || schema === 'gunkey') {
     return 'gunkey';
   }
+  if (slug === 'carfleet' || schema === 'carfleet') {
+    return 'carfleet';
+  }
   if (slug === 'quick-notes' || url === '/apps/notes') {
     return 'notes';
   }
@@ -161,7 +168,7 @@ function getLiveWidgetKey(app: HubApp): LiveWidgetKey | null {
 }
 
 function isWideWidgetKey(key: LiveWidgetKey): boolean {
-  return key === 'condoLoan' || key === 'gunkey';
+  return key === 'condoLoan' || key === 'gunkey' || key === 'carfleet';
 }
 
 function getFriendlyExternalHost(url: string, locale: Locale): string {
@@ -1337,6 +1344,113 @@ export function HubDashboardClient({
                       `${g.upcomingRemindersCount} 项`
                     )
                   : tr('ไม่มี', 'None', '无')}
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (widgetKey === 'carfleet') {
+      const c = widgets.carfleet;
+      if (c.status !== 'ready') {
+        return (
+          <p className="mt-5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            {getLocalizedWidgetStatusMessage('carfleet', c.status, locale, c.message)}
+          </p>
+        );
+      }
+
+      const isCashPositive = c.monthlyNetCashFlow >= 0;
+
+      return (
+        <div className="mt-5 flex flex-1 flex-col justify-between gap-4">
+          <div className="flex items-baseline justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                {tr(
+                  'เงินสดสุทธิเดือนนี้ (หลังหักค่างวด)',
+                  'Monthly Net Cash Flow',
+                  '本月净现金流（扣车贷后）'
+                )}
+              </div>
+              <div className="mt-1 flex items-baseline gap-1.5">
+                <AnimatedNumber
+                  value={c.monthlyNetCashFlow}
+                  prefix={c.monthlyNetCashFlow < 0 ? '-฿' : '฿'}
+                  format={(v) => formatThb(Math.abs(Math.round(v)))}
+                  className={`text-2xl font-bold tracking-tight sm:text-3xl ${
+                    isCashPositive
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                />
+                <span className="text-xs font-medium text-slate-400">
+                  {tr('/เดือน', '/mo', '/月')}
+                </span>
+              </div>
+            </div>
+
+            <span className="shrink-0 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold tabular-nums text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+              {tr(
+                `${c.activeVehiclesCount} คัน · ผ่อน ${c.financedVehiclesCount}`,
+                `${c.activeVehiclesCount} cars · ${c.financedVehiclesCount} financed`,
+                `${c.activeVehiclesCount} 辆 · 分期 ${c.financedVehiclesCount}`
+              )}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3 border-t border-slate-100 pt-3.5 text-xs dark:border-slate-800/80">
+            <div className="min-w-0">
+              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                {tr('รายรับสุทธิ', 'Net Rental', '净租金')}
+              </div>
+              <div className="mt-0.5 truncate font-semibold tabular-nums text-slate-800 privacy-sensitive dark:text-slate-200">
+                ฿{formatThb(Math.round(c.monthlyNetRentalIncome))}
+              </div>
+            </div>
+
+            <div className="min-w-0">
+              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                {tr('ค่างวด/เดือน', 'Installments', '本月车贷')}
+              </div>
+              <div className="mt-0.5 truncate font-semibold tabular-nums text-slate-800 privacy-sensitive dark:text-slate-200">
+                ฿{formatThb(Math.round(c.monthlyInstallmentsTotal))}
+              </div>
+            </div>
+
+            <div className="min-w-0">
+              <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                {tr('รอโอน / เตือน', 'Pending / Alerts', '待结算/提醒')}
+              </div>
+              <div
+                className={`mt-0.5 truncate font-semibold tabular-nums ${
+                  c.overdueInstallmentsCount > 0
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : c.pendingPayoutCount > 0 || c.upcomingDocsCount > 0
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                }`}
+              >
+                {c.pendingPayoutCount > 0
+                  ? tr(
+                      `รอโอน ${c.pendingPayoutCount}`,
+                      `${c.pendingPayoutCount} payout${c.pendingPayoutCount > 1 ? 's' : ''}`,
+                      `待收 ${c.pendingPayoutCount} 笔`
+                    )
+                  : c.overdueInstallmentsCount > 0
+                    ? tr(
+                        `ค่างวดเลย ${c.overdueInstallmentsCount}`,
+                        `${c.overdueInstallmentsCount} overdue`,
+                        `逾期 ${c.overdueInstallmentsCount} 期`
+                      )
+                    : c.upcomingDocsCount > 0
+                      ? tr(
+                          `เอกสาร ${c.upcomingDocsCount}`,
+                          `${c.upcomingDocsCount} doc${c.upcomingDocsCount > 1 ? 's' : ''}`,
+                          `证件 ${c.upcomingDocsCount} 项`
+                        )
+                      : tr('ปกติ', 'All clear', '正常')}
               </div>
             </div>
           </div>

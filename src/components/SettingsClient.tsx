@@ -36,6 +36,7 @@ interface HealthResponse {
     vapidConfigured: boolean;
     gunkeyUrlConfigured: boolean;
     subtrackUrlConfigured: boolean;
+    carfleetUrlConfigured: boolean;
   };
   schemas: SchemaHealth[];
 }
@@ -46,8 +47,10 @@ interface SettingsClientProps {
   gunkeySchema: string;
   subtrackSchema: string;
   condoloanSchema: string;
+  carfleetSchema: string;
   gunkeyUrl: string;
   subtrackUrl: string;
+  carfleetUrl: string;
 }
 
 export function SettingsClient({
@@ -56,8 +59,10 @@ export function SettingsClient({
   gunkeySchema,
   subtrackSchema,
   condoloanSchema,
+  carfleetSchema,
   gunkeyUrl,
   subtrackUrl,
+  carfleetUrl,
 }: SettingsClientProps) {
   const { tr } = useLanguage();
   const [loading, setLoading] = useState(false);
@@ -104,9 +109,9 @@ export function SettingsClient({
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
           {tr(
-            `เช็กการเชื่อมต่อทั้ง 4 Schema (\`${hubSchema}\`, \`${gunkeySchema}\`, \`${subtrackSchema}\`, \`${condoloanSchema}\`), ภาษาของระบบ, ติดตั้งแอป PWA และเปิดการแจ้งเตือน`,
-            `Manage interface language, check all 4 schemas (\`${hubSchema}\`, \`${gunkeySchema}\`, \`${subtrackSchema}\`, \`${condoloanSchema}\`), install the PWA, and enable notifications.`,
-            `管理界面语言、检查 4 个 Schema（\`${hubSchema}\`, \`${gunkeySchema}\`, \`${subtrackSchema}\`, \`${condoloanSchema}\`）、安装 PWA 并开启通知。`
+            `เช็กการเชื่อมต่อทั้ง 5 Schema (\`${hubSchema}\`, \`${gunkeySchema}\`, \`${carfleetSchema}\`, \`${subtrackSchema}\`, \`${condoloanSchema}\`), ภาษาของระบบ, ติดตั้งแอป PWA และเปิดการแจ้งเตือน`,
+            `Manage interface language, check all 5 schemas (\`${hubSchema}\`, \`${gunkeySchema}\`, \`${carfleetSchema}\`, \`${subtrackSchema}\`, \`${condoloanSchema}\`), install the PWA, and enable notifications.`,
+            `管理界面语言、检查 5 个 Schema（\`${hubSchema}\`, \`${gunkeySchema}\`, \`${carfleetSchema}\`, \`${subtrackSchema}\`, \`${condoloanSchema}\`）、安装 PWA 并开启通知。`
           )}
         </p>
       </div>
@@ -240,6 +245,7 @@ export function SettingsClient({
                   { label: 'CRON_SECRET (Keepalive & Push)', ok: result.env.cronSecretConfigured },
                   { label: 'VAPID_PUBLIC/PRIVATE_KEY (Push)', ok: result.env.vapidConfigured },
                   { label: 'NEXT_PUBLIC_GUNKEY_URL', ok: result.env.gunkeyUrlConfigured },
+                  { label: 'NEXT_PUBLIC_CARFLEET_URL', ok: result.env.carfleetUrlConfigured },
                   { label: 'NEXT_PUBLIC_SUBTRACK_URL', ok: result.env.subtrackUrlConfigured },
                 ].map((item) => (
                   <div
@@ -286,6 +292,10 @@ export function SettingsClient({
                 <dd className="font-mono font-semibold">{gunkeySchema}</dd>
               </div>
               <div className="flex justify-between gap-2">
+                <dt className="text-slate-500">CarFleet Schema</dt>
+                <dd className="font-mono font-semibold">{carfleetSchema}</dd>
+              </div>
+              <div className="flex justify-between gap-2">
                 <dt className="text-slate-500">SubTrack Schema</dt>
                 <dd className="font-mono font-semibold">{subtrackSchema}</dd>
               </div>
@@ -303,6 +313,12 @@ export function SettingsClient({
                 <dt className="text-slate-500">GunKey URL</dt>
                 <dd className="truncate font-mono text-indigo-600 dark:text-indigo-300">
                   {gunkeyUrl || tr('(ยังไม่ตั้งค่า)', '(Not set)', '（未配置）')}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-500">CarFleet URL</dt>
+                <dd className="truncate font-mono text-sky-600 dark:text-sky-300">
+                  {carfleetUrl || tr('(ยังไม่ตั้งค่า)', '(Not set)', '（未配置）')}
                 </dd>
               </div>
               <div className="flex justify-between gap-2">
@@ -341,6 +357,9 @@ export function SettingsClient({
               <li>
                 <code className="font-mono">supabase/05_push_notifications_schema.sql</code>
               </li>
+              <li>
+                <code className="font-mono">supabase/07_carfleet_schema.sql</code>
+              </li>
             </ol>
             <p className="rounded-xl bg-indigo-50/90 p-3 text-[11px] leading-relaxed text-indigo-800 dark:bg-indigo-500/10 dark:text-indigo-200">
               {tr(
@@ -350,7 +369,7 @@ export function SettingsClient({
               )}{' '}
               <strong>Settings → Data API → Exposed schemas</strong>{' '}
               {tr('แล้วเพิ่ม:', 'and add:', '并添加：')}{' '}
-              <code className="font-mono font-bold">public, hub, gunkey, subtrack, condoloan</code>
+              <code className="font-mono font-bold">public, hub, gunkey, subtrack, condoloan, carfleet</code>
               <br />
               {tr(
                 'รายละเอียดครบทุกขั้นตอนอยู่ใน',

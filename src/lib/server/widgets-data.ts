@@ -1,4 +1,5 @@
 import {
+  evaluateCarFleetHubAlerts,
   evaluateCondoLoanHubAlerts,
   evaluateGunkeyHubAlerts,
   evaluateSubtrackHubAlerts,
@@ -18,9 +19,11 @@ import {
 import { getSupabaseAdminClient, getSupabaseServerClient } from '@/lib/supabase/server';
 import {
   getBangkokDateString,
+  summarizeCarFleetData,
   summarizeCondoLoanState,
   summarizeGunkeyData,
   summarizeSubtrackData,
+  type CarFleetSummary,
   type CondoLoanSummary,
   type GunkeySummary,
   type HubWidgetBundle,
@@ -31,6 +34,7 @@ import {
 export interface ExternalUrlOverrides {
   gunkeyUrl?: string | null;
   subtrackUrl?: string | null;
+  carfleetUrl?: string | null;
 }
 
 function emptyGunkey(status: GunkeySummary['status'], message?: string): GunkeySummary {
@@ -47,6 +51,25 @@ function emptyGunkey(status: GunkeySummary['status'], message?: string): GunkeyS
     overdueInvoicesCount: 0,
     openMaintenanceCount: 0,
     upcomingRemindersCount: 0,
+  };
+}
+
+function emptyCarFleet(status: CarFleetSummary['status'], message?: string): CarFleetSummary {
+  return {
+    status,
+    message,
+    activeVehiclesCount: 0,
+    financedVehiclesCount: 0,
+    monthlyNetRentalIncome: 0,
+    monthlyInstallmentsTotal: 0,
+    monthlyExpensesTotal: 0,
+    monthlyNetCashFlow: 0,
+    rentalDaysThisMonth: 0,
+    pendingPayoutAmount: 0,
+    pendingPayoutCount: 0,
+    unpaidInstallmentsCount: 0,
+    overdueInstallmentsCount: 0,
+    upcomingDocsCount: 0,
   };
 }
 
@@ -101,6 +124,7 @@ function emptyCondoLoan(
 function resolveUrls(urlOverrides?: ExternalUrlOverrides): {
   gunkeyUrl: string | null;
   subtrackUrl: string | null;
+  carfleetUrl: string | null;
 } {
   return {
     gunkeyUrl:
@@ -110,6 +134,10 @@ function resolveUrls(urlOverrides?: ExternalUrlOverrides): {
     subtrackUrl:
       urlOverrides?.subtrackUrl?.trim() ||
       process.env.NEXT_PUBLIC_SUBTRACK_URL?.trim() ||
+      null,
+    carfleetUrl:
+      urlOverrides?.carfleetUrl?.trim() ||
+      process.env.NEXT_PUBLIC_CARFLEET_URL?.trim() ||
       null,
   };
 }
@@ -134,6 +162,15 @@ export async function fetchHubWidgetBundle(
           'เชื่อมต่อบัญชีเพื่อดึงสรุปผู้เช่า บิลค่าเช่า และงานแจ้งซ่อมแบบอัตโนมัติ',
           'Connect your account to automatically load tenant, rent invoice, and maintenance summaries.',
           '连接账号以自动汇总租客、租金账单和报修记录。'
+        )
+      ),
+      carfleet: emptyCarFleet(
+        'preview',
+        trLocale(
+          locale,
+          'เชื่อมต่อบัญชีเพื่อดึงสรุปรายได้รถเช่า ค่างวด ยอดรอโอน และแจ้งเตือนประกันภัยแบบอัตโนมัติ',
+          'Connect your account to load rental cash flow, installments, pending payouts, and insurance alerts.',
+          '连接账号以自动汇总租车现金流、车贷分期、待结算与保险提醒。'
         )
       ),
       subtrack: emptySubtrack(
@@ -163,12 +200,13 @@ export async function fetchHubWidgetBundle(
     };
   }
 
-  const { gunkeyUrl, subtrackUrl } = resolveUrls(urlOverrides);
-  const { hubSchema, gunkeySchema, subtrackSchema, condoloanSchema } =
+  const { gunkeyUrl, subtrackUrl, carfleetUrl } = resolveUrls(urlOverrides);
+  const { hubSchema, gunkeySchema, subtrackSchema, condoloanSchema, carfleetSchema } =
     getSupabasePublicConfig();
 
-  const [gunkeyRes, subtrackRes, notes, condoLoanRes] = await Promise.all([
+  const [gunkeyRes, carfleetRes, subtrackRes, notes, condoLoanRes] = await Promise.all([
     loadGunkeyBundle(gunkeySchema, todayIso, gunkeyUrl, locale),
+    loadCarFleetBundle(carfleetSchema, todayIso, carfleetUrl, locale),
     loadSubtrackBundle(subtrackSchema, userId, todayIso, subtrackUrl, locale),
     fetchNotesSummary(hubSchema, userId, locale),
     loadCondoLoanBundle(condoloanSchema, userId, todayIso, locale),
@@ -177,6 +215,7 @@ export async function fetchHubWidgetBundle(
   const alerts = sortHubAlerts([
     ...condoLoanRes.alerts,
     ...gunkeyRes.alerts,
+    ...carfleetRes.alerts,
     ...subtrackRes.alerts,
   ]);
 
@@ -184,6 +223,7 @@ export async function fetchHubWidgetBundle(
     generatedAt,
     todayIso,
     gunkey: gunkeyRes.summary,
+    carfleet: carfleetRes.summary,
     subtrack: subtrackRes.summary,
     notes,
     condoLoan: condoLoanRes.summary,
@@ -212,16 +252,18 @@ export async function fetchHubAlertsBundle(
         condoLoan: 'preview',
         gunkey: 'preview',
         subtrack: 'preview',
+        carfleet: 'preview',
       },
     };
   }
 
-  const { gunkeyUrl, subtrackUrl } = resolveUrls(urlOverrides);
-  const { hubSchema, gunkeySchema, subtrackSchema, condoloanSchema } =
+  const { gunkeyUrl, subtrackUrl, carfleetUrl } = resolveUrls(urlOverrides);
+  const { hubSchema, gunkeySchema, subtrackSchema, condoloanSchema, carfleetSchema } =
     getSupabasePublicConfig();
 
-  const [gunkeyRes, subtrackRes, condoLoanRes, pushLogs] = await Promise.all([
+  const [gunkeyRes, carfleetRes, subtrackRes, condoLoanRes, pushLogs] = await Promise.all([
     loadGunkeyBundle(gunkeySchema, todayIso, gunkeyUrl, locale),
+    loadCarFleetBundle(carfleetSchema, todayIso, carfleetUrl, locale),
     loadSubtrackBundle(subtrackSchema, userId, todayIso, subtrackUrl, locale),
     loadCondoLoanBundle(condoloanSchema, userId, todayIso, locale),
     fetchPushNotificationLogs(hubSchema, userId),
@@ -230,6 +272,7 @@ export async function fetchHubAlertsBundle(
   const alerts = sortHubAlerts([
     ...condoLoanRes.alerts,
     ...gunkeyRes.alerts,
+    ...carfleetRes.alerts,
     ...subtrackRes.alerts,
   ]);
 
@@ -243,8 +286,87 @@ export async function fetchHubAlertsBundle(
       condoLoan: condoLoanRes.summary.status,
       gunkey: gunkeyRes.summary.status,
       subtrack: subtrackRes.summary.status,
+      carfleet: carfleetRes.summary.status,
     },
   };
+}
+
+async function loadCarFleetBundle(
+  schema: string,
+  todayStr: string,
+  carfleetUrl: string | null,
+  locale: Locale
+): Promise<{ summary: CarFleetSummary; alerts: HubAlert[] }> {
+  if (!isAdminConfigured()) {
+    return {
+      summary: emptyCarFleet(
+        'unconfigured',
+        trLocale(
+          locale,
+          'ต้องตั้งค่า SUPABASE_SERVICE_ROLE_KEY ฝั่ง Server เพื่ออ่าน schema carfleet',
+          'Configure SUPABASE_SERVICE_ROLE_KEY on the server to read the carfleet schema.',
+          '请在服务端配置 SUPABASE_SERVICE_ROLE_KEY 以读取 carfleet schema。'
+        )
+      ),
+      alerts: [],
+    };
+  }
+
+  try {
+    const admin = getSupabaseAdminClient(schema);
+    if (!admin) {
+      return {
+        summary: emptyCarFleet(
+          'unconfigured',
+          trLocale(locale, 'ไม่สามารถสร้าง Admin Client ได้', 'Unable to initialize the Admin Client.', '无法初始化 Admin Client。')
+        ),
+        alerts: [],
+      };
+    }
+
+    const [vehiclesRes, rentalsRes, instRes, expensesRes] = await Promise.all([
+      admin
+        .from('vehicles')
+        .select(
+          'id, name, license_plate, status, is_financed, monthly_installment, installment_due_day, current_odometer, next_service_odometer, insurance_expiry, tax_expiry'
+        ),
+      admin
+        .from('rental_logs')
+        .select('id, vehicle_id, start_date, rental_days, net_owner_amount, payout_status'),
+      admin
+        .from('installment_payments')
+        .select('id, vehicle_id, billing_month, installment_no, due_date, amount, status'),
+      admin.from('expenses').select('id, vehicle_id, expense_date, amount'),
+    ]);
+
+    const firstError =
+      vehiclesRes.error ?? rentalsRes.error ?? instRes.error ?? expensesRes.error;
+    if (firstError) {
+      return { summary: emptyCarFleet('error', firstError.message), alerts: [] };
+    }
+
+    const input = {
+      vehicles: vehiclesRes.data ?? [],
+      rentals: rentalsRes.data ?? [],
+      installments: instRes.data ?? [],
+      expenses: expensesRes.data ?? [],
+    };
+
+    return {
+      summary: summarizeCarFleetData(input, todayStr),
+      alerts: evaluateCarFleetHubAlerts(input, todayStr, carfleetUrl, locale),
+    };
+  } catch (err) {
+    return {
+      summary: emptyCarFleet(
+        'error',
+        err instanceof Error
+          ? err.message
+          : trLocale(locale, 'เชื่อมต่อ schema carfleet ไม่สำเร็จ', 'Failed to connect to the carfleet schema.', '连接 carfleet schema 失败。')
+      ),
+      alerts: [],
+    };
+  }
 }
 
 async function fetchPushNotificationLogs(

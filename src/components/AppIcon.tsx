@@ -2,6 +2,7 @@ import {
   BookOpen,
   Building2,
   CalendarClock,
+  Car,
   CheckSquare,
   FolderKanban,
   Globe,
@@ -40,6 +41,8 @@ export function AppIcon({ icon, className = 'h-5 w-5' }: AppIconProps) {
       return <BookOpen className={className} />;
     case 'Landmark':
       return <Landmark className={className} />;
+    case 'Car':
+      return <Car className={className} />;
     case 'LayoutGrid':
     default:
       return <LayoutGrid className={className} />;

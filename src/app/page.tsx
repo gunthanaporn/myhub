@@ -50,6 +50,7 @@ export default async function HomePage() {
       condoLoan: initialWidgets.condoLoan.status,
       gunkey: initialWidgets.gunkey.status,
       subtrack: initialWidgets.subtrack.status,
+      carfleet: initialWidgets.carfleet.status,
     },
   };
 

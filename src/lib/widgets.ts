@@ -5,6 +5,7 @@ import type { CondoLoanState } from './condoloan/types.ts';
 import {
   CYCLE_MONTHLY_FACTOR,
   DEFAULT_EXCHANGE_RATES as DEFAULT_RATES,
+  type CarFleetAlertInput,
   type GunkeyAlertInput,
   type HubAlert,
   type HubAlertsSummary,
@@ -31,6 +32,25 @@ export interface GunkeySummary {
   overdueInvoicesCount: number;
   openMaintenanceCount: number;
   upcomingRemindersCount: number;
+}
+
+export type CarFleetSummaryInput = CarFleetAlertInput;
+
+export interface CarFleetSummary {
+  status: WidgetStatus;
+  message?: string;
+  activeVehiclesCount: number;
+  financedVehiclesCount: number;
+  monthlyNetRentalIncome: number;
+  monthlyInstallmentsTotal: number;
+  monthlyExpensesTotal: number;
+  monthlyNetCashFlow: number;
+  rentalDaysThisMonth: number;
+  pendingPayoutAmount: number;
+  pendingPayoutCount: number;
+  unpaidInstallmentsCount: number;
+  overdueInstallmentsCount: number;
+  upcomingDocsCount: number;
 }
 
 export type SubtrackSummaryInput = SubtrackAlertInput;
@@ -91,6 +111,7 @@ export interface HubWidgetBundle {
   generatedAt: string;
   todayIso: string;
   gunkey: GunkeySummary;
+  carfleet: CarFleetSummary;
   subtrack: SubtrackSummary;
   notes: NotesSummary;
   condoLoan: CondoLoanSummary;
@@ -297,5 +318,104 @@ export function summarizeCondoLoanState(
     housingBenefitCumulative: benefitEval.summary.cumulativeBenefit,
     monthlyInstallmentTotal: benefitEval.summary.referenceMonthlyInstallment,
     monthlyOutOfPocket: benefitEval.summary.referenceMonthlyOutOfPocket,
+  };
+}
+
+function clampCarDueIso(monthKey: string, dueDay: number): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return `${monthKey}-05`;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const safeDay = Math.max(1, Math.min(Math.round(dueDay || 5), lastDay));
+  return `${monthKey}-${String(safeDay).padStart(2, '0')}`;
+}
+
+export function summarizeCarFleetData(
+  input: CarFleetSummaryInput,
+  todayStr: string
+): CarFleetSummary {
+  const currentMonth = todayStr.slice(0, 7);
+  const activeVehicles = input.vehicles.filter((v) => v.status === 'active');
+  const activeVehiclesCount = activeVehicles.length;
+  const financedVehiclesCount = activeVehicles.filter((v) => Boolean(v.is_financed)).length;
+
+  let monthlyNetRentalIncome = 0;
+  let rentalDaysThisMonth = 0;
+  let pendingPayoutAmount = 0;
+  let pendingPayoutCount = 0;
+
+  for (const r of input.rentals) {
+    if ((r.start_date ?? '').startsWith(currentMonth)) {
+      monthlyNetRentalIncome += Number(r.net_owner_amount ?? 0);
+      rentalDaysThisMonth += Math.max(0, Number(r.rental_days ?? 0));
+    }
+    if (r.payout_status !== 'paid') {
+      pendingPayoutAmount += Number(r.net_owner_amount ?? 0);
+      pendingPayoutCount += 1;
+    }
+  }
+
+  let monthlyExpensesTotal = 0;
+  for (const e of input.expenses) {
+    if ((e.expense_date ?? '').startsWith(currentMonth)) {
+      monthlyExpensesTotal += Number(e.amount ?? 0);
+    }
+  }
+
+  const coveredVehicleIds = new Set<string>();
+  let monthlyInstallmentsTotal = 0;
+  let unpaidInstallmentsCount = 0;
+  let overdueInstallmentsCount = 0;
+
+  for (const inst of input.installments) {
+    if (inst.billing_month !== currentMonth) continue;
+    coveredVehicleIds.add(String(inst.vehicle_id ?? ''));
+    monthlyInstallmentsTotal += Number(inst.amount ?? 0);
+    if (inst.status !== 'paid') {
+      unpaidInstallmentsCount += 1;
+      const d = diffDays(inst.due_date, todayStr);
+      if (d !== null && d < 0) overdueInstallmentsCount += 1;
+    }
+  }
+
+  for (const v of activeVehicles) {
+    if (!v.is_financed || Number(v.monthly_installment ?? 0) <= 0) continue;
+    const vKey = String(v.id ?? '');
+    if (coveredVehicleIds.has(vKey)) continue;
+    monthlyInstallmentsTotal += Number(v.monthly_installment ?? 0);
+    unpaidInstallmentsCount += 1;
+    const dueIso = clampCarDueIso(currentMonth, Number(v.installment_due_day ?? 5));
+    const d = diffDays(dueIso, todayStr);
+    if (d !== null && d < 0) overdueInstallmentsCount += 1;
+  }
+
+  let upcomingDocsCount = 0;
+  for (const v of activeVehicles) {
+    const insDays = diffDays(v.insurance_expiry, todayStr);
+    const taxDays = diffDays(v.tax_expiry, todayStr);
+    if (insDays !== null && insDays <= 30) upcomingDocsCount += 1;
+    if (taxDays !== null && taxDays <= 30) upcomingDocsCount += 1;
+  }
+
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const netRental = round2(monthlyNetRentalIncome);
+  const instTotal = round2(monthlyInstallmentsTotal);
+  const expTotal = round2(monthlyExpensesTotal);
+
+  return {
+    status: 'ready',
+    activeVehiclesCount,
+    financedVehiclesCount,
+    monthlyNetRentalIncome: netRental,
+    monthlyInstallmentsTotal: instTotal,
+    monthlyExpensesTotal: expTotal,
+    monthlyNetCashFlow: round2(netRental - expTotal - instTotal),
+    rentalDaysThisMonth,
+    pendingPayoutAmount: round2(pendingPayoutAmount),
+    pendingPayoutCount,
+    unpaidInstallmentsCount,
+    overdueInstallmentsCount,
+    upcomingDocsCount,
   };
 }

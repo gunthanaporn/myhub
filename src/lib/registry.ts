@@ -11,7 +11,8 @@ export type HubAppIconKey =
   | 'Sparkles'
   | 'Globe'
   | 'BookOpen'
-  | 'Landmark';
+  | 'Landmark'
+  | 'Car';
 
 export const HUB_ICON_OPTIONS: HubAppIconKey[] = [
   'Building2',
@@ -25,6 +26,7 @@ export const HUB_ICON_OPTIONS: HubAppIconKey[] = [
   'Globe',
   'BookOpen',
   'Landmark',
+  'Car',
 ];
 
 export const HUB_ACCENT_OPTIONS = [
@@ -84,6 +86,7 @@ export function isValidIconKey(value: string): value is HubAppIconKey {
 export function getDefaultHubApps(envUrls?: {
   gunkeyUrl?: string;
   subtrackUrl?: string;
+  carfleetUrl?: string;
 }): HubApp[] {
   return [
     {
@@ -100,6 +103,22 @@ export function getDefaultHubApps(envUrls?: {
       isPinned: true,
       isArchived: false,
       sortOrder: 10,
+    },
+    {
+      id: 'default-carfleet',
+      slug: 'carfleet',
+      name: 'CarFleet',
+      description:
+        'บริหารพอร์ตรถเช่า 3 คัน คำนวณค่าคอมมิชชั่นเพื่อน ติดตามค่างวดรถ เป้าวันเช่าคืนทุน และแจ้งเตือนประกัน',
+      kind: 'external',
+      url: envUrls?.carfleetUrl?.trim() ?? '',
+      schemaName: 'carfleet',
+      icon: 'Car',
+      accentColor: '#0284c7',
+      category: 'finance',
+      isPinned: true,
+      isArchived: false,
+      sortOrder: 15,
     },
     {
       id: 'default-subtrack',
