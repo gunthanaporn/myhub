@@ -101,3 +101,28 @@ export async function loadHubAppsForUser(
     return defaults;
   }
 }
+
+export function resolveExternalAppUrls(apps: HubApp[]): {
+  gunkeyUrl: string | null;
+  subtrackUrl: string | null;
+} {
+  const activeApps = apps.filter((a) => !a.isArchived);
+  const gunkeyApp = activeApps.find(
+    (a) =>
+      a.slug.trim().toLowerCase() === 'gunkey-condo' ||
+      a.schemaName.trim().toLowerCase() === 'gunkey'
+  );
+  const subtrackApp = activeApps.find(
+    (a) =>
+      a.slug.trim().toLowerCase() === 'subtrack' ||
+      a.schemaName.trim().toLowerCase() === 'subtrack'
+  );
+
+  return {
+    gunkeyUrl:
+      gunkeyApp?.url?.trim() || process.env.NEXT_PUBLIC_GUNKEY_URL?.trim() || null,
+    subtrackUrl:
+      subtrackApp?.url?.trim() || process.env.NEXT_PUBLIC_SUBTRACK_URL?.trim() || null,
+  };
+}
+

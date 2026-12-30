@@ -5,7 +5,13 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   ArrowUpRight,
+  BellRing,
+  Building2,
+  CalendarClock,
+  Check,
+  CheckCircle2,
   ExternalLink,
+  Landmark,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -25,6 +31,17 @@ import {
   CONDOLOAN_STORAGE_KEY,
   validateAndNormalizeState,
 } from '@/lib/condoloan/storage';
+import {
+  dispatchHubAlertsUpdated,
+  evaluateCondoLoanHubAlerts,
+  HUB_ALERTS_UPDATED_EVENT,
+  readAcknowledgedAlertIds,
+  sortHubAlerts,
+  summarizeHubAlerts,
+  writeAcknowledgedAlertIds,
+  type HubAlert,
+  type HubAlertSource,
+} from '@/lib/hub-alerts';
 import {
   getLocalizedAppDescription,
   getLocalizedWidgetStatusMessage,
@@ -65,12 +82,14 @@ interface HubDashboardClientProps {
 type FilterMode = 'all' | 'internal' | 'external';
 type LiveWidgetKey = 'condoLoan' | 'subtrack' | 'gunkey' | 'notes';
 
-interface AttentionItem {
-  id: string;
-  label: string;
-  tone: 'rose' | 'amber' | 'sky';
-  href: string | null;
-  external?: boolean;
+function getAlertSourceIcon(source: HubAlertSource) {
+  if (source === 'condo-loan') {
+    return { Icon: Landmark, bg: 'bg-teal-600 text-white' };
+  }
+  if (source === 'gunkey-condo') {
+    return { Icon: Building2, bg: 'bg-emerald-600 text-white' };
+  }
+  return { Icon: CalendarClock, bg: 'bg-indigo-600 text-white' };
 }
 
 function getBangkokHeaderMeta(
@@ -203,6 +222,7 @@ export function HubDashboardClient({
     new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 0 }).format(value);
   const [apps, setApps] = useState<HubApp[]>(initialApps);
   const [widgets, setWidgets] = useState<HubWidgetBundle>(initialWidgets);
+  const [ackedIds, setAckedIds] = useState<string[]>([]);
   const [refreshingWidgets, setRefreshingWidgets] = useState(false);
   const [filter, setFilter] = useState<FilterMode>('all');
   const [openMenuAppId, setOpenMenuAppId] = useState<string | null>(null);
@@ -302,7 +322,13 @@ export function HubDashboardClient({
         }
       }
 
+      setAckedIds(
+        readAcknowledgedAlertIds(initialWidgets.todayIso || getBangkokTodayIso())
+      );
+
       if (initialWidgets.condoLoan.status === 'preview') {
+        const todayIso = initialWidgets.todayIso || getBangkokTodayIso();
+        let loanState = createDefaultMockState(locale);
         try {
           const scopedKey = userId
             ? `${CONDOLOAN_STORAGE_KEY}:${userId}`
@@ -311,26 +337,43 @@ export function HubDashboardClient({
             localStorage.getItem(scopedKey) ??
             localStorage.getItem(CONDOLOAN_STORAGE_KEY);
           const parsedLoan = rawLoan ? validateAndNormalizeState(JSON.parse(rawLoan)) : null;
-          const loanState = parsedLoan ?? createDefaultMockState();
-          const summary = summarizeCondoLoanState(loanState, getBangkokTodayIso());
-          setWidgets((prev) => ({ ...prev, condoLoan: summary }));
+          if (parsedLoan) loanState = parsedLoan;
         } catch {
-          const summary = summarizeCondoLoanState(
-            createDefaultMockState(),
-            getBangkokTodayIso()
-          );
-          setWidgets((prev) => ({ ...prev, condoLoan: summary }));
+          // Use default mock state
         }
+        const summary = summarizeCondoLoanState(loanState, todayIso);
+        const loanAlerts = evaluateCondoLoanHubAlerts(loanState, todayIso, locale);
+        setWidgets((prev) => {
+          const otherAlerts = prev.alerts.filter((a) => a.source !== 'condo-loan');
+          const merged = sortHubAlerts([...loanAlerts, ...otherAlerts]);
+          return {
+            ...prev,
+            condoLoan: summary,
+            alerts: merged,
+            alertsSummary: summarizeHubAlerts(merged),
+          };
+        });
       }
     });
     return () => window.cancelAnimationFrame(id);
   }, [
     mode,
     userId,
+    locale,
     initialApps,
+    initialWidgets.todayIso,
     initialWidgets.condoLoan.status,
     initialWidgets.notes.status,
   ]);
+
+  useEffect(() => {
+    const onAlertsUpdated = () => {
+      const todayIso = widgets.todayIso || getBangkokTodayIso();
+      setAckedIds(readAcknowledgedAlertIds(todayIso));
+    };
+    window.addEventListener(HUB_ALERTS_UPDATED_EVENT, onAlertsUpdated);
+    return () => window.removeEventListener(HUB_ALERTS_UPDATED_EVENT, onAlertsUpdated);
+  }, [widgets.todayIso]);
 
   const persistPreviewApps = (next: HubApp[]) => {
     setApps(next);
@@ -353,6 +396,8 @@ export function HubDashboardClient({
       if (res.ok) {
         const data = (await res.json()) as HubWidgetBundle;
         setWidgets(data);
+        setAckedIds(readAcknowledgedAlertIds(data.todayIso || getBangkokTodayIso()));
+        dispatchHubAlertsUpdated();
         flashNotice(tr('อัปเดตข้อมูลล่าสุดแล้ว', 'Widgets refreshed', '数据已更新'));
       } else {
         flashNotice(
@@ -716,113 +761,62 @@ export function HubDashboardClient({
     [widgets.generatedAt, locale]
   );
 
-  const gunkeyApp = activeApps.find((a) => getLiveWidgetKey(a) === 'gunkey');
-  const subtrackApp = activeApps.find((a) => getLiveWidgetKey(a) === 'subtrack');
+  const ackSet = useMemo(() => new Set(ackedIds), [ackedIds]);
 
-  const attentionItems = useMemo<AttentionItem[]>(() => {
-    const items: AttentionItem[] = [];
+  const activeAlerts = useMemo<HubAlert[]>(
+    () => widgets.alerts.filter((alert) => !ackSet.has(alert.id)),
+    [widgets.alerts, ackSet]
+  );
 
-    if (widgets.condoLoan.status === 'ready') {
-      if (widgets.condoLoan.overdueCount > 0) {
-        items.push({
-          id: 'condoloan-overdue',
-          label: tr(
-            `ผ่อนคอนโดเลยกำหนด ${widgets.condoLoan.overdueCount} งวด`,
-            `${widgets.condoLoan.overdueCount} overdue condo installment${widgets.condoLoan.overdueCount > 1 ? 's' : ''}`,
-            `房贷已逾期 ${widgets.condoLoan.overdueCount} 期`
-          ),
-          tone: 'rose',
-          href: '/apps/condo-loan',
-        });
-      }
-      if (widgets.condoLoan.refinanceStatus === 'due') {
-        items.push({
-          id: 'condoloan-refinance',
-          label: tr(
-            'ถึงรอบรีไฟแนนซ์คอนโดแล้ว',
-            'Condo refinance milestone reached',
-            '公寓房贷已到转贷节点'
-          ),
-          tone: 'amber',
-          href: '/apps/condo-loan',
-        });
-      }
+  const ackedAlertCount = useMemo(
+    () => widgets.alerts.filter((alert) => ackSet.has(alert.id)).length,
+    [widgets.alerts, ackSet]
+  );
+
+  const alertCounts = useMemo(() => {
+    let overdue = 0;
+    let today = 0;
+    let soon = 0;
+    for (const a of activeAlerts) {
+      if (a.timing === 'overdue') overdue += 1;
+      else if (a.timing === 'today') today += 1;
+      else if (a.timing === 'soon' || a.timing === 'action') soon += 1;
     }
+    return { overdue, today, soon };
+  }, [activeAlerts]);
 
-    if (widgets.gunkey.status === 'ready') {
-      if (widgets.gunkey.unpaidInvoicesCount > 0) {
-        items.push({
-          id: 'gunkey-unpaid',
-          label: tr(
-            `GunKey ค้างชำระ ${widgets.gunkey.unpaidInvoicesCount} บิล`,
-            `GunKey: ${widgets.gunkey.unpaidInvoicesCount} unpaid invoice${widgets.gunkey.unpaidInvoicesCount > 1 ? 's' : ''}`,
-            `GunKey 有 ${widgets.gunkey.unpaidInvoicesCount} 张待缴账单`
-          ),
-          tone: widgets.gunkey.overdueInvoicesCount > 0 ? 'rose' : 'amber',
-          href: gunkeyApp?.url || null,
-          external: true,
-        });
-      }
-      if (
-        widgets.gunkey.leaseDaysRemaining !== null &&
-        widgets.gunkey.leaseDaysRemaining <= 30
-      ) {
-        items.push({
-          id: 'gunkey-lease',
-          label:
-            widgets.gunkey.leaseDaysRemaining <= 0
-              ? tr('สัญญาเช่า GunKey ครบกำหนดแล้ว', 'GunKey lease expired', 'GunKey 租约已到期')
-              : tr(
-                  `สัญญาเช่าเหลืออีก ${widgets.gunkey.leaseDaysRemaining} วัน`,
-                  `Lease ends in ${widgets.gunkey.leaseDaysRemaining} days`,
-                  `租约剩余 ${widgets.gunkey.leaseDaysRemaining} 天`
-                ),
-          tone: 'amber',
-          href: gunkeyApp?.url || null,
-          external: true,
-        });
-      }
+  const handleQuickAck = (alertId: string) => {
+    const todayIso = widgets.todayIso || getBangkokTodayIso();
+    const next = ackedIds.includes(alertId) ? ackedIds : [...ackedIds, alertId];
+    setAckedIds(next);
+    writeAcknowledgedAlertIds(todayIso, next);
+    flashNotice(
+      tr('รับทราบรายการนี้สำหรับวันนี้แล้ว', 'Acknowledged for today', '今日已确认')
+    );
+  };
+
+  const formatAlertTimingPill = (alert: HubAlert): string => {
+    if (alert.timing === 'overdue') {
+      const days = alert.daysUntil !== null ? Math.abs(alert.daysUntil) : null;
+      return days && days > 0
+        ? tr(`เลย ${days} วัน`, `${days}d overdue`, `逾期${days}天`)
+        : tr('เลยกำหนด', 'Overdue', '已逾期');
     }
-
-    if (widgets.subtrack.status === 'ready') {
-      if (widgets.subtrack.unpaidMembersCount > 0) {
-        items.push({
-          id: 'subtrack-unpaid',
-          label: tr(
-            `ตี้หาร SubTrack ค้างจ่าย ${widgets.subtrack.unpaidMembersCount} คน`,
-            `SubTrack: ${widgets.subtrack.unpaidMembersCount} unpaid member${widgets.subtrack.unpaidMembersCount > 1 ? 's' : ''}`,
-            `SubTrack 有 ${widgets.subtrack.unpaidMembersCount} 位成员未付`
-          ),
-          tone: 'amber',
-          href: subtrackApp?.url || null,
-          external: true,
-        });
-      }
-      const nextRenewal = widgets.subtrack.upcomingRenewals[0];
-      if (nextRenewal && nextRenewal.daysUntil <= 3) {
-        items.push({
-          id: 'subtrack-renewal',
-          label:
-            nextRenewal.daysUntil === 0
-              ? tr(
-                  `${nextRenewal.name} ตัดรอบวันนี้`,
-                  `${nextRenewal.name} renews today`,
-                  `${nextRenewal.name} 今日续费`
-                )
-              : tr(
-                  `${nextRenewal.name} ตัดรอบใน ${nextRenewal.daysUntil} วัน`,
-                  `${nextRenewal.name} renews in ${nextRenewal.daysUntil}d`,
-                  `${nextRenewal.name} 将于 ${nextRenewal.daysUntil} 天后续费`
-                ),
-          tone: 'sky',
-          href: subtrackApp?.url || null,
-          external: true,
-        });
-      }
+    if (alert.timing === 'today') {
+      return tr('วันนี้', 'Today', '今天');
     }
-
-    return items;
-  }, [widgets, gunkeyApp?.url, subtrackApp?.url, tr]);
+    if (alert.daysUntil !== null && alert.daysUntil === 1) {
+      return tr('พรุ่งนี้', 'Tomorrow', '明天');
+    }
+    if (alert.daysUntil !== null && alert.daysUntil > 1) {
+      return tr(
+        `อีก ${alert.daysUntil} วัน`,
+        `In ${alert.daysUntil}d`,
+        `${alert.daysUntil}天后`
+      );
+    }
+    return tr('รอดำเนินการ', 'Action needed', '待处理');
+  };
 
   const filterCounts = useMemo(
     () => ({
@@ -915,9 +909,20 @@ export function HubDashboardClient({
                   />
                 </div>
               </div>
-              <span className="shrink-0 rounded-full bg-teal-50 px-2.5 py-1 text-xs font-bold tabular-nums text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">
-                {c.payoffProgressPercent.toFixed(1)}%
-              </span>
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                {c.overdueCount > 0 ? (
+                  <span className="rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
+                    {tr('เลยกำหนด', 'Overdue', '已逾期')}
+                  </span>
+                ) : (c.dueTodayCount ?? 0) > 0 || c.nextDueDaysUntil === 0 ? (
+                  <span className="rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
+                    {tr('ครบกำหนดวันนี้', 'Due today', '今日到期')}
+                  </span>
+                ) : null}
+                <span className="shrink-0 rounded-full bg-teal-50 px-2.5 py-1 text-xs font-bold tabular-nums text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">
+                  {c.payoffProgressPercent.toFixed(1)}%
+                </span>
+              </div>
             </div>
 
             <div
@@ -961,10 +966,17 @@ export function HubDashboardClient({
                 {tr('งวดถัดไป', 'Next Due', '下期还款')}
               </div>
               <div
-                className={`mt-0.5 truncate font-semibold tabular-nums ${
-                  c.overdueCount > 0
-                    ? 'text-rose-600 dark:text-rose-400'
-                    : 'text-slate-800 dark:text-slate-200'
+                className={`mt-0.5 truncate tabular-nums ${
+                  c.overdueCount > 0 ||
+                  (c.dueTodayCount ?? 0) > 0 ||
+                  c.nextDueDaysUntil === 0
+                    ? 'font-bold text-rose-600 dark:text-rose-400'
+                    : c.nextDueDaysUntil !== null &&
+                        c.nextDueDaysUntil !== undefined &&
+                        c.nextDueDaysUntil >= 1 &&
+                        c.nextDueDaysUntil <= 3
+                      ? 'font-semibold text-amber-600 dark:text-amber-400'
+                      : 'font-semibold text-slate-800 dark:text-slate-200'
                 }`}
               >
                 {c.nextDueDate
@@ -974,7 +986,15 @@ export function HubDashboardClient({
                         `${c.overdueCount} overdue`,
                         `逾期 ${c.overdueCount} 期`
                       )
-                    : formatThaiDate(c.nextDueDate, locale)
+                    : (c.dueTodayCount ?? 0) > 1
+                      ? tr(
+                          `วันนี้ (${c.dueTodayCount} บัญชี)`,
+                          `Today (${c.dueTodayCount})`,
+                          `今天 (${c.dueTodayCount})`
+                        )
+                      : (c.dueTodayCount ?? 0) > 0 || c.nextDueDaysUntil === 0
+                        ? tr('วันนี้', 'Today', '今天')
+                        : formatThaiDate(c.nextDueDate, locale)
                   : tr('ผ่อนครบแล้ว', 'Paid off', '已还清')}
               </div>
             </div>
@@ -1141,7 +1161,17 @@ export function HubDashboardClient({
               <div className="text-[11px] text-slate-400 dark:text-slate-500">
                 {tr('ตัดรอบใน 7 วัน', 'Due in 7 Days', '7天内续费')}
               </div>
-              <div className="mt-0.5 truncate font-semibold text-slate-800 dark:text-slate-200">
+              <div
+                className={`mt-0.5 truncate ${
+                  nextRenewal
+                    ? nextRenewal.daysUntil === 0
+                      ? 'font-bold text-rose-600 dark:text-rose-400'
+                      : nextRenewal.daysUntil <= 3
+                        ? 'font-semibold text-amber-600 dark:text-amber-400'
+                        : 'font-semibold text-slate-800 dark:text-slate-200'
+                    : 'font-semibold text-slate-800 dark:text-slate-200'
+                }`}
+              >
                 {nextRenewal
                   ? `${nextRenewal.name} (${
                       nextRenewal.daysUntil === 0
@@ -1293,7 +1323,13 @@ export function HubDashboardClient({
               <div className="text-[11px] text-slate-400 dark:text-slate-500">
                 {tr('เตือนใน 7 วัน', 'Alerts (7d)', '7天内提醒')}
               </div>
-              <div className="mt-0.5 truncate font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+              <div
+                className={`mt-0.5 truncate font-semibold tabular-nums ${
+                  g.upcomingRemindersCount > 0
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-slate-800 dark:text-slate-200'
+                }`}
+              >
                 {g.upcomingRemindersCount > 0
                   ? tr(
                       `${g.upcomingRemindersCount} รายการ`,
@@ -1450,69 +1486,235 @@ export function HubDashboardClient({
         </div>
       </section>
 
-      {/* Contextual Attention Strip (rendered only when there are actionable items) */}
-      {attentionItems.length > 0 && (
+      {/* Unified Home Important Alerts Panel */}
+      {activeAlerts.length > 0 ? (
         <section
-          aria-label={tr('รายการที่ควรติดตาม', 'Items needing attention', '需要关注的事项')}
-          className="flex flex-wrap items-center gap-2"
+          aria-label={tr('แจ้งเตือนสำคัญ', 'Important alerts', '重要提醒')}
+          className={`surface-card overflow-hidden rounded-2xl border ${
+            activeAlerts.some((a) => a.severity === 'urgent')
+              ? 'border-rose-200/85 dark:border-rose-900/65'
+              : activeAlerts.some((a) => a.severity === 'warning')
+                ? 'border-amber-200/85 dark:border-amber-900/65'
+                : 'border-sky-200/85 dark:border-sky-900/65'
+          }`}
         >
-          {attentionItems.map((item) => {
-            const toneClass =
-              item.tone === 'rose'
-                ? 'border-rose-200/90 bg-rose-50/85 text-rose-800 hover:bg-rose-100/80 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-200 dark:hover:bg-rose-950/60'
-                : item.tone === 'amber'
-                  ? 'border-amber-200/90 bg-amber-50/85 text-amber-900 hover:bg-amber-100/80 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/60'
-                  : 'border-sky-200/90 bg-sky-50/85 text-sky-900 hover:bg-sky-100/80 dark:border-sky-900/70 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/60';
-            const dotClass =
-              item.tone === 'rose'
-                ? 'bg-rose-500'
-                : item.tone === 'amber'
-                  ? 'bg-amber-500'
-                  : 'bg-sky-500';
-
-            const inner = (
-              <>
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
-                <span>{item.label}</span>
-                {item.href && <ArrowUpRight className="h-3 w-3 opacity-70" />}
-              </>
-            );
-
-            if (!item.href) {
-              return (
-                <span
-                  key={item.id}
-                  className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold ${toneClass}`}
-                >
-                  {inner}
-                </span>
-              );
-            }
-
-            if (item.external) {
-              return (
-                <a
-                  key={item.id}
-                  href={item.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={`btn-interactive inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold ${toneClass}`}
-                >
-                  {inner}
-                </a>
-              );
-            }
-
-            return (
-              <Link
-                key={item.id}
-                href={item.href}
-                className={`btn-interactive inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold ${toneClass}`}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5 ${
+              activeAlerts.some((a) => a.severity === 'urgent')
+                ? 'border-rose-100 bg-rose-50/70 dark:border-rose-950/60 dark:bg-rose-950/30'
+                : activeAlerts.some((a) => a.severity === 'warning')
+                  ? 'border-amber-100 bg-amber-50/70 dark:border-amber-950/60 dark:bg-amber-950/30'
+                  : 'border-sky-100 bg-sky-50/70 dark:border-sky-950/60 dark:bg-sky-950/30'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                  activeAlerts.some((a) => a.severity === 'urgent')
+                    ? 'bg-rose-600 text-white'
+                    : activeAlerts.some((a) => a.severity === 'warning')
+                      ? 'bg-amber-500 text-white'
+                      : 'bg-sky-600 text-white'
+                }`}
               >
-                {inner}
+                <BellRing className="h-3.5 w-3.5" />
+              </span>
+              <h2 className="text-xs font-bold text-slate-900 sm:text-sm dark:text-slate-100">
+                {tr('แจ้งเตือนสำคัญ', 'Important Alerts', '重要提醒')}
+              </h2>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold tabular-nums">
+                {alertCounts.overdue > 0 && (
+                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                    {tr(
+                      `เลยกำหนด ${alertCounts.overdue}`,
+                      `${alertCounts.overdue} overdue`,
+                      `逾期 ${alertCounts.overdue}`
+                    )}
+                  </span>
+                )}
+                {alertCounts.today > 0 && (
+                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                    {tr(
+                      `ครบกำหนดวันนี้ ${alertCounts.today}`,
+                      `${alertCounts.today} due today`,
+                      `今日到期 ${alertCounts.today}`
+                    )}
+                  </span>
+                )}
+                {alertCounts.soon > 0 && (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                    {tr(
+                      `ใกล้ครบกำหนด ${alertCounts.soon}`,
+                      `${alertCounts.soon} soon`,
+                      `即将到期 ${alertCounts.soon}`
+                    )}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <Link
+              href="/notifications"
+              className="btn-interactive inline-flex items-center gap-1 rounded-xl bg-white/90 px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs ring-1 ring-slate-200/80 hover:bg-white dark:bg-slate-900/90 dark:text-slate-100 dark:ring-slate-700/80"
+            >
+              <span>
+                {tr(
+                  `ดูทั้งหมด (${activeAlerts.length})`,
+                  `View all (${activeAlerts.length})`,
+                  `查看全部 (${activeAlerts.length})`
+                )}
+              </span>
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            {activeAlerts.slice(0, 4).map((alert) => {
+              const { Icon, bg } = getAlertSourceIcon(alert.source);
+              const pillTone =
+                alert.severity === 'urgent'
+                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
+                  : alert.severity === 'warning'
+                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                    : 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300';
+
+              const linkInner = (
+                <>
+                  <span className="hidden sm:inline">{alert.actionLabel}</span>
+                  {alert.external ? (
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  ) : (
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  )}
+                </>
+              );
+
+              return (
+                <div
+                  key={alert.id}
+                  className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                >
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    <span
+                      className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl shadow-2xs ${bg}`}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-xs font-bold text-slate-900 sm:text-sm dark:text-slate-50">
+                          {alert.title}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${pillTone}`}
+                        >
+                          {formatAlertTimingPill(alert)}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                        {alert.detail}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center justify-between gap-2 pl-11 sm:justify-end sm:pl-0">
+                    {alert.amountThb !== null && (
+                      <div className="text-left sm:text-right">
+                        <div className="privacy-sensitive text-xs font-bold tabular-nums text-slate-900 sm:text-sm dark:text-slate-50">
+                          ฿{formatThb(alert.amountThb)}
+                        </div>
+                        {alert.amountNote && (
+                          <div className="privacy-sensitive text-[10px] text-slate-500 dark:text-slate-400">
+                            {alert.amountNote}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleQuickAck(alert.id)}
+                        title={tr('รับทราบวันนี้', 'Acknowledge for today', '今日已知晓')}
+                        aria-label={tr(
+                          `รับทราบ ${alert.title} สำหรับวันนี้`,
+                          `Acknowledge ${alert.title} for today`,
+                          `今日已知晓 ${alert.title}`
+                        )}
+                        className="btn-interactive inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200/90 bg-white text-slate-500 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400 dark:hover:border-emerald-500/40 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+
+                      {alert.href &&
+                        (alert.external ? (
+                          <a
+                            href={alert.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn-interactive inline-flex h-8 items-center gap-1 rounded-xl bg-slate-900 px-2.5 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
+                          >
+                            {linkInner}
+                          </a>
+                        ) : (
+                          <Link
+                            href={alert.href}
+                            className="btn-interactive inline-flex h-8 items-center gap-1 rounded-xl bg-slate-900 px-2.5 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
+                          >
+                            {linkInner}
+                          </Link>
+                        ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {activeAlerts.length > 4 && (
+            <div className="border-t border-slate-100 bg-slate-50/60 px-4 py-2.5 text-center sm:px-5 dark:border-slate-800/80 dark:bg-slate-900/50">
+              <Link
+                href="/notifications"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800 dark:text-teal-400 dark:hover:text-teal-300"
+              >
+                {tr(
+                  `ดูอีก ${activeAlerts.length - 4} รายการในศูนย์แจ้งเตือน`,
+                  `View ${activeAlerts.length - 4} more in Alerts Center`,
+                  `在通知中心查看其余 ${activeAlerts.length - 4} 项`
+                )}
+                <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
-            );
-          })}
+            </div>
+          )}
+        </section>
+      ) : (
+        <section className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white/75 px-4 py-2.5 text-xs text-slate-600 shadow-2xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:text-slate-300">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+            <span className="font-medium">
+              {tr(
+                'ไม่มีรายการแจ้งเตือนค้างในวันนี้',
+                'No pending alerts for today',
+                '今日暂无待处理提醒'
+              )}
+            </span>
+            {ackedAlertCount > 0 && (
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                {tr(
+                  `รับทราบแล้ว ${ackedAlertCount} รายการ`,
+                  `${ackedAlertCount} acknowledged`,
+                  `已确认 ${ackedAlertCount} 项`
+                )}
+              </span>
+            )}
+          </div>
+          <Link
+            href="/notifications"
+            className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:text-teal-800 dark:text-teal-400 dark:hover:text-teal-300"
+          >
+            <span>{tr('ศูนย์แจ้งเตือน', 'Alerts Center', '通知中心')}</span>
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </Link>
         </section>
       )}
 

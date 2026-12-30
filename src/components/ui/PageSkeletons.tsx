@@ -232,3 +232,53 @@ export function SettingsPageSkeleton() {
     </ShellSkeletonFrame>
   );
 }
+
+export function NotificationsPageSkeleton() {
+  return (
+    <ShellSkeletonFrame spacingClass="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="space-y-2">
+          <SkeletonBlock className="h-3.5 w-28" />
+          <SkeletonBlock className="h-8 w-56" />
+          <SkeletonBlock className="h-4 w-72 max-w-full" />
+        </div>
+        <div className="flex gap-2">
+          <SkeletonBlock className="h-9 w-24" />
+          <SkeletonBlock className="h-9 w-28" />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="surface-card rounded-2xl p-4 space-y-2">
+            <SkeletonBlock className="h-3.5 w-24" />
+            <SkeletonBlock className="h-8 w-16" />
+          </div>
+        ))}
+      </div>
+
+      <div className="space-y-3">
+        <SkeletonBlock className="h-10 w-80 max-w-full rounded-xl" />
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="surface-card rounded-2xl p-5 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <SkeletonBlock className="h-9 w-9 rounded-xl" />
+                <div className="space-y-1.5">
+                  <SkeletonBlock className="h-4 w-56" />
+                  <SkeletonBlock className="h-3 w-40" />
+                </div>
+              </div>
+              <SkeletonBlock className="h-6 w-20 rounded-full" />
+            </div>
+            <div className="flex justify-end gap-2">
+              <SkeletonBlock className="h-8 w-24 rounded-xl" />
+              <SkeletonBlock className="h-8 w-28 rounded-xl" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </ShellSkeletonFrame>
+  );
+}
+

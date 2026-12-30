@@ -46,6 +46,26 @@ export function getCondoLoanMetadata(locale: Locale): PageMetadataText {
   });
 }
 
+export function getNotificationsMetadata(locale: Locale): PageMetadataText {
+  return pickLocale(locale, {
+    th: {
+      title: 'ศูนย์รวมแจ้งเตือน | MyHub',
+      description:
+        'รวมทุกการแจ้งเตือนสำคัญจาก CondoLoan Tracker, GunKey Condo และ SubTrack พร้อมประวัติการส่ง Web Push ในหน้าเดียว',
+    },
+    en: {
+      title: 'Alerts Center | MyHub',
+      description:
+        'Unified center for important alerts across CondoLoan Tracker, GunKey Condo, and SubTrack, plus Web Push delivery history.',
+    },
+    zh: {
+      title: '通知中心 | MyHub',
+      description:
+        '汇总 CondoLoan Tracker、GunKey Condo 和 SubTrack 的重要提醒及 Web Push 发送历史记录。',
+    },
+  });
+}
+
 export function getPageTitle(pathname: string, locale: Locale): string {
   if (pathname.startsWith('/apps/condo-loan')) {
     return getCondoLoanMetadata(locale).title;
@@ -56,6 +76,9 @@ export function getPageTitle(pathname: string, locale: Locale): string {
       en: 'Quick Notes | MyHub',
       zh: '快捷笔记 — Quick Notes | MyHub',
     });
+  }
+  if (pathname.startsWith('/notifications')) {
+    return getNotificationsMetadata(locale).title;
   }
   if (pathname.startsWith('/settings')) {
     return pickLocale(locale, {

@@ -1,35 +1,22 @@
 import { evaluateHousingBenefit } from './condoloan/benefit.ts';
+import { daysBetween } from './condoloan/dates.ts';
 import { calculatePortfolioProjection } from './condoloan/engine.ts';
 import type { CondoLoanState } from './condoloan/types.ts';
+import {
+  CYCLE_MONTHLY_FACTOR,
+  DEFAULT_EXCHANGE_RATES as DEFAULT_RATES,
+  type GunkeyAlertInput,
+  type HubAlert,
+  type HubAlertsSummary,
+  type HubSourceStatus,
+  type SubtrackAlertInput,
+} from './hub-alerts.ts';
 import type { Locale } from './i18n/types.ts';
 import { trLocale } from './i18n/types.ts';
 
-export type WidgetStatus = 'ready' | 'preview' | 'unconfigured' | 'error';
+export type WidgetStatus = HubSourceStatus;
 
-export interface GunkeySummaryInput {
-  propertySettings: Array<{
-    condo_name?: string | null;
-    room_number?: string | null;
-  }>;
-  contracts: Array<{
-    status?: string | null;
-    tenant_name?: string | null;
-    end_date?: string | null;
-    monthly_rent?: number | null;
-  }>;
-  invoices: Array<{
-    status?: string | null;
-    due_date?: string | null;
-    total_amount?: number | null;
-  }>;
-  maintenanceLogs: Array<{
-    status?: string | null;
-  }>;
-  reminders: Array<{
-    is_completed?: number | boolean | null;
-    due_date?: string | null;
-  }>;
-}
+export type GunkeySummaryInput = GunkeyAlertInput;
 
 export interface GunkeySummary {
   status: WidgetStatus;
@@ -46,28 +33,7 @@ export interface GunkeySummary {
   upcomingRemindersCount: number;
 }
 
-export interface SubtrackSummaryInput {
-  subscriptions: Array<{
-    name?: string | null;
-    billing_cycle?: string | null;
-    price?: number | null;
-    currency?: string | null;
-    next_billing_date?: string | null;
-    status?: string | null;
-    share_role?: string | null;
-    split_mode?: string | null;
-    total_slots?: number | null;
-    my_custom_share?: number | null;
-    subscription_members?: Array<{
-      is_paid_current_cycle?: boolean | null;
-    }> | null;
-  }>;
-  userSettings: {
-    usd_to_thb?: number | null;
-    exchange_rates?: Record<string, number> | null;
-    monthly_budget_thb?: number | null;
-  } | null;
-}
+export type SubtrackSummaryInput = SubtrackAlertInput;
 
 export interface SubtrackUpcomingItem {
   name: string;
@@ -103,6 +69,9 @@ export interface CondoLoanSummary {
   payoffProgressPercent: number;
   estimatedInterestSaved: number;
   nextDueDate: string | null;
+  nextDueDaysUntil?: number | null;
+  dueTodayCount?: number;
+  dueSoonCount?: number;
   refinanceDaysRemaining: number | null;
   refinanceMilestoneMonths: number;
   refinanceStatus: 'upcoming' | 'soon' | 'due';
@@ -120,27 +89,14 @@ export interface CondoLoanSummary {
 
 export interface HubWidgetBundle {
   generatedAt: string;
+  todayIso: string;
   gunkey: GunkeySummary;
   subtrack: SubtrackSummary;
   notes: NotesSummary;
   condoLoan: CondoLoanSummary;
+  alerts: HubAlert[];
+  alertsSummary: HubAlertsSummary;
 }
-
-const DEFAULT_RATES: Record<string, number> = {
-  THB: 1,
-  USD: 35,
-  JPY: 0.23,
-  EUR: 38,
-  SGD: 26,
-};
-
-const CYCLE_MONTHLY_FACTOR: Record<string, number> = {
-  monthly: 1,
-  yearly: 1 / 12,
-  semiannual: 1 / 6,
-  quarterly: 1 / 3,
-  weekly: 52 / 12,
-};
 
 function parseIsoDayMs(dateStr: string | null | undefined): number | null {
   if (!dateStr) return null;
@@ -305,6 +261,18 @@ export function summarizeCondoLoanState(
     todayIso: todayStr,
   });
 
+  const nextDueDaysUntil = summary.nextDueRow?.dueDate
+    ? daysBetween(todayStr, summary.nextDueRow.dueDate)
+    : null;
+  let dueTodayCount = 0;
+  let dueSoonCount = 0;
+  for (const item of summary.nextDueByAccount) {
+    if (!item.row.dueDate) continue;
+    const d = daysBetween(todayStr, item.row.dueDate);
+    if (d === 0) dueTodayCount += 1;
+    else if (d >= 1 && d <= 7) dueSoonCount += 1;
+  }
+
   return {
     status: 'ready',
     condoName: state.config.condoName,
@@ -313,6 +281,9 @@ export function summarizeCondoLoanState(
     payoffProgressPercent: summary.payoffProgressPercent,
     estimatedInterestSaved: summary.estimatedInterestSaved,
     nextDueDate: summary.nextDueRow?.dueDate ?? null,
+    nextDueDaysUntil,
+    dueTodayCount,
+    dueSoonCount,
     refinanceDaysRemaining: summary.refinance.daysRemaining,
     refinanceMilestoneMonths: summary.refinance.milestoneMonths,
     refinanceStatus: summary.refinance.status,

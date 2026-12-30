@@ -14,6 +14,7 @@ import {
   Settings,
   StickyNote,
 } from 'lucide-react';
+import type { HubAlertsBundle } from '@/lib/hub-alerts';
 import {
   getLocalizedAppDescription,
   getPageTitle,
@@ -24,6 +25,7 @@ import type { HubApp } from '@/lib/registry';
 import { AppIcon } from './AppIcon';
 import { useLanguage } from './LanguageProvider';
 import { LanguageSwitcher } from './LanguageSwitcher';
+import { NotificationBell } from './NotificationBell';
 import { PrivacyToggle } from './PrivacyToggle';
 import { usePwa } from './PwaProvider';
 import { ThemeToggle } from './ThemeToggle';
@@ -32,6 +34,8 @@ interface AppShellProps {
   mode: 'preview' | 'authenticated';
   userEmail: string | null;
   switcherApps: HubApp[];
+  initialAlerts?: HubAlertsBundle;
+  userId?: string | null;
   children: React.ReactNode;
 }
 
@@ -50,7 +54,14 @@ function getSwitcherSubtitle(app: HubApp, locale: Locale): string {
   }
 }
 
-export function AppShell({ mode, userEmail, switcherApps, children }: AppShellProps) {
+export function AppShell({
+  mode,
+  userEmail,
+  switcherApps,
+  initialAlerts,
+  userId,
+  children,
+}: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { locale, tr } = useLanguage();
@@ -276,6 +287,11 @@ export function AppShell({ mode, userEmail, switcherApps, children }: AppShellPr
               )}
             </div>
 
+            <NotificationBell
+              mode={mode}
+              initialAlerts={initialAlerts}
+              userId={userId}
+            />
             <LanguageSwitcher variant="compact" />
             <PrivacyToggle />
             <ThemeToggle />

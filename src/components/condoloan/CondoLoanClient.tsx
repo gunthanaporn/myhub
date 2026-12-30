@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '@/components/LanguageProvider';
 import { formatMonthsToThaiDuration, getBangkokTodayIso } from '@/lib/condoloan/dates';
+import { dispatchHubAlertsUpdated } from '@/lib/hub-alerts';
 import { localizeKnownDefaultLabel } from '@/lib/i18n/messages/condoloan';
 import {
   createDefaultHousingBenefitConfig,
@@ -541,6 +542,7 @@ export function CondoLoanClient({
       if (mode === 'authenticated' && userId && (supabaseReady || syncState === 'error')) {
         const outcome = await syncToCloud(stamped, seq);
         if (outcome === 'ok') {
+          dispatchHubAlertsUpdated();
           if (successToast) showToast(successToast, 'ok');
         } else if (outcome === 'conflict') {
           showToast(
@@ -555,6 +557,7 @@ export function CondoLoanClient({
         }
       } else {
         setSyncState('local');
+        dispatchHubAlertsUpdated();
         if (successToast) showToast(successToast, 'ok');
       }
     },
@@ -567,6 +570,7 @@ export function CondoLoanClient({
     const outcome = await syncToCloud(stateRef.current, seq);
     if (outcome === 'ok') {
       setIsDemoData(false);
+      dispatchHubAlertsUpdated();
       showToast(tr('ซิงก์ข้อมูลขึ้น Supabase สำเร็จแล้ว', 'Synced to Supabase successfully.', '已成功同步至 Supabase。'), 'ok');
     } else if (outcome === 'conflict') {
       showToast(tr('พบข้อมูลที่ใหม่กว่าจากอุปกรณ์อื่น กรุณาเลือกเวอร์ชันที่ต้องการเก็บไว้', 'Newer data was found from another device. Please choose which version to keep.', '检测到来自其他设备的更新数据，请选择要保留的版本。'), 'error');

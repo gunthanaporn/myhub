@@ -63,6 +63,19 @@ export default function manifest(): MetadataRoute.Manifest {
         ],
       },
       {
+        name: 'ศูนย์รวมแจ้งเตือน',
+        short_name: 'แจ้งเตือน',
+        description: 'รวมแจ้งเตือนสำคัญจาก CondoLoan, GunKey และ SubTrack',
+        url: '/notifications',
+        icons: [
+          {
+            src: '/icons/icon-192.png',
+            sizes: '192x192',
+            type: 'image/png',
+          },
+        ],
+      },
+      {
         name: 'ตั้งค่า & การแจ้งเตือน',
         short_name: 'ตั้งค่า',
         description: 'เช็กสถานะ Supabase กลางและจัดการแจ้งเตือน PWA',
