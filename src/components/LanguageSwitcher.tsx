@@ -93,7 +93,7 @@ export function LanguageSwitcher({ variant = 'compact' }: LanguageSwitcherProps)
   const activeMeta = LOCALE_META[locale];
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative shrink-0">
       <button
         type="button"
         id="myhub-language-switcher"
@@ -102,7 +102,7 @@ export function LanguageSwitcher({ variant = 'compact' }: LanguageSwitcherProps)
         aria-expanded={open}
         aria-label={tr('เปลี่ยนภาษา', 'Change language', '切换语言')}
         title={tr('เปลี่ยนภาษา (ไทย / English / 简体中文)', 'Change language (TH / EN / ZH)', '切换语言（泰语 / 英语 / 简体中文）')}
-        className={`btn-interactive group inline-flex h-9 items-center justify-center gap-1 rounded-xl border px-2.5 text-xs font-semibold shadow-2xs ${
+        className={`btn-interactive group inline-flex h-9 shrink-0 whitespace-nowrap items-center justify-center gap-1 rounded-xl border px-2.5 text-xs font-semibold shadow-2xs ${
           open
             ? 'border-slate-300 bg-slate-100 text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100'
             : 'border-slate-200/90 bg-white/85 text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 dark:border-slate-700/90 dark:bg-slate-900/85 dark:text-slate-200 dark:hover:border-slate-600'

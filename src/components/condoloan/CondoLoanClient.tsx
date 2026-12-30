@@ -1880,18 +1880,18 @@ export function CondoLoanClient({
               id={`condoloan-tab-${tab.id}`}
               type="button"
               onClick={() => navigateTab(tab.id)}
-              className={`btn-interactive group inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold sm:text-sm ${
+              className={`btn-interactive group inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold sm:text-sm ${
                 active
                   ? 'bg-gradient-to-r from-[#3f7660] to-emerald-700 text-white shadow-sm shadow-emerald-900/15 dark:from-emerald-700 dark:to-teal-600'
                   : 'text-stone-600 hover:bg-stone-100/90 hover:text-stone-900 dark:text-slate-400 dark:hover:bg-slate-800/80 dark:hover:text-slate-100'
               }`}
             >
               <Icon
-                className={`h-4 w-4 transition-transform duration-150 ${
+                className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
                   active ? '' : 'group-hover:scale-110'
                 }`}
               />
-              {tab.label}
+              <span>{tab.label}</span>
               {tab.id === 'documents' && documents.length > 0 && (
                 <span
                   className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
