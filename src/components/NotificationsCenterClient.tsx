@@ -11,6 +11,7 @@ import {
   BellRing,
   Building2,
   CalendarClock,
+  Car,
   Check,
   CheckCircle2,
   Clock,
@@ -102,6 +103,15 @@ function getSourceMeta(source: HubAlertSource) {
       chip: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
     };
   }
+  if (source === 'carfleet') {
+    return {
+      label: 'CarFleet',
+      shortLabel: 'CarFleet',
+      Icon: Car,
+      iconBg: 'bg-sky-600 text-white',
+      chip: 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300',
+    };
+  }
   return {
     label: 'SubTrack',
     shortLabel: 'SubTrack',
@@ -166,6 +176,7 @@ export function NotificationsCenterClient({
         condoLoan: 'preview',
         gunkey: 'preview',
         subtrack: 'preview',
+        carfleet: 'preview',
       },
     };
   }, [locale, userId]);
@@ -318,6 +329,7 @@ export function NotificationsCenterClient({
       all: baseForFiltering.length,
       'condo-loan': 0,
       'gunkey-condo': 0,
+      carfleet: 0,
       subtrack: 0,
     };
     for (const a of baseForFiltering) {
@@ -476,9 +488,9 @@ export function NotificationsCenterClient({
           </h1>
           <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
             {tr(
-              `รวมทุกแจ้งเตือนสำคัญจาก CondoLoan, GunKey และ SubTrack · อัปเดตล่าสุด `,
-              `All important alerts from CondoLoan, GunKey, and SubTrack · Updated `,
-              `汇总 CondoLoan、GunKey 与 SubTrack 的全部重要提醒 · 最近更新 `
+              `รวมทุกแจ้งเตือนสำคัญจาก CondoLoan, GunKey, CarFleet และ SubTrack · อัปเดตล่าสุด `,
+              `All important alerts from CondoLoan, GunKey, CarFleet, and SubTrack · Updated `,
+              `汇总 CondoLoan、GunKey、CarFleet 与 SubTrack 的全部重要提醒 · 最近更新 `
             )}
             <span className="tabular-nums">
               {formatBangkokTime(bundle.generatedAt, locale)}
@@ -607,6 +619,7 @@ export function NotificationsCenterClient({
         <div className="flex flex-wrap items-center gap-2">
           {renderSourceStatusPill('CondoLoan', bundle.sources.condoLoan)}
           {renderSourceStatusPill('GunKey', bundle.sources.gunkey)}
+          {renderSourceStatusPill('CarFleet', bundle.sources.carfleet)}
           {renderSourceStatusPill('SubTrack', bundle.sources.subtrack)}
         </div>
       </section>
@@ -622,6 +635,7 @@ export function NotificationsCenterClient({
                     { id: 'all', label: tr('ทั้งหมด', 'All Apps', '全部应用') },
                     { id: 'condo-loan', label: 'CondoLoan Tracker' },
                     { id: 'gunkey-condo', label: 'GunKey Condo' },
+                    { id: 'carfleet', label: 'CarFleet' },
                     { id: 'subtrack', label: 'SubTrack' },
                   ] as Array<{ id: SourceFilter; label: string }>
                 ).map((item) => (

@@ -25,7 +25,7 @@ import { trLocale, type Locale } from './i18n/types.ts';
 
 export type HubSourceStatus = 'ready' | 'preview' | 'unconfigured' | 'error';
 
-export type HubAlertSource = 'condo-loan' | 'gunkey-condo' | 'subtrack';
+export type HubAlertSource = 'condo-loan' | 'gunkey-condo' | 'subtrack' | 'carfleet';
 
 export type HubAlertSeverity = 'urgent' | 'warning' | 'info';
 
@@ -45,7 +45,11 @@ export type HubAlertCategory =
   | 'subscription_renewal'
   | 'subscription_trial'
   | 'subscription_split'
-  | 'subscription_budget';
+  | 'subscription_budget'
+  | 'carfleet_installment'
+  | 'carfleet_payout'
+  | 'carfleet_document'
+  | 'carfleet_service';
 
 export interface HubAlert {
   id: string;
@@ -95,6 +99,7 @@ export interface HubAlertsBundle {
     condoLoan: HubSourceStatus;
     gunkey: HubSourceStatus;
     subtrack: HubSourceStatus;
+    carfleet: HubSourceStatus;
   };
 }
 
@@ -1266,6 +1271,292 @@ export function evaluateSubtrackHubAlerts(
   return alerts;
 }
 
+export interface CarFleetAlertInput {
+  vehicles: Array<{
+    id?: number | string | null;
+    name?: string | null;
+    license_plate?: string | null;
+    status?: string | null;
+    is_financed?: boolean | null;
+    monthly_installment?: number | null;
+    installment_due_day?: number | null;
+    current_odometer?: number | null;
+    next_service_odometer?: number | null;
+    insurance_expiry?: string | null;
+    tax_expiry?: string | null;
+  }>;
+  rentals: Array<{
+    id?: number | string | null;
+    vehicle_id?: number | string | null;
+    start_date?: string | null;
+    rental_days?: number | null;
+    net_owner_amount?: number | null;
+    payout_status?: string | null;
+  }>;
+  installments: Array<{
+    id?: number | string | null;
+    vehicle_id?: number | string | null;
+    billing_month?: string | null;
+    installment_no?: number | null;
+    due_date?: string | null;
+    amount?: number | null;
+    status?: string | null;
+  }>;
+  expenses: Array<{
+    id?: number | string | null;
+    vehicle_id?: number | string | null;
+    expense_date?: string | null;
+    amount?: number | null;
+  }>;
+}
+
+function clampCarFleetDueIso(monthKey: string, dueDay: number): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return `${monthKey}-05`;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const safeDay = Math.max(1, Math.min(Math.round(dueDay || 5), lastDay));
+  return `${monthKey}-${String(safeDay).padStart(2, '0')}`;
+}
+
+export function evaluateCarFleetHubAlerts(
+  input: CarFleetAlertInput,
+  todayIso: string,
+  carfleetUrl: string | null,
+  locale: Locale = 'th'
+): HubAlert[] {
+  const alerts: HubAlert[] = [];
+  const sourceName = 'CarFleet';
+  const href = carfleetUrl?.trim() || null;
+  const external = Boolean(href);
+  const openActionLabel = trLocale(locale, 'เปิด CarFleet', 'Open CarFleet', '打开 CarFleet');
+  const currentMonth = todayIso.slice(0, 7);
+  const vehicleById = new Map<string, CarFleetAlertInput['vehicles'][number]>();
+  for (const v of input.vehicles) {
+    if (v.id !== null && v.id !== undefined) vehicleById.set(String(v.id), v);
+  }
+
+  // 1. Overdue / upcoming car installments (<= 7d)
+  const coveredVehicleIds = new Set<string>();
+  input.installments.forEach((inst, idx) => {
+    const vKey = String(inst.vehicle_id ?? '');
+    if (inst.billing_month === currentMonth) coveredVehicleIds.add(vKey);
+    if (inst.status === 'paid') return;
+    const v = vehicleById.get(vKey);
+    if (!v || v.status === 'inactive') return;
+    const dueIso = extractIsoDay(inst.due_date);
+    if (!dueIso) return;
+    const daysUntil = daysBetween(todayIso, dueIso);
+    if (daysUntil > 7) return;
+    const carName = v.name?.trim() || trLocale(locale, 'รถเช่า', 'Rental Car', '出租车辆');
+    const severity: HubAlertSeverity = daysUntil <= 0 ? 'urgent' : daysUntil <= 3 ? 'warning' : 'info';
+    const timing: HubAlertTiming = daysUntil < 0 ? 'overdue' : daysUntil === 0 ? 'today' : 'soon';
+
+    alerts.push({
+      id: `carfleet:inst:${String(inst.id ?? idx)}`,
+      source: 'carfleet',
+      sourceName,
+      category: 'carfleet_installment',
+      severity,
+      timing,
+      title:
+        daysUntil < 0
+          ? trLocale(locale, `ค่างวด ${carName} เลยกำหนด ${Math.abs(daysUntil)} วัน`, `${carName} installment overdue ${Math.abs(daysUntil)}d`, `${carName} 车贷已逾期 ${Math.abs(daysUntil)} 天`)
+          : daysUntil === 0
+            ? trLocale(locale, `ค่างวด ${carName} ครบกำหนดวันนี้`, `${carName} installment due today`, `${carName} 车贷今日到期`)
+            : trLocale(locale, `ค่างวด ${carName} ครบกำหนดในอีก ${daysUntil} วัน`, `${carName} installment due in ${daysUntil}d`, `${carName} 车贷将于 ${daysUntil} 天后到期`),
+      detail: trLocale(
+        locale,
+        `รอบ ${inst.billing_month ?? currentMonth}${inst.installment_no ? ` · งวดที่ ${inst.installment_no}` : ''} · ${formatThaiDate(dueIso, locale)}`,
+        `Cycle ${inst.billing_month ?? currentMonth}${inst.installment_no ? ` · #${inst.installment_no}` : ''} · ${formatThaiDate(dueIso, locale)}`,
+        `账期 ${inst.billing_month ?? currentMonth}${inst.installment_no ? ` · 第 ${inst.installment_no} 期` : ''} · ${formatThaiDate(dueIso, locale)}`
+      ),
+      dueDate: dueIso,
+      daysUntil,
+      amountThb: Number(inst.amount ?? 0) > 0 ? round2(Number(inst.amount)) : null,
+      href,
+      external,
+      actionLabel: openActionLabel,
+    });
+  });
+
+  // Synthesize current-month installment alert for active financed cars without a row yet
+  input.vehicles.forEach((v, idx) => {
+    const vKey = String(v.id ?? idx);
+    if (!v.is_financed || v.status !== 'active' || coveredVehicleIds.has(vKey)) return;
+    if (Number(v.monthly_installment ?? 0) <= 0) return;
+    const dueIso = clampCarFleetDueIso(currentMonth, Number(v.installment_due_day ?? 5));
+    const daysUntil = daysBetween(todayIso, dueIso);
+    if (daysUntil > 7) return;
+    const carName = v.name?.trim() || trLocale(locale, 'รถเช่า', 'Rental Car', '出租车辆');
+    const severity: HubAlertSeverity = daysUntil <= 0 ? 'urgent' : daysUntil <= 3 ? 'warning' : 'info';
+    const timing: HubAlertTiming = daysUntil < 0 ? 'overdue' : daysUntil === 0 ? 'today' : 'soon';
+
+    alerts.push({
+      id: `carfleet:inst-synth:${vKey}:${currentMonth}`,
+      source: 'carfleet',
+      sourceName,
+      category: 'carfleet_installment',
+      severity,
+      timing,
+      title:
+        daysUntil < 0
+          ? trLocale(locale, `ค่างวด ${carName} เลยกำหนด ${Math.abs(daysUntil)} วัน`, `${carName} installment overdue ${Math.abs(daysUntil)}d`, `${carName} 车贷已逾期 ${Math.abs(daysUntil)} 天`)
+          : daysUntil === 0
+            ? trLocale(locale, `ค่างวด ${carName} ครบกำหนดวันนี้`, `${carName} installment due today`, `${carName} 车贷今日到期`)
+            : trLocale(locale, `ค่างวด ${carName} ครบกำหนดในอีก ${daysUntil} วัน`, `${carName} installment due in ${daysUntil}d`, `${carName} 车贷将于 ${daysUntil} 天后到期`),
+      detail: trLocale(
+        locale,
+        `รอบ ${currentMonth} · ${formatThaiDate(dueIso, locale)} (ยังไม่ได้ติ๊กบันทึกจ่าย)`,
+        `Cycle ${currentMonth} · ${formatThaiDate(dueIso, locale)} (not yet logged)`,
+        `账期 ${currentMonth} · ${formatThaiDate(dueIso, locale)}（尚未记录还款）`
+      ),
+      dueDate: dueIso,
+      daysUntil,
+      amountThb: round2(Number(v.monthly_installment)),
+      href,
+      external,
+      actionLabel: openActionLabel,
+    });
+  });
+
+  // 2. Pending partner payouts (grouped)
+  const pendingRentals = input.rentals.filter((r) => r.payout_status !== 'paid');
+  if (pendingRentals.length > 0) {
+    const pendingSum = round2(
+      pendingRentals.reduce((s, r) => s + Number(r.net_owner_amount ?? 0), 0)
+    );
+    alerts.push({
+      id: 'carfleet:payout:pending',
+      source: 'carfleet',
+      sourceName,
+      category: 'carfleet_payout',
+      severity: 'warning',
+      timing: 'action',
+      title: trLocale(
+        locale,
+        `ยอดรถเช่ารอโอนจากเพื่อน (${pendingRentals.length} รายการ)`,
+        `CarFleet: ${pendingRentals.length} pending partner payout${pendingRentals.length > 1 ? 's' : ''}`,
+        `CarFleet 有 ${pendingRentals.length} 笔租车待结算款项`
+      ),
+      detail: trLocale(
+        locale,
+        'รอตรวจสอบและกดรับเงินหลังเพื่อนโอนเคลียร์ยอด',
+        'Awaiting partner transfer reconciliation',
+        '等待与合作方核对并确认收款'
+      ),
+      dueDate: null,
+      daysUntil: null,
+      amountThb: pendingSum,
+      amountNote: trLocale(locale, 'ยอดสุทธิรอโอน', 'Pending net payout', '待结算净额'),
+      href,
+      external,
+      actionLabel: openActionLabel,
+    });
+  }
+
+  // 3. Insurance/Tax expiry (<= 30d) & approaching service odometer (<= 1000 km)
+  input.vehicles.forEach((v, idx) => {
+    if (v.status === 'inactive') return;
+    const vKey = String(v.id ?? idx);
+    const carName = v.name?.trim() || trLocale(locale, 'รถเช่า', 'Rental Car', '出租车辆');
+    const plateNote = v.license_plate?.trim()
+      ? trLocale(locale, `ทะเบียน ${v.license_plate.trim()}`, `Plate ${v.license_plate.trim()}`, `车牌 ${v.license_plate.trim()}`)
+      : carName;
+
+    const insIso = extractIsoDay(v.insurance_expiry);
+    if (insIso) {
+      const daysUntil = daysBetween(todayIso, insIso);
+      if (daysUntil <= 30) {
+        alerts.push({
+          id: `carfleet:doc-ins:${vKey}`,
+          source: 'carfleet',
+          sourceName,
+          category: 'carfleet_document',
+          severity: daysUntil <= 7 ? 'urgent' : 'warning',
+          timing: daysUntil < 0 ? 'overdue' : daysUntil === 0 ? 'today' : 'soon',
+          title:
+            daysUntil < 0
+              ? trLocale(locale, `ประกันภัย ${carName} หมดอายุแล้ว`, `${carName} insurance expired`, `${carName} 保险已过期`)
+              : daysUntil === 0
+                ? trLocale(locale, `ประกันภัย ${carName} หมดอายุวันนี้`, `${carName} insurance expires today`, `${carName} 保险今日到期`)
+                : trLocale(locale, `ประกันภัย ${carName} หมดอายุในอีก ${daysUntil} วัน`, `${carName} insurance expires in ${daysUntil}d`, `${carName} 保险将在 ${daysUntil} 天后到期`),
+          detail: `${plateNote} · ${formatThaiDate(insIso, locale)}`,
+          dueDate: insIso,
+          daysUntil,
+          amountThb: null,
+          href,
+          external,
+          actionLabel: openActionLabel,
+        });
+      }
+    }
+
+    const taxIso = extractIsoDay(v.tax_expiry);
+    if (taxIso) {
+      const daysUntil = daysBetween(todayIso, taxIso);
+      if (daysUntil <= 30) {
+        alerts.push({
+          id: `carfleet:doc-tax:${vKey}`,
+          source: 'carfleet',
+          sourceName,
+          category: 'carfleet_document',
+          severity: daysUntil <= 7 ? 'urgent' : 'warning',
+          timing: daysUntil < 0 ? 'overdue' : daysUntil === 0 ? 'today' : 'soon',
+          title:
+            daysUntil < 0
+              ? trLocale(locale, `พ.ร.บ./ภาษี ${carName} หมดอายุแล้ว`, `${carName} tax/ACT expired`, `${carName} 车船税/交强险已过期`)
+              : daysUntil === 0
+                ? trLocale(locale, `พ.ร.บ./ภาษี ${carName} หมดอายุวันนี้`, `${carName} tax/ACT expires today`, `${carName} 车船税/交强险今日到期`)
+                : trLocale(locale, `พ.ร.บ./ภาษี ${carName} หมดอายุในอีก ${daysUntil} วัน`, `${carName} tax/ACT expires in ${daysUntil}d`, `${carName} 车船税/交强险将在 ${daysUntil} 天后到期`),
+          detail: `${plateNote} · ${formatThaiDate(taxIso, locale)}`,
+          dueDate: taxIso,
+          daysUntil,
+          amountThb: null,
+          href,
+          external,
+          actionLabel: openActionLabel,
+        });
+      }
+    }
+
+    const nextOdo = Number(v.next_service_odometer ?? 0);
+    const curOdo = Number(v.current_odometer ?? 0);
+    if (nextOdo > 0 && curOdo > 0) {
+      const remKm = nextOdo - curOdo;
+      if (remKm <= 1000) {
+        alerts.push({
+          id: `carfleet:service:${vKey}`,
+          source: 'carfleet',
+          sourceName,
+          category: 'carfleet_service',
+          severity: remKm <= 0 ? 'urgent' : 'info',
+          timing: remKm <= 0 ? 'overdue' : 'action',
+          title:
+            remKm <= 0
+              ? trLocale(locale, `${carName} ถึงรอบเช็คระยะแล้ว`, `${carName} service overdue`, `${carName} 已到保养里程`)
+              : trLocale(locale, `${carName} ใกล้เช็คระยะ (${remKm.toLocaleString()} กม.)`, `${carName} service due in ${remKm.toLocaleString()} km`, `${carName} 距保养仅剩 ${remKm.toLocaleString()} 公里`),
+          detail: trLocale(
+            locale,
+            `ไมล์ปัจจุบัน ${curOdo.toLocaleString()} / เป้า ${nextOdo.toLocaleString()} กม.`,
+            `Odometer ${curOdo.toLocaleString()} / target ${nextOdo.toLocaleString()} km`,
+            `当前里程 ${curOdo.toLocaleString()} / 目标 ${nextOdo.toLocaleString()} 公里`
+          ),
+          dueDate: null,
+          daysUntil: null,
+          amountThb: null,
+          href,
+          external,
+          actionLabel: openActionLabel,
+        });
+      }
+    }
+  });
+
+  return alerts;
+}
+
 export function sortHubAlerts(alerts: HubAlert[]): HubAlert[] {
   return [...alerts].sort((a, b) => {
     const sevDiff = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];
@@ -1292,6 +1583,7 @@ export function summarizeHubAlerts(alerts: HubAlert[]): HubAlertsSummary {
     'condo-loan': 0,
     'gunkey-condo': 0,
     subtrack: 0,
+    carfleet: 0,
   };
 
   for (const alert of alerts) {
@@ -1318,10 +1610,11 @@ export function summarizeHubAlerts(alerts: HubAlert[]): HubAlertsSummary {
 
 export function remapExternalAlertUrls(
   alerts: HubAlert[],
-  urls: { gunkeyUrl?: string | null; subtrackUrl?: string | null }
+  urls: { gunkeyUrl?: string | null; subtrackUrl?: string | null; carfleetUrl?: string | null }
 ): HubAlert[] {
   const gunkeyHref = urls.gunkeyUrl?.trim() || null;
   const subtrackHref = urls.subtrackUrl?.trim() || null;
+  const carfleetHref = urls.carfleetUrl?.trim() || null;
 
   return alerts.map((alert) => {
     if (alert.source === 'gunkey-condo') {
@@ -1330,6 +1623,10 @@ export function remapExternalAlertUrls(
     }
     if (alert.source === 'subtrack') {
       const nextHref = subtrackHref ?? alert.href;
+      return { ...alert, href: nextHref, external: Boolean(nextHref) };
+    }
+    if (alert.source === 'carfleet') {
+      const nextHref = carfleetHref ?? alert.href;
       return { ...alert, href: nextHref, external: Boolean(nextHref) };
     }
     return alert;

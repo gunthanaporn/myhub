@@ -7,7 +7,11 @@ import {
   slugifyAppName,
   verifyCronBearerToken,
 } from '../validation.ts';
-import { summarizeGunkeyData, summarizeSubtrackData } from '../widgets.ts';
+import {
+  summarizeCarFleetData,
+  summarizeGunkeyData,
+  summarizeSubtrackData,
+} from '../widgets.ts';
 
 describe('validation helpers', () => {
   it('resolves valid lowercase PostgreSQL schema names and falls back safely', () => {
@@ -190,5 +194,69 @@ describe('widget summarizers', () => {
     assert.equal(disabledSummary.housingBenefitMonthlyRate, 0);
     assert.equal(disabledSummary.housingBenefitCumulative, 0);
     assert.equal(disabledSummary.monthlyOutOfPocket, 11_000);
+  });
+
+  it('summarizes CarFleet monthly cash flow, installments, pending payouts, and doc expiries', () => {
+    const summary = summarizeCarFleetData(
+      {
+        vehicles: [
+          {
+            id: 1,
+            name: 'Honda City Turbo',
+            status: 'active',
+            is_financed: true,
+            monthly_installment: 9000,
+            installment_due_day: 5,
+            insurance_expiry: '2027-01-10',
+            tax_expiry: '2027-06-01',
+          },
+          {
+            id: 2,
+            name: 'Toyota Yaris Ativ',
+            status: 'active',
+            is_financed: true,
+            monthly_installment: 8000,
+            installment_due_day: 25,
+            insurance_expiry: '2027-08-01',
+            tax_expiry: '2027-08-01',
+          },
+          {
+            id: 3,
+            name: 'Mazda 2',
+            status: 'active',
+            is_financed: false,
+            monthly_installment: 0,
+            insurance_expiry: '2027-08-01',
+            tax_expiry: '2027-08-01',
+          },
+        ],
+        rentals: [
+          { id: 1, vehicle_id: 1, start_date: '2026-12-01', rental_days: 10, net_owner_amount: 6000, payout_status: 'paid' },
+          { id: 2, vehicle_id: 2, start_date: '2026-12-12', rental_days: 8, net_owner_amount: 4800, payout_status: 'pending' },
+          { id: 3, vehicle_id: 3, start_date: '2026-12-15', rental_days: 12, net_owner_amount: 6600, payout_status: 'paid' },
+        ],
+        installments: [
+          { id: 1, vehicle_id: 1, billing_month: '2026-12', due_date: '2026-12-05', amount: 9000, status: 'paid' },
+        ],
+        expenses: [
+          { id: 1, vehicle_id: 3, expense_date: '2026-12-18', amount: 1400 },
+        ],
+      },
+      '2026-12-30'
+    );
+
+    assert.equal(summary.status, 'ready');
+    assert.equal(summary.activeVehiclesCount, 3);
+    assert.equal(summary.financedVehiclesCount, 2);
+    assert.equal(summary.monthlyNetRentalIncome, 17400);
+    assert.equal(summary.monthlyExpensesTotal, 1400);
+    assert.equal(summary.monthlyInstallmentsTotal, 17000); // 9000 + 8000 synthesized
+    assert.equal(summary.monthlyNetCashFlow, -1000);
+    assert.equal(summary.rentalDaysThisMonth, 30);
+    assert.equal(summary.pendingPayoutCount, 1);
+    assert.equal(summary.pendingPayoutAmount, 4800);
+    assert.equal(summary.unpaidInstallmentsCount, 1);
+    assert.equal(summary.overdueInstallmentsCount, 1); // due Dec 25 vs today Dec 30
+    assert.equal(summary.upcomingDocsCount, 1);
   });
 });

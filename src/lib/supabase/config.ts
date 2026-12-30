@@ -7,6 +7,7 @@ export interface SupabasePublicConfig {
   gunkeySchema: string;
   subtrackSchema: string;
   condoloanSchema: string;
+  carfleetSchema: string;
 }
 
 export function getSupabasePublicConfig(): SupabasePublicConfig {
@@ -20,6 +21,7 @@ export function getSupabasePublicConfig(): SupabasePublicConfig {
       process.env.NEXT_PUBLIC_CONDOLOAN_SCHEMA,
       'condoloan'
     ),
+    carfleetSchema: resolveSchemaName(process.env.CARFLEET_SUPABASE_SCHEMA, 'carfleet'),
   };
 }
 

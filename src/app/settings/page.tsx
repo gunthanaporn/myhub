@@ -16,10 +16,11 @@ export default async function SettingsPage() {
     redirect('/login?error=forbidden');
   }
 
-  const { hubSchema, gunkeySchema, subtrackSchema, condoloanSchema } =
+  const { hubSchema, gunkeySchema, subtrackSchema, condoloanSchema, carfleetSchema } =
     getSupabasePublicConfig();
   const gunkeyUrl = process.env.NEXT_PUBLIC_GUNKEY_URL?.trim() ?? '';
   const subtrackUrl = process.env.NEXT_PUBLIC_SUBTRACK_URL?.trim() ?? '';
+  const carfleetUrl = process.env.NEXT_PUBLIC_CARFLEET_URL?.trim() ?? '';
   const switcherApps = await loadHubAppsForUser(session);
   const mode = session.mode === 'authenticated' ? 'authenticated' : 'preview';
 
@@ -35,8 +36,10 @@ export default async function SettingsPage() {
         gunkeySchema={gunkeySchema}
         subtrackSchema={subtrackSchema}
         condoloanSchema={condoloanSchema}
+        carfleetSchema={carfleetSchema}
         gunkeyUrl={gunkeyUrl}
         subtrackUrl={subtrackUrl}
+        carfleetUrl={carfleetUrl}
       />
     </AppShell>
   );

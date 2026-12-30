@@ -40,6 +40,7 @@ export async function loadHubAppsForUser(
   const defaults = getDefaultHubApps({
     gunkeyUrl: process.env.NEXT_PUBLIC_GUNKEY_URL,
     subtrackUrl: process.env.NEXT_PUBLIC_SUBTRACK_URL,
+    carfleetUrl: process.env.NEXT_PUBLIC_CARFLEET_URL,
   });
 
   if (session.mode !== 'authenticated') {
@@ -105,6 +106,7 @@ export async function loadHubAppsForUser(
 export function resolveExternalAppUrls(apps: HubApp[]): {
   gunkeyUrl: string | null;
   subtrackUrl: string | null;
+  carfleetUrl: string | null;
 } {
   const activeApps = apps.filter((a) => !a.isArchived);
   const gunkeyApp = activeApps.find(
@@ -117,12 +119,19 @@ export function resolveExternalAppUrls(apps: HubApp[]): {
       a.slug.trim().toLowerCase() === 'subtrack' ||
       a.schemaName.trim().toLowerCase() === 'subtrack'
   );
+  const carfleetApp = activeApps.find(
+    (a) =>
+      a.slug.trim().toLowerCase() === 'carfleet' ||
+      a.schemaName.trim().toLowerCase() === 'carfleet'
+  );
 
   return {
     gunkeyUrl:
       gunkeyApp?.url?.trim() || process.env.NEXT_PUBLIC_GUNKEY_URL?.trim() || null,
     subtrackUrl:
       subtrackApp?.url?.trim() || process.env.NEXT_PUBLIC_SUBTRACK_URL?.trim() || null,
+    carfleetUrl:
+      carfleetApp?.url?.trim() || process.env.NEXT_PUBLIC_CARFLEET_URL?.trim() || null,
   };
 }
 

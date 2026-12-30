@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers: NO_STORE });
   }
 
-  const { hubSchema, gunkeySchema, subtrackSchema, condoloanSchema } =
+  const { hubSchema, gunkeySchema, subtrackSchema, condoloanSchema, carfleetSchema } =
     getSupabasePublicConfig();
   const envStatus = {
     supabaseConfigured: isSupabaseConfigured(),
@@ -42,6 +42,7 @@ export async function GET(request: NextRequest) {
     vapidConfigured: isVapidConfigured(),
     gunkeyUrlConfigured: Boolean(process.env.NEXT_PUBLIC_GUNKEY_URL?.trim()),
     subtrackUrlConfigured: Boolean(process.env.NEXT_PUBLIC_SUBTRACK_URL?.trim()),
+    carfleetUrlConfigured: Boolean(process.env.NEXT_PUBLIC_CARFLEET_URL?.trim()),
   };
 
   if (!envStatus.supabaseConfigured) {
@@ -60,6 +61,12 @@ export async function GET(request: NextRequest) {
           {
             schema: gunkeySchema,
             table: 'property_settings',
+            status: 'unconfigured',
+            message: trLocale(locale, 'ยังไม่ได้ตั้งค่า Supabase', 'Supabase is not configured.', '尚未配置 Supabase。'),
+          },
+          {
+            schema: carfleetSchema,
+            table: 'vehicles',
             status: 'unconfigured',
             message: trLocale(locale, 'ยังไม่ได้ตั้งค่า Supabase', 'Supabase is not configured.', '尚未配置 Supabase。'),
           },
@@ -87,10 +94,11 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const [hubResult, gunkeyResult, subtrackResult, condoloanResult, pushResult] =
+  const [hubResult, gunkeyResult, carfleetResult, subtrackResult, condoloanResult, pushResult] =
     await Promise.all([
       checkUserSchema(hubSchema, 'apps', locale),
       checkAdminSchema(gunkeySchema, 'property_settings', locale),
+      checkAdminSchema(carfleetSchema, 'vehicles', locale),
       checkUserSchema(subtrackSchema, 'subscriptions', locale),
       checkUserSchema(condoloanSchema, 'loan_workspaces', locale),
       checkUserSchema(hubSchema, 'push_subscriptions', locale),
@@ -101,7 +109,7 @@ export async function GET(request: NextRequest) {
       checkedAt: new Date().toISOString(),
       mode: 'supabase',
       env: envStatus,
-      schemas: [hubResult, gunkeyResult, subtrackResult, condoloanResult, pushResult],
+      schemas: [hubResult, gunkeyResult, carfleetResult, subtrackResult, condoloanResult, pushResult],
     },
     { headers: NO_STORE }
   );

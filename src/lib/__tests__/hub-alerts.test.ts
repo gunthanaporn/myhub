@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { CondoLoanState } from '../condoloan/types.ts';
 import {
+  evaluateCarFleetHubAlerts,
   evaluateCondoLoanHubAlerts,
   evaluateGunkeyHubAlerts,
   evaluateSubtrackHubAlerts,
@@ -537,15 +538,80 @@ describe('Alert sorting, summary, remapping, and localization integrity', () => 
         'condo-loan': 3,
         'gunkey-condo': 1,
         subtrack: 1,
+        carfleet: 0,
       },
     });
 
-    const remapped = remapExternalAlertUrls(sorted, {
-      gunkeyUrl: 'https://gunkey-custom.vercel.app',
-      subtrackUrl: 'https://subtrack-custom.vercel.app',
-    });
+    const remapped = remapExternalAlertUrls(
+      [
+        ...sorted,
+        {
+          id: 'cf-1',
+          source: 'carfleet',
+          sourceName: 'CarFleet',
+          category: 'carfleet_payout',
+          severity: 'warning',
+          timing: 'action',
+          title: 'Pending',
+          detail: '',
+          dueDate: null,
+          daysUntil: null,
+          amountThb: 5000,
+          href: null,
+          external: false,
+          actionLabel: 'Open CarFleet',
+        },
+      ],
+      {
+        gunkeyUrl: 'https://gunkey-custom.vercel.app',
+        subtrackUrl: 'https://subtrack-custom.vercel.app',
+        carfleetUrl: 'https://carfleet-custom.vercel.app',
+      }
+    );
     assert.equal(remapped.find((a) => a.id === 'urgent-overdue')?.href, 'https://gunkey-custom.vercel.app');
     assert.equal(remapped.find((a) => a.id === 'warn-action')?.href, 'https://subtrack-custom.vercel.app');
+    assert.equal(remapped.find((a) => a.id === 'cf-1')?.href, 'https://carfleet-custom.vercel.app');
+    assert.equal(remapped.find((a) => a.id === 'cf-1')?.external, true);
+  });
+
+  it('evaluates CarFleet installments, payouts, insurance/tax expiry, and service odometer with zero Thai leak in en/zh', () => {
+    const sampleInput = {
+      vehicles: [
+        {
+          id: 1,
+          name: 'Honda City',
+          license_plate: '1AB 1234',
+          status: 'active',
+          is_financed: true,
+          monthly_installment: 9000,
+          installment_due_day: 25,
+          current_odometer: 29500,
+          next_service_odometer: 30000,
+          insurance_expiry: '2027-01-05',
+          tax_expiry: '2027-01-15',
+        },
+      ],
+      rentals: [
+        { id: 1, vehicle_id: 1, start_date: '2026-12-20', rental_days: 5, net_owner_amount: 3000, payout_status: 'pending' },
+      ],
+      installments: [],
+      expenses: [],
+    };
+
+    const thAlerts = evaluateCarFleetHubAlerts(sampleInput, '2026-12-30', 'https://carfleet.example.com', 'th');
+    assert.ok(thAlerts.some((a) => a.category === 'carfleet_installment' && a.severity === 'urgent'));
+    assert.ok(thAlerts.some((a) => a.category === 'carfleet_payout' && a.amountThb === 3000));
+    assert.ok(thAlerts.some((a) => a.category === 'carfleet_document'));
+    assert.ok(thAlerts.some((a) => a.category === 'carfleet_service'));
+
+    for (const locale of ['en', 'zh'] as const) {
+      const locAlerts = evaluateCarFleetHubAlerts(sampleInput, '2026-12-30', 'https://carfleet.example.com', locale);
+      assert.equal(locAlerts.length, thAlerts.length);
+      for (const a of locAlerts) {
+        const joined = [a.title, a.detail, a.amountNote ?? '', a.actionLabel].join(' ');
+        assert.equal(THAI_RE.test(joined), false, `Thai leak in ${locale}: ${joined}`);
+      }
+    }
   });
 
   it('produces zero Thai leaks in en and zh alerts and localized /notifications page titles', () => {

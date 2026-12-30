@@ -8,6 +8,7 @@ import {
   Bell,
   Building2,
   CalendarClock,
+  Car,
   CheckCircle2,
   ExternalLink,
   Landmark,
@@ -48,6 +49,12 @@ function getSourceIcon(source: HubAlertSource) {
     return {
       Icon: Building2,
       bg: 'bg-emerald-600 text-white',
+    };
+  }
+  if (source === 'carfleet') {
+    return {
+      Icon: Car,
+      bg: 'bg-sky-600 text-white',
     };
   }
   return {
@@ -127,6 +134,7 @@ export function NotificationBell({
         condoLoan: 'preview',
         gunkey: 'preview',
         subtrack: 'preview',
+        carfleet: 'preview',
       },
     };
   }, [locale, userId]);

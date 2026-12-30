@@ -116,6 +116,11 @@ const DEFAULT_APP_DESCRIPTIONS: Record<
     en: 'Track condo mortgage repayments with daily reducing-balance interest, prepayment simulation, and condo expenses.',
     zh: '管理并追踪公寓房贷，按日递减计息、模拟提前还款并记录公寓支出。',
   },
+  carfleet: {
+    th: 'บริหารพอร์ตรถเช่า 3 คัน คำนวณค่าคอมมิชชั่นเพื่อน ติดตามค่างวดรถ เป้าวันเช่าคืนทุน และแจ้งเตือนประกัน',
+    en: 'Track your 3-car rental fleet, partner commissions, loan installments, break-even days, and insurance alerts.',
+    zh: '管理 3 辆出租车队、合作方佣金、车贷分期、回本天数与保险到期提醒。',
+  },
   'quick-notes': {
     th: 'สมุดโน้ตด่วนในตัว MyHub (ต้นแบบแอปภายในสำหรับเพิ่มโปรเจกต์ถัดไป)',
     en: 'Built-in quick notepad inside MyHub (internal app template for future projects).',
@@ -137,7 +142,7 @@ export function getLocalizedAppDescription(
 }
 
 export function getLocalizedWidgetStatusMessage(
-  widgetKey: 'gunkey' | 'subtrack' | 'notes' | 'condoLoan',
+  widgetKey: 'gunkey' | 'subtrack' | 'notes' | 'condoLoan' | 'carfleet',
   status: string,
   locale: Locale,
   rawMessage?: string
@@ -169,6 +174,13 @@ export function getLocalizedWidgetStatusMessage(
         zh: '连接账号以自动汇总租客、租金账单和报修记录。',
       });
     }
+    if (widgetKey === 'carfleet') {
+      return pickLocale(locale, {
+        th: 'เชื่อมต่อบัญชีเพื่อดึงสรุปรายได้รถเช่า ค่างวด ยอดรอโอน และแจ้งเตือนประกันภัยแบบอัตโนมัติ',
+        en: 'Connect your account to load rental cash flow, installments, pending payouts, and insurance alerts.',
+        zh: '连接账号以自动汇总租车现金流、车贷分期、待结算与保险提醒。',
+      });
+    }
     if (widgetKey === 'subtrack') {
       return pickLocale(locale, {
         th: 'เชื่อมต่อบัญชีเพื่อดึงยอดค่าสมาชิกต่อเดือนและรอบตัดบิลถัดไป',
@@ -191,14 +203,15 @@ export function getLocalizedWidgetStatusMessage(
   }
 
   if (status === 'unconfigured') {
-    if (widgetKey === 'gunkey' && trimmed.includes('SUPABASE_SERVICE_ROLE_KEY')) {
+    if ((widgetKey === 'gunkey' || widgetKey === 'carfleet') && trimmed.includes('SUPABASE_SERVICE_ROLE_KEY')) {
+      const schemaLabel = widgetKey === 'carfleet' ? 'carfleet' : 'gunkey';
       return pickLocale(locale, {
-        th: 'ต้องตั้งค่า SUPABASE_SERVICE_ROLE_KEY ฝั่ง Server เพื่ออ่าน schema gunkey',
-        en: 'Configure SUPABASE_SERVICE_ROLE_KEY on the server to read the gunkey schema.',
-        zh: '请在服务端配置 SUPABASE_SERVICE_ROLE_KEY 以读取 gunkey schema。',
+        th: `ต้องตั้งค่า SUPABASE_SERVICE_ROLE_KEY ฝั่ง Server เพื่ออ่าน schema ${schemaLabel}`,
+        en: `Configure SUPABASE_SERVICE_ROLE_KEY on the server to read the ${schemaLabel} schema.`,
+        zh: `请在服务端配置 SUPABASE_SERVICE_ROLE_KEY 以读取 ${schemaLabel} schema。`,
       });
     }
-    if (widgetKey === 'gunkey' && trimmed.includes('Admin Client')) {
+    if ((widgetKey === 'gunkey' || widgetKey === 'carfleet') && trimmed.includes('Admin Client')) {
       return pickLocale(locale, {
         th: 'ไม่สามารถสร้าง Admin Client ได้',
         en: 'Unable to initialize the Admin Client.',
@@ -213,7 +226,14 @@ export function getLocalizedWidgetStatusMessage(
   }
 
   if (status === 'error' && trimmed.startsWith('เชื่อมต่อ schema ')) {
-    const schemaName = widgetKey === 'notes' ? 'hub' : widgetKey === 'gunkey' ? 'gunkey' : 'subtrack';
+    const schemaName =
+      widgetKey === 'notes'
+        ? 'hub'
+        : widgetKey === 'gunkey'
+          ? 'gunkey'
+          : widgetKey === 'carfleet'
+            ? 'carfleet'
+            : 'subtrack';
     return pickLocale(locale, {
       th: `เชื่อมต่อ schema ${schemaName} ไม่สำเร็จ`,
       en: `Failed to connect to the ${schemaName} schema.`,
