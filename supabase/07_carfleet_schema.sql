@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS carfleet.app_settings (
   app_name TEXT NOT NULL DEFAULT 'CarFleet',
   partner_name TEXT NOT NULL DEFAULT 'เพื่อน (ผู้ดูแลปล่อยเช่า)',
   default_commission_pct NUMERIC(5,2) NOT NULL DEFAULT 25.00 CHECK (default_commission_pct >= 0 AND default_commission_pct <= 100),
+  default_commission_type TEXT NOT NULL DEFAULT 'percent' CHECK (default_commission_type IN ('percent', 'fixed')),
+  default_commission_amount NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (default_commission_amount >= 0),
   passcode_hash TEXT NOT NULL DEFAULT '',
   must_change_passcode BOOLEAN NOT NULL DEFAULT true,
   passcode_updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -44,6 +46,8 @@ CREATE TABLE IF NOT EXISTS carfleet.vehicles (
   color_tag TEXT NOT NULL DEFAULT '#0284c7',
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'maintenance', 'inactive')),
   commission_pct NUMERIC(5,2) NOT NULL DEFAULT 25.00 CHECK (commission_pct >= 0 AND commission_pct <= 100),
+  commission_type TEXT NOT NULL DEFAULT 'percent' CHECK (commission_type IN ('percent', 'fixed')),
+  commission_amount NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (commission_amount >= 0),
   daily_rate_ref NUMERIC(10,2) NOT NULL DEFAULT 800 CHECK (daily_rate_ref >= 0),
   is_financed BOOLEAN NOT NULL DEFAULT false,
   finance_provider TEXT NOT NULL DEFAULT '',
@@ -72,6 +76,7 @@ CREATE TABLE IF NOT EXISTS carfleet.rental_logs (
   end_date DATE NOT NULL,
   rental_days INTEGER NOT NULL CHECK (rental_days >= 1),
   gross_amount NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (gross_amount >= 0),
+  commission_type TEXT NOT NULL DEFAULT 'percent' CHECK (commission_type IN ('percent', 'fixed')),
   commission_pct NUMERIC(5,2) NOT NULL DEFAULT 25.00 CHECK (commission_pct >= 0 AND commission_pct <= 100),
   commission_amount NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (commission_amount >= 0),
   partner_deductions NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (partner_deductions >= 0),
@@ -125,6 +130,18 @@ CREATE TABLE IF NOT EXISTS carfleet.odometer_logs (
   notes TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Idempotent upgrades for existing installations (fixed/percent commission mode)
+ALTER TABLE carfleet.app_settings
+  ADD COLUMN IF NOT EXISTS default_commission_type TEXT NOT NULL DEFAULT 'percent' CHECK (default_commission_type IN ('percent', 'fixed')),
+  ADD COLUMN IF NOT EXISTS default_commission_amount NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (default_commission_amount >= 0);
+
+ALTER TABLE carfleet.vehicles
+  ADD COLUMN IF NOT EXISTS commission_type TEXT NOT NULL DEFAULT 'percent' CHECK (commission_type IN ('percent', 'fixed')),
+  ADD COLUMN IF NOT EXISTS commission_amount NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (commission_amount >= 0);
+
+ALTER TABLE carfleet.rental_logs
+  ADD COLUMN IF NOT EXISTS commission_type TEXT NOT NULL DEFAULT 'percent' CHECK (commission_type IN ('percent', 'fixed'));
 
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_carfleet_rentals_vehicle_start
