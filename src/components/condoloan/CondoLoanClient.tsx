@@ -56,6 +56,7 @@ import type {
   CondoDocumentCategory,
   CondoExpense,
   CondoLoanState,
+  FinancialProfile,
   HousingBenefitConfig,
   LoanConfig,
   PortfolioScheduleRow,
@@ -1149,6 +1150,22 @@ export function CondoLoanClient({
     [persistState]
   );
 
+  const handleSaveFinancialProfile = useCallback(
+    async (profile: FinancialProfile) => {
+      await persistState(
+        (prev) => ({
+          ...prev,
+          financialProfile: {
+            ...profile,
+            updatedAt: profile.updatedAt ?? new Date().toISOString(),
+          },
+        }),
+        'บันทึกโปรไฟล์รายได้สำหรับ AI วางแผนโปะเรียบร้อยแล้ว'
+      );
+    },
+    [persistState]
+  );
+
   const handleSaveConfig = useCallback(
     (nextConfig: LoanConfig) => {
       setSetupDirty(false);
@@ -1903,6 +1920,7 @@ export function CondoLoanClient({
             onAddSubLoan={handleAddSubLoan}
             onApplyLoanCycle={handleApplyLoanCycle}
             onDeleteLoanCycleEvent={handleDeleteLoanCycleEvent}
+            onSaveFinancialProfile={handleSaveFinancialProfile}
           />
         )}
 

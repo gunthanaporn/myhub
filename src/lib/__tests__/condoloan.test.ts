@@ -7,12 +7,19 @@ import {
   getInstallmentDueDate,
 } from '../condoloan/dates.ts';
 import {
+  createDefaultFinancialProfile,
+  estimateThaiMarginalTaxRate,
+  evaluatePayoffAdvisor,
+  normalizeFinancialProfile,
+} from '../condoloan/advisor.ts';
+import {
   calculateLoanProjection,
   calculateNormalSchedule,
   calculatePeriodInterest,
   calculateSuggestedMonthlyPayment,
   previewPaymentImpact,
   simulateExtraPayments,
+  simulateFlexiblePayoffPlan,
   simulateRefinanceComparison,
   TAX_DEDUCTION_CAP_THB,
 } from '../condoloan/engine.ts';
@@ -27,7 +34,11 @@ import {
   validateAndNormalizeState,
   validateRateSchedule,
 } from '../condoloan/storage.ts';
-import type { CondoLoanState } from '../condoloan/types.ts';
+import type { CondoLoanState, FinancialProfile } from '../condoloan/types.ts';
+import {
+  buildAnonymizedAdvisorPayload,
+  generatePayoffAdviceWithGemini,
+} from '../server/payoff-advisor-ai.ts';
 
 describe('CondoLoan date helpers', () => {
   it('computes exact UTC day differences across DST boundaries and leap years', () => {
@@ -1796,3 +1807,433 @@ describe('CondoLoan Hybrid Receipt Scanner (PDF Text + Gemini Vision)', () => {
     assert.equal(unlocked.parsed?.mathVerified, true);
   });
 });
+
+describe('CondoLoan AI Payoff Advisor & Financial Profile', () => {
+  it('normalizes and clamps financial profiles and round-trips through metadata & legacy storage rows', () => {
+    assert.equal(normalizeFinancialProfile(null), undefined);
+    assert.equal(normalizeFinancialProfile([]), undefined);
+
+    const dirtyProfile = normalizeFinancialProfile({
+      monthlySalary: 65_000,
+      monthlyFixedExpenses: -500,
+      currentEmergencyFund: 180_000,
+      targetEmergencyMonths: 40,
+      maxDsrPercent: 120,
+      annualBonuses: [
+        { id: 'b1', label: 'โบนัสปลายปี', amount: 120_000, month: 15 },
+        { id: 'b2', label: 'โบนัสกลางปี', amount: 40_000, month: 6 },
+      ],
+      otherIncomes: [
+        { id: 'o1', label: 'OT รายเดือน', amount: 5_000, frequency: 'monthly', month: 3 },
+        { id: 'o2', label: 'เงินปันผล', amount: 25_000, frequency: 'annual', month: 4 },
+        { id: 'o3', label: 'ขายของมือสอง', amount: 30_000, frequency: 'one_time', month: 9 },
+      ],
+      marginalTaxRatePercent: 17, // snaps to 15
+      expectedInvestmentReturnPercent: 30, // clamps to 25
+      goalPriority: 'wealth_max',
+      maxBonusAllocationPercent: 150, // clamps to 100
+      includeHousingBenefitInCashflow: true,
+      updatedAt: '2026-12-30T03:00:00.000Z',
+    });
+
+    assert.ok(dirtyProfile);
+    assert.equal(dirtyProfile.monthlyFixedExpenses, 0);
+    assert.equal(dirtyProfile.targetEmergencyMonths, 24);
+    assert.equal(dirtyProfile.maxDsrPercent, 80);
+    assert.equal(dirtyProfile.annualBonuses[0].month, 12);
+    assert.equal(dirtyProfile.otherIncomes[0].month, null);
+    assert.equal(dirtyProfile.marginalTaxRatePercent, 15);
+    assert.equal(dirtyProfile.expectedInvestmentReturnPercent, 25);
+    assert.equal(dirtyProfile.maxBonusAllocationPercent, 100);
+    assert.equal(dirtyProfile.goalPriority, 'wealth_max');
+
+    const base = createDefaultMockState();
+    const withProfile: CondoLoanState = {
+      ...base,
+      financialProfile: dirtyProfile,
+    };
+
+    const validated = validateAndNormalizeState(JSON.parse(serializeBackupJson(withProfile)));
+    assert.ok(validated?.financialProfile);
+    assert.equal(validated.financialProfile.monthlySalary, 65_000);
+    assert.equal(validated.financialProfile.annualBonuses.length, 2);
+
+    // Round-trip metadata mode
+    const metaPayload = serializeLoanWorkspaceRow('user-1', withProfile, {
+      mode: 'metadata',
+      revision: 3,
+    });
+    const metaRestored = deserializeLoanWorkspaceRow({
+      condo_name: String(metaPayload.condo_name),
+      initial_loan_amount: Number(metaPayload.initial_loan_amount),
+      start_date: String(metaPayload.start_date),
+      term_months: Number(metaPayload.term_months),
+      scheduled_payment: Number(metaPayload.scheduled_payment),
+      due_day: Number(metaPayload.due_day),
+      refinance_milestone_months: Number(metaPayload.refinance_milestone_months),
+      rate_schedule: metaPayload.rate_schedule,
+      scheduled_payments: metaPayload.scheduled_payments,
+      ad_hoc_payments: metaPayload.ad_hoc_payments,
+      expenses: metaPayload.expenses,
+      metadata: metaPayload.metadata,
+      revision: Number(metaPayload.revision),
+    });
+    assert.deepEqual(metaRestored?.financialProfile, dirtyProfile);
+
+    // Round-trip legacy __configMeta mode
+    const legacyPayload = serializeLoanWorkspaceRow('user-1', withProfile, { mode: 'legacy' });
+    const legacyRestored = deserializeLoanWorkspaceRow({
+      condo_name: String(legacyPayload.condo_name),
+      initial_loan_amount: Number(legacyPayload.initial_loan_amount),
+      start_date: String(legacyPayload.start_date),
+      term_months: Number(legacyPayload.term_months),
+      scheduled_payment: Number(legacyPayload.scheduled_payment),
+      due_day: Number(legacyPayload.due_day),
+      refinance_milestone_months: Number(legacyPayload.refinance_milestone_months),
+      rate_schedule: legacyPayload.rate_schedule,
+      scheduled_payments: legacyPayload.scheduled_payments,
+      ad_hoc_payments: legacyPayload.ad_hoc_payments,
+      expenses: legacyPayload.expenses,
+    });
+    assert.deepEqual(legacyRestored?.financialProfile, dirtyProfile);
+  });
+
+  it('estimates Thai Personal Income Tax brackets accurately across all tiers', () => {
+    assert.equal(estimateThaiMarginalTaxRate(250_000, 0), 0);
+    assert.equal(estimateThaiMarginalTaxRate(400_000, 0), 5);
+    assert.equal(estimateThaiMarginalTaxRate(600_000, 0), 10);
+    assert.equal(estimateThaiMarginalTaxRate(800_000, 0), 15);
+    assert.equal(estimateThaiMarginalTaxRate(1_100_000, 0), 20);
+    assert.equal(estimateThaiMarginalTaxRate(1_800_000, 50_000), 25);
+    assert.equal(estimateThaiMarginalTaxRate(3_500_000, 100_000), 30);
+    assert.equal(estimateThaiMarginalTaxRate(6_000_000, 100_000), 35);
+    // Mortgage deduction lowers bracket when crossing threshold
+    assert.equal(estimateThaiMarginalTaxRate(520_000, 60_000), 5);
+  });
+
+  it('applies multi-month bonuses, fires one-time lump sums exactly once, and respects the ฿100,000 deductible-only tax cap', () => {
+    const base = createDefaultMockState();
+    const stateWithSubLoan: CondoLoanState = {
+      ...base,
+      config: {
+        ...base.config,
+        initialLoanAmount: 3_000_000,
+        startDate: '2026-01-01',
+        firstDueDate: '2026-02-01',
+        dueDay: 1,
+        scheduledPayment: 20_000,
+        termMonths: 360,
+        rateSchedule: [
+          { id: 't1', label: 'คงที่ 4.5%', fromMonth: 1, toMonth: null, annualRate: 4.5 },
+        ],
+      },
+      scheduledPayments: {},
+      adHocPayments: [],
+      subLoans: [
+        {
+          id: 'sub-deco-1',
+          category: 'decoration',
+          name: 'สินเชื่อตกแต่ง',
+          taxDeductible: false,
+          config: {
+            condoName: base.config.condoName,
+            initialLoanAmount: 300_000,
+            startDate: '2026-01-01',
+            firstDueDate: '2026-02-01',
+            dueDay: 1,
+            scheduledPayment: 3_000,
+            termMonths: 180,
+            refinanceMilestoneMonths: 36,
+            dayCountBasis: '365',
+            rateSchedule: [
+              { id: 'sd1', label: 'MRR', fromMonth: 1, toMonth: null, annualRate: 6.5 },
+            ],
+          },
+          scheduledPayments: {},
+          adHocPayments: [],
+        },
+      ],
+    };
+
+    const annualOnlyRun = simulateFlexiblePayoffPlan(
+      stateWithSubLoan,
+      {
+        extraMonthly: 0,
+        lumpSumRules: [
+          { month: 6, amount: 50_000 },
+          { month: 12, amount: 50_000 },
+        ],
+        strategy: 'avalanche',
+        rolloverFreedPayment: true,
+      },
+      '2026-01-15'
+    );
+
+    const withOneTimeRun = simulateFlexiblePayoffPlan(
+      stateWithSubLoan,
+      {
+        extraMonthly: 0,
+        lumpSumRules: [
+          { month: 6, amount: 50_000 },
+          { month: 12, amount: 50_000 },
+          { month: 3, amount: 100_000, oneTimeOnly: true },
+        ],
+        strategy: 'avalanche',
+        rolloverFreedPayment: true,
+      },
+      '2026-01-15'
+    );
+
+    const recurringExtraRun = simulateFlexiblePayoffPlan(
+      stateWithSubLoan,
+      {
+        extraMonthly: 0,
+        lumpSumRules: [
+          { month: 6, amount: 50_000 },
+          { month: 12, amount: 50_000 },
+          { month: 3, amount: 100_000, oneTimeOnly: false },
+        ],
+        strategy: 'avalanche',
+        rolloverFreedPayment: true,
+      },
+      '2026-01-15'
+    );
+
+    // One-time lump sum only fires once -> saves more than annualOnly, much less than recurring every March
+    assert.ok(withOneTimeRun.totalInterest < annualOnlyRun.totalInterest);
+    assert.ok(recurringExtraRun.totalInterest < withOneTimeRun.totalInterest);
+
+    // Check tax-deductible interest cap (main loan > ฿100k/yr -> capped at ฿100k) and separate non-deductible tracking
+    const fullYearDeductible = annualOnlyRun.yearlyDeductibleInterest[2027];
+    const fullYearNonDeductible = annualOnlyRun.yearlyNonDeductibleInterest[2027];
+    assert.equal(fullYearDeductible, TAX_DEDUCTION_CAP_THB);
+    assert.ok(fullYearNonDeductible > 0);
+    // Specifically verify March lump sum only showed up in 2026 for oneTimeOnly, not 2027
+    const march2026Extra = withOneTimeRun.futureMonthlyCashflows.find((f) => f.ym === '2026-03')?.extraApplied ?? 0;
+    const march2027Extra = withOneTimeRun.futureMonthlyCashflows.find((f) => f.ym === '2027-03')?.extraApplied ?? 0;
+    assert.equal(march2026Extra, 100_000);
+    assert.equal(march2027Extra, 0);
+  });
+
+  it('integrates housingBenefit, handles edge cases, and maintains Payoff vs Invest monotonicity', () => {
+    const base = createDefaultMockState();
+    const state: CondoLoanState = {
+      ...base,
+      config: {
+        ...base.config,
+        initialLoanAmount: 2_000_000,
+        startDate: '2026-01-01',
+        firstDueDate: '2026-02-01',
+        dueDay: 1,
+        scheduledPayment: 12_000,
+        termMonths: 360,
+        rateSchedule: [
+          { id: 'r1', label: 'คงที่ 5%', fromMonth: 1, toMonth: null, annualRate: 5.0 },
+        ],
+      },
+      scheduledPayments: {},
+      adHocPayments: [],
+      housingBenefit: {
+        enabled: true,
+        rateHistory: [
+          { id: 'hb1', effectiveMonth: '2026-01', monthlyAmount: 3_000, note: 'เริ่มต้น' },
+        ],
+        monthlyClaimOverrides: {},
+      },
+    };
+
+    const profileBase: FinancialProfile = {
+      ...createDefaultFinancialProfile(),
+      monthlySalary: 60_000,
+      monthlyFixedExpenses: 20_000,
+      currentEmergencyFund: 250_000,
+      targetEmergencyMonths: 6,
+      maxDsrPercent: 45,
+      annualBonuses: [{ id: 'b1', label: 'โบนัสปลายปี', amount: 80_000, month: 12 }],
+      marginalTaxRatePercent: 20,
+      expectedInvestmentReturnPercent: 2.0, // Below 4.0% after-tax mortgage rate
+      goalPriority: 'balanced',
+      maxBonusAllocationPercent: 60,
+      includeHousingBenefitInCashflow: true,
+    };
+
+    const withBenefit = evaluatePayoffAdvisor(state, profileBase, '2026-01-15');
+    const withoutBenefit = evaluatePayoffAdvisor(
+      state,
+      { ...profileBase, includeHousingBenefitInCashflow: false },
+      '2026-01-15'
+    );
+
+    assert.equal(withBenefit.cashflow.housingBenefitMonthly, 3_000);
+    assert.equal(withoutBenefit.cashflow.housingBenefitMonthly, 0);
+    assert.equal(
+      withBenefit.cashflow.netMonthlyLoanOutOfPocket,
+      withoutBenefit.cashflow.netMonthlyLoanOutOfPocket - 3_000
+    );
+    assert.ok(withBenefit.cashflow.safeMaxMonthlyExtra > withoutBenefit.cashflow.safeMaxMonthlyExtra);
+    assert.equal(withBenefit.scenarios.length, 4); // includes bonus_only
+
+    // Payoff vs Invest monotonicity check
+    const lowReturnBalanced = withBenefit.scenarios.find((s) => s.id === 'balanced')!;
+    assert.equal(lowReturnBalanced.investComparison.wealthWinner, 'payoff_100');
+    assert.ok(lowReturnBalanced.investComparison.netAdvantagePayoffVsInvest > 0);
+    const beRate = lowReturnBalanced.investComparison.breakEvenInvestmentReturnPercent;
+    assert.ok(beRate > 2.5 && beRate < 6.0, `Unexpected break-even rate: ${beRate}`);
+
+    const highReturnAnalysis = evaluatePayoffAdvisor(
+      state,
+      { ...profileBase, expectedInvestmentReturnPercent: beRate + 4.0 },
+      '2026-01-15'
+    );
+    const highReturnBalanced = highReturnAnalysis.scenarios.find((s) => s.id === 'balanced')!;
+    assert.equal(highReturnBalanced.investComparison.wealthWinner, 'invest_100');
+    assert.ok(highReturnBalanced.investComparison.netAdvantagePayoffVsInvest < 0);
+
+    // At break-even rate, payoff_100 and invest_100 net wealth converge closely
+    const atBeAnalysis = evaluatePayoffAdvisor(
+      state,
+      { ...profileBase, expectedInvestmentReturnPercent: beRate },
+      '2026-01-15'
+    );
+    const atBeBalanced = atBeAnalysis.scenarios.find((s) => s.id === 'balanced')!;
+    const spreadRatio =
+      Math.abs(atBeBalanced.investComparison.netAdvantagePayoffVsInvest) /
+      Math.max(1, atBeBalanced.investComparison.payoff100.netWealthAtHorizon);
+    assert.ok(spreadRatio < 0.02, `Expected convergence near break-even, got ratio ${spreadRatio}`);
+
+    // Tight/zero free cashflow edge case
+    const tightAnalysis = evaluatePayoffAdvisor(
+      state,
+      { ...profileBase, monthlySalary: 25_000, monthlyFixedExpenses: 22_000, annualBonuses: [] },
+      '2026-01-15'
+    );
+    assert.equal(tightAnalysis.cashflow.safeMaxMonthlyExtra, 0);
+    assert.equal(tightAnalysis.scenarios.length, 3); // bonus_only omitted when no bonuses
+    assert.ok(tightAnalysis.scenarios.every((s) => Number.isFinite(s.netInterestSavedAfterTax)));
+
+    // Already paid off loan edge case
+    const paidOffState: CondoLoanState = {
+      ...state,
+      scheduledPayments: {
+        1: {
+          installmentNumber: 1,
+          isPaid: true,
+          paidDate: '2026-02-01',
+          totalPaid: 2_500_000,
+          note: 'ปิดบัญชี',
+        },
+      },
+    };
+    const paidOffAnalysis = evaluatePayoffAdvisor(paidOffState, profileBase, '2026-02-05');
+    assert.equal(paidOffAnalysis.isAlreadyPaidOff, true);
+    assert.equal(paidOffAnalysis.cashflow.safeMaxMonthlyExtra, 0);
+  });
+
+  it('anonymizes Gemini payloads, parses structured AI responses, retries fallback models, and falls back to rule_based safely', async () => {
+    const base = createDefaultMockState();
+    const state: CondoLoanState = {
+      ...base,
+      config: { ...base.config, condoName: 'SECRET-CONDO-NAME-123' },
+    };
+    const profile: FinancialProfile = {
+      ...createDefaultFinancialProfile(),
+      monthlySalary: 70_000,
+      monthlyFixedExpenses: 22_000,
+      currentEmergencyFund: 100_000,
+      annualBonuses: [{ id: 'b1', label: 'โบนัสลับบริษัท', amount: 100_000, month: 12 }],
+    };
+
+    const analysis = evaluatePayoffAdvisor(state, profile, '2026-08-01');
+    const anonymized = buildAnonymizedAdvisorPayload(analysis, 'ควรโปะเพิ่มเท่าไหร่ดี');
+    const serializedPayload = JSON.stringify(anonymized);
+    assert.equal(serializedPayload.includes('SECRET-CONDO-NAME-123'), false);
+    assert.equal(serializedPayload.includes('โบนัสลับบริษัท'), false);
+    assert.equal(anonymized.userQuestion, 'ควรโปะเพิ่มเท่าไหร่ดี');
+
+    // 1. No API key -> immediate rule_based fallback
+    const noKeyRes = await generatePayoffAdviceWithGemini(analysis, { apiKey: '' });
+    assert.equal(noKeyRes.ok, true);
+    assert.equal(noKeyRes.source, 'rule_based');
+    assert.equal(noKeyRes.aiConfigured, false);
+    assert.ok(noKeyRes.narrative.actionSteps.length >= 2);
+
+    // 2. HTTP 429 on primary model -> retries fallback model and parses structured JSON
+    const calledModels: string[] = [];
+    const mockFetchRetry: typeof fetch = async (input) => {
+      const url = String(input);
+      calledModels.push(url);
+      if (calledModels.length === 1) {
+        return new Response(JSON.stringify({ error: { message: 'rate limit' } }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      headline: 'แนะนำแผนสมดุลพร้อมเติมเงินสำรอง',
+                      recommendedPlanId: 'balanced',
+                      executiveSummary: 'สรุปแผนโปะที่เหมาะกับรายได้ของคุณ',
+                      actionSteps: [
+                        {
+                          title: 'เติมเงินสำรอง',
+                          detail: 'เพิ่มเงินสำรองให้ครบเป้าหมายก่อนเร่งโปะเต็มที่',
+                          timing: '3 เดือนแรก',
+                          priority: 'high',
+                        },
+                        {
+                          title: 'โปะเพิ่มรายเดือน',
+                          detail: 'ตั้งโอนเพิ่มอัตโนมัติในวันเงินเดือนออก',
+                          timing: 'ทุกเดือน',
+                          priority: 'medium',
+                        },
+                      ],
+                      payoffVsInvestVerdict: 'โปะหนี้ให้ผลตอบแทนแน่นอน',
+                      taxOptimizationTip: 'ติดตามสิทธิลดหย่อนดอกเบี้ย 100,000 บาท',
+                      riskWarnings: ['ระวังสภาพคล่องช่วงโบนัสยังไม่ออก'],
+                      multiAccountAdvice: null,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const aiRes = await generatePayoffAdviceWithGemini(analysis, {
+      apiKey: 'test-key',
+      model: 'gemini-3.5-flash-lite',
+      fetchImpl: mockFetchRetry,
+    });
+    assert.equal(aiRes.source, 'gemini_ai');
+    assert.equal(aiRes.model, 'gemini-3.6-flash');
+    assert.equal(calledModels.length, 2);
+    assert.equal(aiRes.narrative.recommendedPlanId, 'balanced');
+    assert.equal(aiRes.narrative.headline, 'แนะนำแผนสมดุลพร้อมเติมเงินสำรอง');
+
+    // 3. Malformed JSON -> graceful rule_based fallback
+    const badJsonFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '{not valid json' }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    const badRes = await generatePayoffAdviceWithGemini(analysis, {
+      apiKey: 'test-key',
+      fetchImpl: badJsonFetch,
+    });
+    assert.equal(badRes.ok, true);
+    assert.equal(badRes.source, 'rule_based');
+    assert.ok(badRes.fallbackReason);
+  });
+});
+

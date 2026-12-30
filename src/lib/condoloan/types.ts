@@ -175,6 +175,8 @@ export interface CondoLoanState {
   loanEvents?: LoanCycleEvent[];
   /** Optional BAAC housing / mortgage allowance (สวัสดิการค่าเช่าซื้อบ้าน/ที่อยู่อาศัย ธ.ก.ส.). Reduces Out-of-Pocket only. */
   housingBenefit?: HousingBenefitConfig;
+  /** Optional personal financial profile (salary, bonuses, other incomes, expenses, tax bracket, investment assumptions) for AI Payoff Advisor. */
+  financialProfile?: FinancialProfile;
   /** Condo documents & attached bank payment receipts (stored in private `condoloan-docs` bucket). */
   documents?: CondoDocument[];
   expenses: CondoExpense[];
@@ -737,4 +739,263 @@ export interface AnnualLoanReportData {
   loanEventsInYear: LoanCycleEvent[];
   documentsInYearCount: number;
 }
+
+export type PayoffGoalPriority =
+  | 'balanced'
+  | 'fastest_payoff'
+  | 'cashflow_first'
+  | 'wealth_max';
+
+export interface BonusIncomeEntry {
+  id: string;
+  label: string;
+  amount: number;
+  month: number;
+}
+
+export type ExtraIncomeFrequency = 'monthly' | 'annual' | 'one_time';
+
+export interface ExtraIncomeEntry {
+  id: string;
+  label: string;
+  amount: number;
+  frequency: ExtraIncomeFrequency;
+  month?: number | null;
+}
+
+export interface FinancialProfile {
+  monthlySalary: number;
+  monthlyFixedExpenses: number;
+  currentEmergencyFund: number;
+  targetEmergencyMonths: number;
+  maxDsrPercent: number;
+  annualBonuses: BonusIncomeEntry[];
+  otherIncomes: ExtraIncomeEntry[];
+  marginalTaxRatePercent: number;
+  expectedInvestmentReturnPercent: number;
+  goalPriority: PayoffGoalPriority;
+  maxBonusAllocationPercent: number;
+  includeHousingBenefitInCashflow: boolean;
+  updatedAt?: string;
+}
+
+export interface ScheduledLumpSumRule {
+  month: number;
+  amount: number;
+  oneTimeOnly?: boolean;
+}
+
+export interface FlexiblePayoffParams {
+  extraMonthly: number;
+  lumpSumRules: ScheduledLumpSumRule[];
+  strategy: PayoffStrategyId | 'none';
+  rolloverFreedPayment: boolean;
+  accountIds?: string[];
+}
+
+export interface FutureMonthlyCashflowPoint {
+  monthOffset: number;
+  ym: string;
+  scheduledPaid: number;
+  extraApplied: number;
+  totalPaid: number;
+  interestPaid: number;
+  remainingPrincipal: number;
+}
+
+export interface FlexiblePayoffRunResult {
+  totalInterest: number;
+  futureInterest: number;
+  totalMonths: number;
+  remainingMonthsFromNow: number;
+  payoffDate: string;
+  isAmortizationWarning: boolean;
+  balanceAtMilestone: number;
+  totalFutureExtraApplied: number;
+  payoffOrder: StrategyAccountPayoff[];
+  yearlyDeductibleInterest: Record<number, number>;
+  yearlyNonDeductibleInterest: Record<number, number>;
+  futureMonthlyCashflows: FutureMonthlyCashflowPoint[];
+  balanceByMonth: number[];
+  dateByMonth: string[];
+}
+
+export type PayoffPlanId =
+  | 'conservative'
+  | 'balanced'
+  | 'aggressive'
+  | 'bonus_only';
+
+export interface CashflowCapacitySummary {
+  monthlySalary: number;
+  monthlyRecurringOtherIncome: number;
+  totalMonthlyIncome: number;
+  annualBonusTotal: number;
+  annualOtherLumpSumTotal: number;
+  oneTimeExtraIncomeTotal: number;
+  totalAnnualIncome: number;
+  totalScheduledMonthlyPayment: number;
+  housingBenefitMonthly: number;
+  netMonthlyLoanOutOfPocket: number;
+  monthlyFixedExpenses: number;
+  monthlyEssentialOutflow: number;
+  monthlyFreeCashflow: number;
+  currentDsrPercent: number;
+  safeMaxMonthlyExtra: number;
+  requiredEmergencyFund: number;
+  currentEmergencyFund: number;
+  emergencyFundGap: number;
+  emergencyFundMonthsCovered: number;
+  monthsToFillEmergencyFund: number | null;
+  estimatedMarginalTaxRatePercent: number;
+}
+
+export interface TaxOptimizationSummary {
+  marginalTaxRatePercent: number;
+  currentYearProjectedDeductibleInterest: number;
+  currentYearTaxRefund: number;
+  taxCapThb: number;
+  remainingTaxCapThisYear: number;
+  weightedNominalRatePercent: number;
+  effectiveAfterTaxRatePercent: number;
+  hasNonDeductibleSubLoans: boolean;
+  nonDeductibleRemainingPrincipal: number;
+  highestNonDeductibleRatePercent: number | null;
+}
+
+export type PayoffVsInvestPathId =
+  | 'payoff_100'
+  | 'hybrid_50_50'
+  | 'invest_100';
+
+export interface PayoffVsInvestPathResult {
+  id: PayoffVsInvestPathId;
+  label: string;
+  endingInvestmentPortfolio: number;
+  totalFutureInterestPaid: number;
+  totalFutureTaxRefund: number;
+  payoffDate: string;
+  remainingMonthsToPayoff: number;
+  netWealthAtHorizon: number;
+}
+
+export interface PayoffVsInvestChartPoint {
+  yearOffset: number;
+  year: number;
+  label: string;
+  payoff100NetWealth: number;
+  hybrid5050NetWealth: number;
+  invest100NetWealth: number;
+}
+
+export interface PayoffVsInvestComparison {
+  planId: PayoffPlanId;
+  horizonMonths: number;
+  expectedInvestmentReturnPercent: number;
+  breakEvenInvestmentReturnPercent: number;
+  payoff100: PayoffVsInvestPathResult;
+  hybrid5050: PayoffVsInvestPathResult;
+  invest100: PayoffVsInvestPathResult;
+  wealthWinner: PayoffVsInvestPathId;
+  netAdvantagePayoffVsInvest: number;
+  chartSeries: PayoffVsInvestChartPoint[];
+}
+
+export interface PayoffScenarioSummary {
+  id: PayoffPlanId;
+  title: string;
+  tagline: string;
+  extraMonthly: number;
+  annualBonusAllocated: number;
+  oneTimeAllocated: number;
+  primaryBonusMonth: number;
+  lumpSumRules: ScheduledLumpSumRule[];
+  strategy: PayoffStrategyId;
+  payoffDate: string;
+  monthsSavedVsCurrent: number;
+  grossInterestSavedVsCurrent: number;
+  taxRefundCurrent: number;
+  taxRefundPlan: number;
+  taxShieldLost: number;
+  netInterestSavedAfterTax: number;
+  balanceAtMilestone: number;
+  dsrAfterExtraPercent: number;
+  monthlyLeftoverAfterExtra: number;
+  payoffOrder: StrategyAccountPayoff[];
+  isAmortizationWarning: boolean;
+  investComparison: PayoffVsInvestComparison;
+}
+
+export interface PayoffAdvisorAnalysis {
+  todayIso: string;
+  isAlreadyPaidOff: boolean;
+  accountsCount: number;
+  accountsSnapshot: Array<{
+    id: string;
+    name: string;
+    category: LoanAccountCategory;
+    remainingPrincipal: number;
+    currentAnnualRate: number;
+    scheduledPayment: number;
+    taxDeductible: boolean;
+    nextRateStepUp?: {
+      fromMonth: number;
+      annualRate: number;
+      label: string;
+    } | null;
+  }>;
+  refinanceMilestoneMonths: number;
+  refinanceDaysRemaining: number;
+  currentPayoffDate: string;
+  currentRemainingMonths: number;
+  currentTotalInterest: number;
+  currentBalanceAtMilestone: number;
+  cashflow: CashflowCapacitySummary;
+  tax: TaxOptimizationSummary;
+  recommendedPlanId: PayoffPlanId;
+  scenarios: PayoffScenarioSummary[];
+  monthlyVsLumpEfficiency: {
+    annualizedBudget: number;
+    monthlyInterestSaved: number;
+    lumpOnlyInterestSaved: number;
+    monthlyAdvantageThb: number;
+  } | null;
+  multiAccountOrderAdvantage: {
+    recommendedStrategy: PayoffStrategyId;
+    avalancheInterestSaved: number;
+    mainFirstInterestSaved: number;
+    spreadThb: number;
+  } | null;
+}
+
+export interface AiAdvisorActionStep {
+  title: string;
+  detail: string;
+  timing: string;
+  priority: 'high' | 'medium' | 'low';
+}
+
+export interface AiAdvisorNarrative {
+  headline: string;
+  recommendedPlanId: PayoffPlanId;
+  executiveSummary: string;
+  actionSteps: AiAdvisorActionStep[];
+  payoffVsInvestVerdict: string;
+  taxOptimizationTip: string;
+  riskWarnings: string[];
+  multiAccountAdvice?: string | null;
+}
+
+export interface PayoffAdvisorApiResponse {
+  ok: boolean;
+  source?: 'gemini_ai' | 'rule_based';
+  model?: string;
+  aiConfigured: boolean;
+  fallbackReason?: string;
+  generatedAt?: string;
+  analysis?: PayoffAdvisorAnalysis;
+  narrative?: AiAdvisorNarrative;
+  error?: string;
+}
+
 

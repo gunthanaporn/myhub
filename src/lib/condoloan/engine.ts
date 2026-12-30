@@ -17,6 +17,9 @@ import type {
   CondoLoanState,
   CrossoverInstallmentInfo,
   DayCountBasis,
+  FlexiblePayoffParams,
+  FlexiblePayoffRunResult,
+  FutureMonthlyCashflowPoint,
   InterestRateTier,
   LoanAccountCategory,
   LoanAccountDescriptor,
@@ -2597,4 +2600,454 @@ export function buildAmortizationBreakdown(
     lifetimeInterestPercent,
   };
 }
+
+/**
+ * Simulates a single- or multi-account payoff plan with arbitrary recurring and
+ * one-time lump-sum rules, tracking per-year tax-deductible interest (capped at
+ * ฿100,000/yr) and future monthly cashflows for apples-to-apples Payoff vs Invest modeling.
+ */
+export function simulateFlexiblePayoffPlan(
+  state: CondoLoanState,
+  params: FlexiblePayoffParams,
+  todayIso?: string
+): FlexiblePayoffRunResult {
+  void todayIso;
+  const allDescriptors = getAllLoanAccounts(state);
+  const selectedIds =
+    Array.isArray(params.accountIds) && params.accountIds.length > 0
+      ? new Set(params.accountIds)
+      : null;
+  const descriptors = selectedIds
+    ? allDescriptors.filter((acc) => selectedIds.has(acc.id))
+    : allDescriptors;
+
+  if (descriptors.length === 0) {
+    return {
+      totalInterest: 0,
+      futureInterest: 0,
+      totalMonths: 0,
+      remainingMonthsFromNow: 0,
+      payoffDate: state.config.startDate,
+      isAmortizationWarning: false,
+      balanceAtMilestone: 0,
+      totalFutureExtraApplied: 0,
+      payoffOrder: [],
+      yearlyDeductibleInterest: {},
+      yearlyNonDeductibleInterest: {},
+      futureMonthlyCashflows: [],
+      balanceByMonth: [0],
+      dateByMonth: [state.config.startDate],
+    };
+  }
+
+  const strategy = params.strategy;
+  const extraMonthly = Math.max(0, Number(params.extraMonthly) || 0);
+  const rolloverEnabled = strategy !== 'none' && Boolean(params.rolloverFreedPayment);
+  const lumpSumRules = (params.lumpSumRules ?? []).filter(
+    (rule) => rule && Number.isFinite(Number(rule.amount)) && Number(rule.amount) > 0
+  );
+  const usedOneTimeRuleIndices = new Set<number>();
+
+  const cursors = descriptors.map((account) => {
+    const basis: DayCountBasis = account.config.dayCountBasis === 'actual' ? 'actual' : '365';
+    const sortedAdHocs = [...account.adHocPayments]
+      .filter((a) => a && a.amount > 0)
+      .sort((a, b) => {
+        if (a.paidDate !== b.paidDate) return a.paidDate < b.paidDate ? -1 : 1;
+        return a.id.localeCompare(b.id);
+      });
+    const firstDue = getInstallmentDueDate(
+      account.config.startDate,
+      account.config.dueDay,
+      1,
+      account.config.firstDueDate
+    );
+    return {
+      account,
+      basis,
+      principal: Math.max(0, Number(account.config.initialLoanAmount) || 0),
+      unpaidInterest: 0,
+      lastDate: account.config.startDate,
+      cumulativeInterest: 0,
+      installmentNumber: 1,
+      adhocs: sortedAdHocs,
+      adhocIdx: 0,
+      firstDue,
+      paidOff: false,
+      paidOffStep: -1,
+      payoffDate: account.config.startDate,
+      payoffMonthIndex: 0,
+      hadUnpaidInstallment: false,
+      virtualInstallment: 1,
+    };
+  });
+
+  const earliestStartDate = cursors.reduce(
+    (min, c) => (c.account.config.startDate < min ? c.account.config.startDate : min),
+    cursors[0].account.config.startDate
+  );
+  const earliestFirstDue = cursors.reduce(
+    (min, c) => (c.firstDue < min ? c.firstDue : min),
+    cursors[0].firstDue
+  );
+  const firstDueParts = getIsoParts(earliestFirstDue);
+  const originDay = getIsoParts(earliestStartDate).day;
+
+  const totalInitial = round2(cursors.reduce((sum, c) => sum + c.principal, 0));
+  const balanceByMonth: number[] = [totalInitial];
+  const dateByMonth: string[] = [earliestStartDate];
+  const yearlyDeductibleRaw = new Map<number, number>();
+  const yearlyNonDeductibleRaw = new Map<number, number>();
+  const futureMonthlyCashflows: FutureMonthlyCashflowPoint[] = [];
+  let futureInterest = 0;
+  let totalFutureExtraApplied = 0;
+
+  const recordYearInterest = (taxDeductible: boolean, dateIso: string, amount: number) => {
+    if (amount <= 0) return;
+    const yr = getIsoParts(dateIso).year;
+    if (!Number.isFinite(yr) || yr < 1900) return;
+    const map = taxDeductible ? yearlyDeductibleRaw : yearlyNonDeductibleRaw;
+    map.set(yr, round2((map.get(yr) ?? 0) + amount));
+  };
+
+  const applyPaymentToCursor = (
+    c: (typeof cursors)[number],
+    effectiveDate: string,
+    amount: number,
+    actualInterestOverride: number | null | undefined,
+    stepIndex: number
+  ): { maxDue: number; totalPaid: number; interestPaid: number } => {
+    const periodDate = effectiveDate < c.lastDate ? c.lastDate : effectiveDate;
+    const { interest } = calculatePeriodInterest(
+      c.principal,
+      c.lastDate,
+      periodDate,
+      c.account.config.startDate,
+      c.account.config.rateSchedule,
+      c.basis
+    );
+    const hasOverride =
+      actualInterestOverride !== undefined &&
+      actualInterestOverride !== null &&
+      Number.isFinite(actualInterestOverride) &&
+      actualInterestOverride >= 0;
+    const interestDue = hasOverride
+      ? round2(actualInterestOverride!)
+      : round2(c.unpaidInterest + interest);
+    const maxDue = round2(c.principal + interestDue);
+    const totalPaid = round2(Math.min(Math.max(0, amount), maxDue));
+    const interestPaid = round2(Math.min(totalPaid, interestDue));
+    c.unpaidInterest = round2(Math.max(0, interestDue - interestPaid));
+    const principalPaid = round2(Math.max(0, totalPaid - interestPaid));
+    c.principal = round2(Math.max(0, c.principal - principalPaid));
+    c.cumulativeInterest = round2(c.cumulativeInterest + interestPaid);
+    c.lastDate = periodDate;
+    recordYearInterest(c.account.taxDeductible, periodDate, interestPaid);
+
+    if (c.principal <= EPSILON_PRINCIPAL && !c.paidOff) {
+      c.paidOff = true;
+      c.paidOffStep = stepIndex;
+      c.payoffDate = periodDate;
+      c.payoffMonthIndex = stepIndex;
+    }
+    return { maxDue, totalPaid, interestPaid };
+  };
+
+  let lastStepDate = earliestStartDate;
+
+  for (let m = 1; m <= MAX_SIMULATION_MONTHS; m += 1) {
+    const { year, month, ym } = addMonthsToYm(firstDueParts.year, firstDueParts.month, m - 1);
+    let hasUnpaidInMonth = false;
+    let freedThisMonth = 0;
+    let rolloverPool = 0;
+    let latestEventDateInMonth = '';
+    let stepScheduledPaid = 0;
+    let stepExtraApplied = 0;
+    let stepInterestPaid = 0;
+
+    // 1. Run all scheduled & ad-hoc payments whose effective month <= ym
+    for (const c of cursors) {
+      if (c.paidOff && c.hadUnpaidInstallment && c.paidOffStep < m) {
+        if (rolloverEnabled) {
+          rolloverPool = round2(
+            rolloverPool +
+              getScheduledPaymentForInstallment(c.account.config, c.virtualInstallment)
+          );
+        }
+        c.virtualInstallment += 1;
+        continue;
+      }
+
+      while (
+        c.principal > EPSILON_PRINCIPAL &&
+        c.installmentNumber <= MAX_SIMULATION_MONTHS
+      ) {
+        const dueDate = getInstallmentDueDate(
+          c.account.config.startDate,
+          c.account.config.dueDay,
+          c.installmentNumber,
+          c.account.config.firstDueDate
+        );
+        const override = c.account.scheduledPayments[c.installmentNumber];
+        const isPaid = Boolean(override?.isPaid);
+        const schedEffDate = isPaid ? override.paidDate : dueDate;
+
+        if (schedEffDate.slice(0, 7) > ym) {
+          while (
+            c.principal > EPSILON_PRINCIPAL &&
+            c.adhocIdx < c.adhocs.length &&
+            c.adhocs[c.adhocIdx].paidDate.slice(0, 7) <= ym
+          ) {
+            const adhoc = c.adhocs[c.adhocIdx];
+            c.adhocIdx += 1;
+            applyPaymentToCursor(c, adhoc.paidDate, adhoc.amount, adhoc.actualInterestPaid, m);
+            if (adhoc.paidDate > latestEventDateInMonth) {
+              latestEventDateInMonth = adhoc.paidDate;
+            }
+          }
+          break;
+        }
+
+        while (
+          c.principal > EPSILON_PRINCIPAL &&
+          c.adhocIdx < c.adhocs.length &&
+          c.adhocs[c.adhocIdx].paidDate < schedEffDate
+        ) {
+          const adhoc = c.adhocs[c.adhocIdx];
+          c.adhocIdx += 1;
+          applyPaymentToCursor(c, adhoc.paidDate, adhoc.amount, adhoc.actualInterestPaid, m);
+          if (adhoc.paidDate > latestEventDateInMonth) {
+            latestEventDateInMonth = adhoc.paidDate;
+          }
+        }
+
+        if (c.principal <= EPSILON_PRINCIPAL) {
+          break;
+        }
+
+        const scheduledBase = getScheduledPaymentForInstallment(
+          c.account.config,
+          c.installmentNumber
+        );
+
+        if (isPaid) {
+          applyPaymentToCursor(
+            c,
+            schedEffDate,
+            Number(override.totalPaid) || 0,
+            override.actualInterestPaid,
+            m
+          );
+        } else {
+          hasUnpaidInMonth = true;
+          c.hadUnpaidInstallment = true;
+          const res = applyPaymentToCursor(c, schedEffDate, scheduledBase, null, m);
+          stepScheduledPaid = round2(stepScheduledPaid + res.totalPaid);
+          stepInterestPaid = round2(stepInterestPaid + res.interestPaid);
+          futureInterest = round2(futureInterest + res.interestPaid);
+          if (res.maxDue < scheduledBase) {
+            freedThisMonth = round2(freedThisMonth + (scheduledBase - res.maxDue));
+          }
+        }
+
+        if (schedEffDate > latestEventDateInMonth) {
+          latestEventDateInMonth = schedEffDate;
+        }
+
+        while (
+          c.principal > EPSILON_PRINCIPAL &&
+          c.adhocIdx < c.adhocs.length &&
+          c.adhocs[c.adhocIdx].paidDate <= schedEffDate
+        ) {
+          const adhoc = c.adhocs[c.adhocIdx];
+          c.adhocIdx += 1;
+          applyPaymentToCursor(c, adhoc.paidDate, adhoc.amount, adhoc.actualInterestPaid, m);
+          if (adhoc.paidDate > latestEventDateInMonth) {
+            latestEventDateInMonth = adhoc.paidDate;
+          }
+        }
+
+        c.installmentNumber += 1;
+        c.virtualInstallment = c.installmentNumber;
+      }
+    }
+
+    // 2. Allocate monthly extra + matching lump-sum rules + freed rollover
+    if (strategy !== 'none' && hasUnpaidInMonth) {
+      let lumpSum = 0;
+      for (let rIdx = 0; rIdx < lumpSumRules.length; rIdx += 1) {
+        const rule = lumpSumRules[rIdx];
+        const rawMonth = Math.round(Number(rule.month));
+        const hasValidMonth = Number.isFinite(rawMonth) && rawMonth >= 1 && rawMonth <= 12;
+        if (rule.oneTimeOnly) {
+          if (usedOneTimeRuleIndices.has(rIdx)) continue;
+          if (!hasValidMonth || month === rawMonth) {
+            lumpSum = round2(lumpSum + Number(rule.amount));
+            usedOneTimeRuleIndices.add(rIdx);
+          }
+        } else if (hasValidMonth && month === rawMonth) {
+          lumpSum = round2(lumpSum + Number(rule.amount));
+        }
+      }
+
+      let extraPool = round2(
+        extraMonthly + lumpSum + (rolloverEnabled ? rolloverPool + freedThisMonth : 0)
+      );
+
+      while (extraPool > 0.01) {
+        const candidates = cursors.filter(
+          (c) =>
+            c.principal > EPSILON_PRINCIPAL &&
+            c.account.config.startDate.slice(0, 7) <= ym &&
+            c.hadUnpaidInstallment
+        );
+        if (candidates.length === 0) break;
+
+        candidates.sort((a, b) => {
+          const rateA = getAnnualRateAtDate(
+            a.lastDate,
+            a.account.config.startDate,
+            a.account.config.rateSchedule
+          );
+          const rateB = getAnnualRateAtDate(
+            b.lastDate,
+            b.account.config.startDate,
+            b.account.config.rateSchedule
+          );
+
+          if (strategy === 'avalanche') {
+            if (Math.abs(rateB - rateA) > 0.0001) return rateB - rateA;
+            if (Math.abs(a.principal - b.principal) > 0.01) return a.principal - b.principal;
+            return a.account.category === 'main' ? 1 : -1;
+          }
+          if (strategy === 'snowball') {
+            if (Math.abs(a.principal - b.principal) > 0.01) return a.principal - b.principal;
+            return rateB - rateA;
+          }
+          // strategy === 'main_first'
+          const aMain = a.account.id === MAIN_LOAN_ACCOUNT_ID ? 0 : 1;
+          const bMain = b.account.id === MAIN_LOAN_ACCOUNT_ID ? 0 : 1;
+          if (aMain !== bMain) return aMain - bMain;
+          if (Math.abs(rateB - rateA) > 0.0001) return rateB - rateA;
+          return a.principal - b.principal;
+        });
+
+        const target = candidates[0];
+        const maxPay = round2(target.principal + target.unpaidInterest);
+        const applied = round2(Math.min(extraPool, maxPay));
+        const intPay = round2(Math.min(applied, target.unpaidInterest));
+        target.unpaidInterest = round2(Math.max(0, target.unpaidInterest - intPay));
+        const prinPay = round2(Math.max(0, applied - intPay));
+        target.principal = round2(Math.max(0, target.principal - prinPay));
+        target.cumulativeInterest = round2(target.cumulativeInterest + intPay);
+        recordYearInterest(target.account.taxDeductible, target.lastDate, intPay);
+        stepInterestPaid = round2(stepInterestPaid + intPay);
+        futureInterest = round2(futureInterest + intPay);
+        stepExtraApplied = round2(stepExtraApplied + applied);
+        totalFutureExtraApplied = round2(totalFutureExtraApplied + applied);
+        extraPool = round2(extraPool - applied);
+
+        if (target.principal <= EPSILON_PRINCIPAL && !target.paidOff) {
+          target.paidOff = true;
+          target.paidOffStep = m;
+          target.payoffDate = target.lastDate;
+          target.payoffMonthIndex = m;
+        }
+      }
+    }
+
+    const totalRemaining = round2(cursors.reduce((sum, c) => sum + c.principal, 0));
+    const stepDate =
+      latestEventDateInMonth || addMonthsClamped(year, month, originDay, 0);
+    lastStepDate = stepDate;
+    balanceByMonth.push(totalRemaining);
+    dateByMonth.push(stepDate);
+
+    if (hasUnpaidInMonth) {
+      futureMonthlyCashflows.push({
+        monthOffset: futureMonthlyCashflows.length + 1,
+        ym,
+        scheduledPaid: stepScheduledPaid,
+        extraApplied: stepExtraApplied,
+        totalPaid: round2(stepScheduledPaid + stepExtraApplied),
+        interestPaid: stepInterestPaid,
+        remainingPrincipal: totalRemaining,
+      });
+    }
+
+    const allDone = cursors.every(
+      (c) => c.principal <= EPSILON_PRINCIPAL && c.account.config.startDate.slice(0, 7) <= ym
+    );
+    if (allDone) break;
+  }
+
+  const totalInterest = round2(
+    cursors.reduce((sum, c) => sum + c.cumulativeInterest, 0)
+  );
+  const isAmortizationWarning = cursors.some((c) => c.principal > EPSILON_PRINCIPAL);
+  const payoffDate = cursors.reduce(
+    (max, c) => (c.payoffDate > max ? c.payoffDate : max),
+    lastStepDate
+  );
+
+  // Align milestone balance to the main loan's refinance milestone date
+  const milestoneMonths = Math.max(1, Math.round(state.config.refinanceMilestoneMonths || 36));
+  const { year: msY, month: msM, day: msD } = getIsoParts(state.config.startDate);
+  const milestoneYm = addMonthsClamped(msY, msM, msD, milestoneMonths).slice(0, 7);
+  let balanceAtMilestone = 0;
+  for (let i = 0; i < dateByMonth.length; i += 1) {
+    const dYm = dateByMonth[i].slice(0, 7);
+    if (dYm <= milestoneYm) {
+      balanceAtMilestone = balanceByMonth[i];
+    } else {
+      break;
+    }
+  }
+  if (dateByMonth.length > 0 && dateByMonth[dateByMonth.length - 1].slice(0, 7) < milestoneYm) {
+    balanceAtMilestone = balanceByMonth[balanceByMonth.length - 1];
+  }
+
+  const yearlyDeductibleInterest: Record<number, number> = {};
+  for (const [yr, rawInt] of yearlyDeductibleRaw.entries()) {
+    yearlyDeductibleInterest[yr] = round2(Math.min(TAX_DEDUCTION_CAP_THB, rawInt));
+  }
+  const yearlyNonDeductibleInterest: Record<number, number> = {};
+  for (const [yr, rawInt] of yearlyNonDeductibleRaw.entries()) {
+    yearlyNonDeductibleInterest[yr] = round2(rawInt);
+  }
+
+  const payoffOrder: StrategyAccountPayoff[] = cursors
+    .map((c) => ({
+      accountId: c.account.id,
+      accountName: c.account.name,
+      category: c.account.category,
+      payoffDate: c.paidOff ? c.payoffDate : lastStepDate,
+      payoffMonthIndex: c.paidOff ? c.payoffMonthIndex : balanceByMonth.length - 1,
+      totalInterest: c.cumulativeInterest,
+    }))
+    .sort((a, b) => {
+      if (a.payoffMonthIndex !== b.payoffMonthIndex) {
+        return a.payoffMonthIndex - b.payoffMonthIndex;
+      }
+      return a.payoffDate < b.payoffDate ? -1 : a.payoffDate > b.payoffDate ? 1 : 0;
+    });
+
+  return {
+    totalInterest,
+    futureInterest,
+    totalMonths: Math.max(0, balanceByMonth.length - 1),
+    remainingMonthsFromNow: futureMonthlyCashflows.length,
+    payoffDate,
+    isAmortizationWarning,
+    balanceAtMilestone: round2(balanceAtMilestone),
+    totalFutureExtraApplied,
+    payoffOrder,
+    yearlyDeductibleInterest,
+    yearlyNonDeductibleInterest,
+    futureMonthlyCashflows,
+    balanceByMonth,
+    dateByMonth,
+  };
+}
+
 

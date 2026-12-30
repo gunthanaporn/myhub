@@ -56,6 +56,11 @@ interface MultiAccountOptimizerViewProps {
   accounts: LoanAccountDescriptor[];
   todayIso: string;
   onAddSubLoan: (category: SubLoanCategory) => void;
+  initialPreset?: {
+    extraMonthly: number;
+    annualLumpSum: number;
+    annualLumpSumMonth: number;
+  } | null;
 }
 
 interface OptimizerTooltipProps {
@@ -145,12 +150,19 @@ export function MultiAccountOptimizerView({
   accounts,
   todayIso,
   onAddSubLoan,
+  initialPreset = null,
 }: MultiAccountOptimizerViewProps) {
   const { theme } = useTheme();
   const reducedMotion = usePrefersReducedMotion();
-  const [extraMonthlyText, setExtraMonthlyText] = useState('5000');
-  const [annualLumpSumText, setAnnualLumpSumText] = useState('50000');
-  const [annualLumpSumMonth, setAnnualLumpSumMonth] = useState(12);
+  const [extraMonthlyText, setExtraMonthlyText] = useState(() =>
+    String(initialPreset?.extraMonthly ?? 5000)
+  );
+  const [annualLumpSumText, setAnnualLumpSumText] = useState(() =>
+    String(initialPreset?.annualLumpSum ?? 50000)
+  );
+  const [annualLumpSumMonth, setAnnualLumpSumMonth] = useState(
+    () => initialPreset?.annualLumpSumMonth ?? 12
+  );
   const [rolloverFreedPayment, setRolloverFreedPayment] = useState(true);
   const [isMounted, setIsMounted] = useState(false);
 

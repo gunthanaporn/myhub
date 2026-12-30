@@ -1,3 +1,4 @@
+import { normalizeFinancialProfile } from './advisor.ts';
 import { normalizeHousingBenefitConfig } from './benefit.ts';
 import { formatThaiDate, isValidIsoDate } from './dates.ts';
 import type {
@@ -660,6 +661,7 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
   const subLoans = normalizeSubLoansRaw(obj.subLoans, config.condoName);
   const loanEvents = normalizeLoanEventsRaw(obj.loanEvents);
   const housingBenefit = normalizeHousingBenefitConfig(obj.housingBenefit);
+  const financialProfile = normalizeFinancialProfile(obj.financialProfile);
   const documents = normalizeDocumentsRaw(obj.documents);
 
   // Expenses
@@ -717,6 +719,7 @@ export function validateAndNormalizeState(raw: unknown): CondoLoanState | null {
     ...(subLoans.length > 0 ? { subLoans } : {}),
     ...(loanEvents.length > 0 ? { loanEvents } : {}),
     ...(housingBenefit ? { housingBenefit } : {}),
+    ...(financialProfile ? { financialProfile } : {}),
     ...(documents.length > 0 ? { documents } : {}),
     expenses,
     updatedAt:
@@ -808,6 +811,10 @@ export function deserializeLoanWorkspaceRow(
       meta && meta.housingBenefit && typeof meta.housingBenefit === 'object'
         ? meta.housingBenefit
         : undefined,
+    financialProfile:
+      meta && meta.financialProfile && typeof meta.financialProfile === 'object'
+        ? meta.financialProfile
+        : undefined,
     documents: meta && Array.isArray(meta.documents) ? meta.documents : undefined,
     expenses: data.expenses,
     updatedAt: String(data.updated_at ?? new Date().toISOString()),
@@ -842,6 +849,7 @@ export function serializeLoanWorkspaceRow(
   const hasSubLoans = Array.isArray(state.subLoans) && state.subLoans.length > 0;
   const hasLoanEvents = Array.isArray(state.loanEvents) && state.loanEvents.length > 0;
   const hasHousingBenefit = Boolean(state.housingBenefit);
+  const hasFinancialProfile = Boolean(state.financialProfile);
   const cloudDocs = Array.isArray(state.documents)
     ? state.documents
         .filter((doc) => Boolean(doc.storagePath))
@@ -859,6 +867,7 @@ export function serializeLoanWorkspaceRow(
     ...(hasSubLoans ? { subLoans: state.subLoans } : {}),
     ...(hasLoanEvents ? { loanEvents: state.loanEvents } : {}),
     ...(hasHousingBenefit ? { housingBenefit: state.housingBenefit } : {}),
+    ...(hasFinancialProfile ? { financialProfile: state.financialProfile } : {}),
     ...(hasDocuments ? { documents: cloudDocs } : {}),
   };
 

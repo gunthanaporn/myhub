@@ -14,6 +14,7 @@ import {
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Target,
   Trash2,
 } from 'lucide-react';
@@ -51,12 +52,17 @@ import {
 import type {
   ApplyLoanCycleInput,
   CondoLoanState,
+  FinancialProfile,
   LoanAccountDescriptor,
   LoanCycleEvent,
   PortfolioProjectionSummary,
   SimulationChartPoint,
   SubLoanCategory,
 } from '@/lib/condoloan/types';
+import {
+  AiPayoffAdvisorView,
+  type SimulatorPlanPreset,
+} from './AiPayoffAdvisorView';
 import {
   ApplyLoanCycleModal,
   type ApplyLoanCycleDraft,
@@ -80,9 +86,10 @@ interface SimulatorTabProps {
   onAddSubLoan: (category: SubLoanCategory) => void;
   onApplyLoanCycle: (input: ApplyLoanCycleInput) => void;
   onDeleteLoanCycleEvent: (eventId: string) => void;
+  onSaveFinancialProfile: (profile: FinancialProfile) => void | Promise<void>;
 }
 
-type SimMode = 'extra' | 'optimizer' | 'refinance';
+type SimMode = 'extra' | 'optimizer' | 'refinance' | 'ai_advisor';
 
 interface SimTooltipProps {
   active?: boolean;
@@ -137,9 +144,13 @@ export function SimulatorTab({
   onAddSubLoan,
   onApplyLoanCycle,
   onDeleteLoanCycleEvent,
+  onSaveFinancialProfile,
 }: SimulatorTabProps) {
   const [simMode, setSimMode] = useState<SimMode>('extra');
   const [applyDraft, setApplyDraft] = useState<ApplyLoanCycleDraft | null>(null);
+  const [appliedPreset, setAppliedPreset] = useState<
+    (SimulatorPlanPreset & { version: number }) | null
+  >(null);
   const [localAccountId, setLocalAccountId] = useState<string>(() =>
     selectedAccountId !== 'all' ? selectedAccountId : accounts[0]?.id ?? 'main'
   );
@@ -171,9 +182,17 @@ export function SimulatorTab({
     }
   };
 
+  const handleApplyPlanToSimulator = (preset: SimulatorPlanPreset) => {
+    setAppliedPreset((prev) => ({
+      ...preset,
+      version: (prev?.version ?? 0) + 1,
+    }));
+    setSimMode(preset.preferMultiAccount && accounts.length > 1 ? 'optimizer' : 'extra');
+  };
+
   return (
     <div className="space-y-5">
-      {/* 3-Mode Switcher */}
+      {/* 4-Mode Switcher */}
       <div className="surface-card-warm no-scrollbar flex items-center gap-1 overflow-x-auto rounded-2xl p-1 text-xs font-semibold sm:inline-flex">
         <button
           type="button"
@@ -187,6 +206,19 @@ export function SimulatorTab({
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
           จำลองการโปะเพิ่ม
+        </button>
+        <button
+          type="button"
+          id="sim-mode-ai-advisor"
+          onClick={() => setSimMode('ai_advisor')}
+          className={`btn-interactive inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 ${
+            simMode === 'ai_advisor'
+              ? 'bg-gradient-to-r from-[#3f7660] to-teal-600 text-white shadow-xs dark:from-emerald-700 dark:to-teal-600'
+              : 'text-stone-600 hover:bg-stone-100 dark:text-slate-300 dark:hover:bg-slate-800'
+          }`}
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          AI วางแผนโปะ
         </button>
         <button
           type="button"
@@ -227,12 +259,22 @@ export function SimulatorTab({
         </button>
       </div>
 
-      {simMode === 'optimizer' ? (
+      {simMode === 'ai_advisor' ? (
+        <AiPayoffAdvisorView
+          state={state}
+          accounts={accounts}
+          todayIso={todayIso}
+          onSaveFinancialProfile={onSaveFinancialProfile}
+          onApplyPlanToSimulator={handleApplyPlanToSimulator}
+        />
+      ) : simMode === 'optimizer' ? (
         <MultiAccountOptimizerView
+          key={`opt-${appliedPreset?.version ?? 0}`}
           state={state}
           accounts={accounts}
           todayIso={todayIso}
           onAddSubLoan={onAddSubLoan}
+          initialPreset={appliedPreset}
         />
       ) : (
         <>
@@ -294,12 +336,13 @@ export function SimulatorTab({
           )}
 
           <SimulatorTabContent
-            key={activeAccount.id}
+            key={`${activeAccount.id}-${appliedPreset?.version ?? 0}`}
             simMode={simMode}
             activeAccount={activeAccount}
             state={activeState}
             loanEvents={state.loanEvents ?? []}
             todayIso={todayIso}
+            initialPreset={appliedPreset}
             onOpenApplyModal={setApplyDraft}
             onDeleteLoanCycleEvent={onDeleteLoanCycleEvent}
           />
@@ -322,6 +365,7 @@ function SimulatorTabContent({
   state,
   loanEvents,
   todayIso,
+  initialPreset = null,
   onOpenApplyModal,
   onDeleteLoanCycleEvent,
 }: {
@@ -330,6 +374,11 @@ function SimulatorTabContent({
   state: CondoLoanState;
   loanEvents: LoanCycleEvent[];
   todayIso: string;
+  initialPreset?: {
+    extraMonthly: number;
+    annualLumpSum: number;
+    annualLumpSumMonth: number;
+  } | null;
   onOpenApplyModal: (draft: ApplyLoanCycleDraft) => void;
   onDeleteLoanCycleEvent: (eventId: string) => void;
 }) {
@@ -338,9 +387,15 @@ function SimulatorTabContent({
   const [confirmDeleteEventId, setConfirmDeleteEventId] = useState<string | null>(null);
 
   // Extra payment inputs (string-backed so clearing digits doesn't jump to 0)
-  const [extraMonthlyText, setExtraMonthlyText] = useState('5000');
-  const [annualLumpSumText, setAnnualLumpSumText] = useState('50000');
-  const [annualLumpSumMonth, setAnnualLumpSumMonth] = useState(12);
+  const [extraMonthlyText, setExtraMonthlyText] = useState(() =>
+    String(initialPreset?.extraMonthly ?? 5000)
+  );
+  const [annualLumpSumText, setAnnualLumpSumText] = useState(() =>
+    String(initialPreset?.annualLumpSum ?? 50000)
+  );
+  const [annualLumpSumMonth, setAnnualLumpSumMonth] = useState(
+    () => initialPreset?.annualLumpSumMonth ?? 12
+  );
 
   // Refinance vs Retention inputs
   const defaultMilestone = Math.max(
