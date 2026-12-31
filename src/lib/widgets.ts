@@ -346,11 +346,14 @@ export function summarizeCarFleetData(
   let pendingPayoutCount = 0;
 
   for (const r of input.rentals) {
+    if (r.booking_status === 'cancelled') continue;
     if ((r.start_date ?? '').startsWith(currentMonth)) {
       monthlyNetRentalIncome += Number(r.net_owner_amount ?? 0);
       rentalDaysThisMonth += Math.max(0, Number(r.rental_days ?? 0));
     }
-    if (r.payout_status !== 'paid') {
+    const endIso = r.end_date ? r.end_date.trim().slice(0, 10) : null;
+    const isEndedOrCompleted = !endIso || endIso <= todayStr || r.booking_status === 'completed';
+    if (r.payout_status !== 'paid' && isEndedOrCompleted) {
       pendingPayoutAmount += Number(r.net_owner_amount ?? 0);
       pendingPayoutCount += 1;
     }

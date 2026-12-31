@@ -332,7 +332,7 @@ async function loadCarFleetBundle(
         ),
       admin
         .from('rental_logs')
-        .select('id, vehicle_id, start_date, rental_days, net_owner_amount, payout_status'),
+        .select('id, vehicle_id, start_date, end_date, rental_days, net_owner_amount, payout_status, booking_status'),
       admin
         .from('installment_payments')
         .select('id, vehicle_id, billing_month, installment_no, due_date, amount, status'),

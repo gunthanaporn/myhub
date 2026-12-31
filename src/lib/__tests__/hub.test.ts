@@ -231,9 +231,11 @@ describe('widget summarizers', () => {
           },
         ],
         rentals: [
-          { id: 1, vehicle_id: 1, start_date: '2026-12-01', rental_days: 10, net_owner_amount: 6000, payout_status: 'paid' },
-          { id: 2, vehicle_id: 2, start_date: '2026-12-12', rental_days: 8, net_owner_amount: 4800, payout_status: 'pending' },
-          { id: 3, vehicle_id: 3, start_date: '2026-12-15', rental_days: 12, net_owner_amount: 6600, payout_status: 'paid' },
+          { id: 1, vehicle_id: 1, start_date: '2026-12-01', end_date: '2026-12-10', rental_days: 10, net_owner_amount: 6000, payout_status: 'paid', booking_status: 'completed' },
+          { id: 2, vehicle_id: 2, start_date: '2026-12-12', end_date: '2026-12-19', rental_days: 8, net_owner_amount: 4800, payout_status: 'pending', booking_status: 'completed' },
+          { id: 3, vehicle_id: 3, start_date: '2026-12-15', end_date: '2026-12-26', rental_days: 12, net_owner_amount: 6600, payout_status: 'paid', booking_status: 'completed' },
+          { id: 4, vehicle_id: 1, start_date: '2027-01-02', end_date: '2027-01-05', rental_days: 4, net_owner_amount: 2400, payout_status: 'pending', booking_status: 'reserved' },
+          { id: 5, vehicle_id: 2, start_date: '2026-12-20', end_date: '2026-12-22', rental_days: 3, net_owner_amount: 1500, payout_status: 'pending', booking_status: 'cancelled' },
         ],
         installments: [
           { id: 1, vehicle_id: 1, billing_month: '2026-12', due_date: '2026-12-05', amount: 9000, status: 'paid' },

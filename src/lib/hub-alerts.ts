@@ -1289,9 +1289,11 @@ export interface CarFleetAlertInput {
     id?: number | string | null;
     vehicle_id?: number | string | null;
     start_date?: string | null;
+    end_date?: string | null;
     rental_days?: number | null;
     net_owner_amount?: number | null;
     payout_status?: string | null;
+    booking_status?: string | null;
   }>;
   installments: Array<{
     id?: number | string | null;
@@ -1421,8 +1423,12 @@ export function evaluateCarFleetHubAlerts(
     });
   });
 
-  // 2. Pending partner payouts (grouped)
-  const pendingRentals = input.rentals.filter((r) => r.payout_status !== 'paid');
+  // 2. Pending partner payouts (grouped — only ended or completed non-cancelled rounds)
+  const pendingRentals = input.rentals.filter((r) => {
+    if (r.booking_status === 'cancelled' || r.payout_status === 'paid') return false;
+    const endIso = extractIsoDay(r.end_date);
+    return !endIso || endIso <= todayIso || r.booking_status === 'completed';
+  });
   if (pendingRentals.length > 0) {
     const pendingSum = round2(
       pendingRentals.reduce((s, r) => s + Number(r.net_owner_amount ?? 0), 0)

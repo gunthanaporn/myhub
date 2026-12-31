@@ -592,7 +592,9 @@ describe('Alert sorting, summary, remapping, and localization integrity', () => 
         },
       ],
       rentals: [
-        { id: 1, vehicle_id: 1, start_date: '2026-12-20', rental_days: 5, net_owner_amount: 3000, payout_status: 'pending' },
+        { id: 1, vehicle_id: 1, start_date: '2026-12-20', end_date: '2026-12-25', rental_days: 5, net_owner_amount: 3000, payout_status: 'pending', booking_status: 'completed' },
+        { id: 2, vehicle_id: 1, start_date: '2027-01-02', end_date: '2027-01-05', rental_days: 4, net_owner_amount: 2500, payout_status: 'pending', booking_status: 'reserved' },
+        { id: 3, vehicle_id: 1, start_date: '2026-12-10', end_date: '2026-12-12', rental_days: 3, net_owner_amount: 1800, payout_status: 'pending', booking_status: 'cancelled' },
       ],
       installments: [],
       expenses: [],
